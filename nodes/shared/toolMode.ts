@@ -1,0 +1,213 @@
+import type { IDataObject, IExecuteFunctions, INode, INodeExecutionData } from 'n8n-workflow';
+import { TOOL_DEFAULT_LIMIT, TOOL_MAX_LIMIT, TOOL_MAX_OUTPUT_CHARS } from './constants';
+import { invalid, isRow, oneCError, toToolResult } from './odata/errors';
+
+const RECORD = ['resource', 'operation', 'entitySet'];
+const RECORD_READ = [...RECORD, 'fields', 'tabularSections'];
+const ROW_QUERY = ['filters', 'combine', 'rawFilter', 'orderBy', 'returnAll'];
+const REGISTER = ['resource', 'operation', 'register', 'fields'];
+const REGISTER_TOTALS = [...REGISTER, 'conditions', 'dimensions', 'accountCodes'];
+
+// Parameters the AI must never choose, per `${resource}.${operation}` (section 8.2).
+export const STRUCTURAL: Record<string, string[]> = {
+	'record.get': RECORD_READ,
+	'record.getMany': [...RECORD_READ, ...ROW_QUERY, 'includeDeleted'],
+	'record.search': [
+		...RECORD_READ,
+		'searchFields',
+		'ignoreDiacritics',
+		'includeFolders',
+		'includeDeleted',
+	],
+	'register.getRecords': [...REGISTER, ...ROW_QUERY],
+	'register.sliceLast': [...REGISTER, 'conditions'],
+	'register.sliceFirst': [...REGISTER, 'conditions'],
+	'register.balance': REGISTER_TOTALS,
+	'register.turnovers': REGISTER_TOTALS,
+	'register.balanceAndTurnovers': REGISTER_TOTALS,
+	'product.checkAvailability': [
+		'resource',
+		'operation',
+		'itemsCatalog',
+		'searchFields',
+		'ignoreDiacritics',
+		'stockSource',
+		'stockRegister',
+		'stockItemDimension',
+		'stockWarehouseDimension',
+		'stockQuantityField',
+		'stockSubtractFields',
+		'stockItemTypeField',
+		'warehouses',
+		'accountingRegister',
+		'chartOfAccounts',
+		'stockAccounts',
+		'itemExtDimension',
+		'accountingQuantityField',
+		'accountingItemTypeField',
+		'priceSource',
+		'priceRegister',
+		'priceItemDimension',
+		'priceTypeDimension',
+		'priceType',
+		'priceField',
+		'currency',
+		'pricesIncludeVat',
+		'stockDisplay',
+		'lowStockThreshold',
+	],
+};
+
+export const TOOL_OPERATIONS = new Set([
+	'record.get',
+	'record.getMany',
+	'record.search',
+	'register.getRecords',
+	'register.sliceLast',
+	'register.sliceFirst',
+	'register.balance',
+	'register.turnovers',
+	'register.balanceAndTurnovers',
+	'product.checkAvailability',
+]);
+
+const ROW_PARAMETERS = new Set(['filters', 'conditions']);
+
+const FROM_AI = /\$fromai/i;
+
+// n8n-workflow 2.48 resolves $data, $item, $items() and $thisItem to the same input item as $json and $input.
+const INPUT_ITEM = /\$(?:json|input)|\$(?:data|items?|thisItem)\b/;
+
+const INPUT_ITEM_MESSAGE =
+	"In AI tool mode use $fromAI() for model input and $('<node>').first().json for values from the workflow, not $json.";
+
+// Stems of names that hold personal data or cost; each matches only where a word starts, see words().
+const PRIVATE = [
+	'Телефон Telefon Telephone Phone Email Mail Почт Адрес Adres Address Контактн Contact',
+	'Паспорт Pasaport Passport Buletin Личност Рождени Nasteri Birth СНИЛС ПФР CPAS',
+	'ИНН IDNP ФискальныйКод CodFiscal Банковск Bancar BankAccount IBAN',
+	'ФизическиеЛица ФизическихЛиц Фамили Отчеств',
+	'Себестоимост Наценк Закуп Achizit Purchase Марж Margin Markup Adaos Cost',
+	'Поставщик Furnizor Supplier Приобретени ЦеныНоменклатурыКонтрагентов',
+]
+	.join(' ')
+	.split(' ')
+	.map(words);
+
+const MARKER_CHARS = ',"truncated":true'.length;
+
+export function isToolMode(fn: IExecuteFunctions): boolean {
+	return fn.getNode().type.endsWith('Tool') || fn.isToolExecution?.() === true;
+}
+
+export function assertToolAllowed(resource: string, operation: string): void {
+	if (!TOOL_OPERATIONS.has(`${resource}.${operation}`)) throw oneCError('TOOL_REFUSED');
+}
+
+export function assertNoAiStructure(node: INode, resource: string, operation: string): void {
+	const structural = STRUCTURAL[`${resource}.${operation}`];
+	if (structural === undefined) throw oneCError('TOOL_REFUSED');
+	for (const name of structural) {
+		const texts = strings(structuralPart(name, node.parameters[name]));
+		if (texts.some((text) => FROM_AI.test(text))) {
+			throw oneCError('TOOL_REFUSED', {
+				message: `The parameter "${name}" must be set in the node, not by the AI. Use $fromAI() only for values such as the search text, a key, the limit or a filter value.`,
+			});
+		}
+		// $parameter, $evaluateExpression or another node's data can carry model or chat text past any pattern.
+		if (texts.some((text) => text.startsWith('='))) {
+			throw oneCError('TOOL_REFUSED', {
+				message: `In AI tool mode the parameter "${name}" must be typed in the node, not built by an expression. Use expressions only for values such as the search text, a key, the limit or a filter value.`,
+			});
+		}
+		// A raw filter is refused as a tool anyway, and this message would show the agent its values.
+		const found =
+			name === 'rawFilter'
+				? undefined
+				: texts.find((text) => PRIVATE.some((stem) => words(text).includes(stem)));
+		if (found !== undefined) {
+			throw oneCError('TOOL_REFUSED', {
+				message: `In AI tool mode the parameter "${name}" may not name "${found}": it looks like personal data or cost. Remove it. For such data, call a sub-workflow with a 1C node (Call n8n Workflow Tool): there the node runs in normal mode, and you decide what the agent gets.`,
+			});
+		}
+	}
+	if (strings(node.parameters).some((text) => text.startsWith('=') && INPUT_ITEM.test(text))) {
+		throw oneCError('TOOL_REFUSED', { message: INPUT_ITEM_MESSAGE });
+	}
+}
+
+// An unset limit is '', null or undefined, which Number() turns into 0 or NaN.
+export function toolLimit(value: unknown): number {
+	const limit = Number(value);
+	return Number.isFinite(limit) && limit >= 1
+		? Math.min(Math.floor(limit), TOOL_MAX_LIMIT)
+		: TOOL_DEFAULT_LIMIT;
+}
+
+export function limitOf(toolMode: boolean, value: unknown, max: number): number {
+	if (toolMode) return Math.min(toolLimit(value), max);
+	const limit = Number(value);
+	if (!Number.isInteger(limit) || limit < 1 || limit > max) {
+		throw invalid(`Limit must be a whole number from 1 to ${max}.`);
+	}
+	return limit;
+}
+
+export function capToolOutput(items: INodeExecutionData[]): INodeExecutionData[] {
+	// Each item adds its JSON and a comma or the closing bracket; the 1 is the opening bracket.
+	const sizes = items.map((item) => JSON.stringify(item.json).length + 1);
+	let total = sizes.reduce((sum, size) => sum + size, 1);
+	if (total <= TOOL_MAX_OUTPUT_CHARS) return items;
+	let kept = items.length;
+	while (kept > 0 && total + MARKER_CHARS > TOOL_MAX_OUTPUT_CHARS) {
+		kept--;
+		total -= sizes[kept];
+	}
+	if (kept === 0) {
+		const error = oneCError('RESPONSE_TOO_LARGE', {
+			message: 'The result is too large for an AI agent. Choose fewer fields.',
+		});
+		return [{ ...items[0], json: toToolResult(error) }];
+	}
+	const last = items[kept - 1];
+	return [...items.slice(0, kept - 1), { ...last, json: { ...last.json, truncated: true } }];
+}
+
+// The product result is one item: its trailing products are dropped instead, measured as capToolOutput does.
+export function capProductOutput(result: IDataObject & { items: IDataObject[] }): IDataObject {
+	if (JSON.stringify([result]).length <= TOOL_MAX_OUTPUT_CHARS) return result;
+	const capped = { ...result, items: [...result.items], more: true, truncated: true };
+	while (capped.items.length > 0 && JSON.stringify([capped]).length > TOOL_MAX_OUTPUT_CHARS) {
+		capped.items.pop();
+	}
+	return capped;
+}
+
+// In filter and condition rows everything except `value` is structural.
+function structuralPart(name: string, raw: unknown): unknown {
+	if (!ROW_PARAMETERS.has(name) || !isRow(raw)) return raw;
+	return Object.values(raw).map((rows) =>
+		(Array.isArray(rows) ? rows : [rows]).map((row: unknown) =>
+			isRow(row)
+				? Object.entries(row)
+						.filter(([key]) => key !== 'value')
+						.map(([, value]) => value)
+				: row,
+		),
+	);
+}
+
+function strings(value: unknown): string[] {
+	if (typeof value === 'string') return [value];
+	if (value === null || typeof value !== 'object') return [];
+	return Object.values(value).flatMap(strings);
+}
+
+// 'НомерТелефона' becomes ' номер телефона' and 'IDNPКлиента' ' idnp клиента'.
+function words(name: string): string {
+	// Diacritics go first, so that DataNașterii matches Nasteri and a mark never splits a word.
+	return ` ${name
+		.normalize('NFD')
+		.replace(/\p{M}/gu, '')
+		.replace(/_|(?<=[\p{Ll}\d])(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/gu, ' ')}`.toLowerCase();
+}

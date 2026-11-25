@@ -1,0 +1,177 @@
+import { MAX_LITERAL_LENGTH } from '../constants';
+import type { EdmType } from '../types';
+import { invalid } from './errors';
+
+export const EMPTY_GUID = '00000000-0000-0000-0000-000000000000';
+export const EMPTY_DATE = '0001-01-01T00:00:00';
+const MAX_ABS_NUMBER = 1e15;
+// A double keeps every number of up to 15 significant digits exactly, and may round longer ones.
+const MAX_SIGNIFICANT_DIGITS = 15;
+const GUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?)?$/;
+const NUMBER_PATTERN = /^-?\d+(?:\.\d+)?$/;
+const LONE_SURROGATE = /[\uD800-\uDFFF]/u;
+export const NUMERIC_TYPES = new Set([
+	'Edm.Int16',
+	'Edm.Int32',
+	'Edm.Int64',
+	'Edm.Double',
+	'Edm.Decimal',
+	'Edm.Byte',
+	'Edm.SByte',
+	'Edm.Single',
+]);
+const DATE_MESSAGE =
+	'Dates must look like 2026-11-24, 2026-11-24T10:15 or 2026-11-24T10:15:30, with a year from 0001 to 3999 and no time zone (1C times have none).';
+const NUMBER_MESSAGE =
+	'Numbers must be written with digits and an optional decimal point, like 10 or -10.5, with no exponent, at most 15 significant digits and at most 1000000000000000 in size.';
+
+export function assertCleanText(value: string, maxLength: number): void {
+	if (typeof value !== 'string') throw invalid('Expected a text value.');
+	for (let i = 0; i < value.length; i++) {
+		const code = value.charCodeAt(i);
+		if (code < 0x20 || code === 0x7f) {
+			throw invalid('Text values cannot contain control characters such as line breaks or tabs.');
+		}
+	}
+	if (LONE_SURROGATE.test(value)) {
+		throw invalid('A text value contains a broken Unicode character.');
+	}
+	if (value.length > maxLength) {
+		throw invalid(`Text values can have at most ${maxLength} characters.`);
+	}
+}
+
+export function stringLiteral(value: string, maxLength: number = MAX_LITERAL_LENGTH): string {
+	assertCleanText(value, maxLength);
+	return `'${value.replace(/'/g, "''")}'`;
+}
+
+export function guidLiteral(value: string): string {
+	const text = typeof value === 'string' ? value.trim() : '';
+	if (!GUID_PATTERN.test(text)) {
+		throw invalid(
+			'Not a valid GUID. A GUID has 32 hexadecimal digits in the form 8d04ce3c-1c4a-11e6-80c4-00155d0a0b00.',
+		);
+	}
+	return `guid'${text.toLowerCase()}'`;
+}
+
+function daysInMonth(year: number, month: number): number {
+	if (month === 2) return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0 ? 29 : 28;
+	return [4, 6, 9, 11].includes(month) ? 30 : 31;
+}
+
+function parseDate(value: string): { year: number; month: number; day: number; time?: string } {
+	const match = typeof value === 'string' ? DATE_PATTERN.exec(value.trim()) : null;
+	if (match) {
+		const [, y, m, d, hours, minutes, seconds = '00'] = match;
+		const year = Number(y);
+		const month = Number(m);
+		const day = Number(d);
+		const timeValid =
+			hours === undefined ||
+			(Number(hours) <= 23 && Number(minutes) <= 59 && Number(seconds) <= 59);
+		if (
+			year >= 1 &&
+			year <= 3999 &&
+			month >= 1 &&
+			month <= 12 &&
+			day >= 1 &&
+			day <= daysInMonth(year, month) &&
+			timeValid
+		) {
+			return {
+				year,
+				month,
+				day,
+				time: hours === undefined ? undefined : `${hours}:${minutes}:${seconds}`,
+			};
+		}
+	}
+	throw invalid(DATE_MESSAGE);
+}
+
+function formatDate(year: number, month: number, day: number, time: string): string {
+	const pad = (n: number, width: number) => String(n).padStart(width, '0');
+	return `${pad(year, 4)}-${pad(month, 2)}-${pad(day, 2)}T${time}`;
+}
+
+export function normalizeDateTime(value: string): string {
+	const { year, month, day, time } = parseDate(value);
+	return formatDate(year, month, day, time ?? '00:00:00');
+}
+
+export function dateTimeLiteral(value: string): string {
+	return `datetime'${normalizeDateTime(value)}'`;
+}
+
+/** The current time in `timeZone` as a naive 1C date-time, YYYY-MM-DDTHH:MM:SS. */
+export function nowLocal(timeZone: string, now: Date = new Date()): string {
+	const parts = new Intl.DateTimeFormat('en-US', {
+		timeZone,
+		hourCycle: 'h23',
+		year: 'numeric',
+		month: '2-digit',
+		day: '2-digit',
+		hour: '2-digit',
+		minute: '2-digit',
+		second: '2-digit',
+	}).formatToParts(now);
+	const part = (type: string) => parts.find((p) => p.type === type)?.value;
+	return `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}:${part('second')}`;
+}
+
+export function periodArg(value: string, bound: 'start' | 'end' | 'balanceAt'): string {
+	const { year, month, day, time } = parseDate(value);
+	if (time !== undefined) return `datetime'${formatDate(year, month, day, time)}'`;
+	if (bound === 'start') return `datetime'${formatDate(year, month, day, '00:00:00')}'`;
+	if (bound === 'end') return `datetime'${formatDate(year, month, day, '23:59:59')}'`;
+	// A balance at a moment excludes movements at that moment, so a day ends at the next midnight.
+	if (day < daysInMonth(year, month)) {
+		return dateTimeLiteral(formatDate(year, month, day + 1, '00:00:00'));
+	}
+	if (month < 12) return dateTimeLiteral(formatDate(year, month + 1, 1, '00:00:00'));
+	return dateTimeLiteral(formatDate(year + 1, 1, 1, '00:00:00'));
+}
+
+function plainDecimal(n: number): string {
+	const text = String(n);
+	// String() writes numbers below 1e-6 with an exponent, which the literal must not have.
+	const match = /^(-?)(\d)(?:\.(\d+))?e-(\d+)$/.exec(text);
+	if (!match) return text;
+	const [, sign, digit, fraction = '', exponent] = match;
+	return `${sign}0.${'0'.repeat(Number(exponent) - 1)}${digit}${fraction}`;
+}
+
+export function numberLiteral(value: number | string): string {
+	let n = NaN;
+	if (typeof value === 'number') n = value;
+	else if (typeof value === 'string' && NUMBER_PATTERN.test(value.trim())) {
+		const digits = value.trim().replace(/[-.]/g, '').replace(/^0+/, '').replace(/0+$/, '');
+		if (digits.length <= MAX_SIGNIFICANT_DIGITS) n = Number(value);
+	}
+	if (!Number.isFinite(n) || Math.abs(n) > MAX_ABS_NUMBER) throw invalid(NUMBER_MESSAGE);
+	return plainDecimal(n);
+}
+
+export function booleanLiteral(value: boolean | string): string {
+	const v = typeof value === 'string' ? value.trim() : value;
+	if (v === true || v === 'true') return 'true';
+	if (v === false || v === 'false') return 'false';
+	throw invalid('Expected true or false.');
+}
+
+export function literalFor(type: EdmType, value: unknown): string {
+	if (type === 'Edm.Guid') {
+		return value === null || value === '' ? `guid'${EMPTY_GUID}'` : guidLiteral(value as string);
+	}
+	if (type === 'Edm.DateTime') {
+		return value === null || value === ''
+			? `datetime'${EMPTY_DATE}'`
+			: dateTimeLiteral(value as string);
+	}
+	if (type === 'Edm.Boolean') return booleanLiteral(value as boolean | string);
+	if (NUMERIC_TYPES.has(type)) return numberLiteral(value as number | string);
+	throw invalid(`Values of type ${type} cannot be written as an OData literal.`);
+}

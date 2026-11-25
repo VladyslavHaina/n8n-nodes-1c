@@ -1,0 +1,36 @@
+{
+	"id": "e2e1cExchange001",
+	"name": "e2e CommerceML exchange",
+	"active": false,
+	"settings": { "executionOrder": "v1", "timezone": "Europe/Chisinau" },
+	"connections": {
+		"1C Exchange": { "main": [[{ "node": "To sink", "type": "main", "index": 0 }]] }
+	},
+	"nodes": [
+		{
+			"id": "0b5c1e0a-0008-4000-8000-000000000001",
+			"name": "1C Exchange",
+			"type": "@polidataverse/n8n-nodes-1c.oneCExchangeTrigger",
+			"typeVersion": 1,
+			"position": [0, 0],
+			"webhookId": "__EXCHANGE_WEBHOOK_ID__",
+			"parameters": {},
+			"credentials": { "oneCExchangeApi": { "id": "e2eExchange00001", "name": "1C exchange" } }
+		},
+		{
+			"id": "0b5c1e0a-0008-4000-8000-000000000002",
+			"name": "To sink",
+			"type": "n8n-nodes-base.httpRequest",
+			"typeVersion": 4.2,
+			"position": [300, 0],
+			"parameters": {
+				"method": "POST",
+				"url": "__ODATA__/sink/exchange",
+				"sendBody": true,
+				"specifyBody": "json",
+				"jsonBody": "={{ JSON.stringify($json) }}",
+				"options": {}
+			}
+		}
+	]
+}

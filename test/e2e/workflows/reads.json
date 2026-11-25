@@ -1,0 +1,161 @@
+{
+	"id": "e2e1cReads000001",
+	"name": "e2e reads",
+	"active": false,
+	"settings": { "executionOrder": "v1", "timezone": "Europe/Chisinau" },
+	"connections": {
+		"Start": {
+			"main": [
+				[
+					{ "node": "Get many", "type": "main", "index": 0 },
+					{ "node": "Search", "type": "main", "index": 0 },
+					{ "node": "Product accumulation", "type": "main", "index": 0 },
+					{ "node": "Product accounting", "type": "main", "index": 0 },
+					{ "node": "Balance", "type": "main", "index": 0 },
+					{ "node": "Slice last", "type": "main", "index": 0 },
+					{ "node": "Invoice PDF", "type": "main", "index": 0 }
+				]
+			]
+		}
+	},
+	"nodes": [
+		{
+			"id": "0b5c1e0a-0001-4000-8000-000000000001",
+			"name": "Start",
+			"type": "n8n-nodes-base.manualTrigger",
+			"typeVersion": 1,
+			"position": [0, 0],
+			"parameters": {}
+		},
+		{
+			"id": "0b5c1e0a-0001-4000-8000-000000000002",
+			"name": "Get many",
+			"type": "@polidataverse/n8n-nodes-1c.oneC",
+			"typeVersion": 1,
+			"position": [300, -300],
+			"parameters": {
+				"resource": "record",
+				"operation": "getMany",
+				"entitySet": "Catalog_Номенклатура",
+				"filters": {
+					"conditions": [
+						{ "field": "Description", "operator": "contains", "value": "Samsung Galaxy" }
+					]
+				},
+				"fields": ["Description", "Code", "Артикул"],
+				"limit": 5
+			},
+			"credentials": { "oneCODataApi": { "id": "e2eODataRO000001", "name": "1C trade read-only" } }
+		},
+		{
+			"id": "0b5c1e0a-0001-4000-8000-000000000003",
+			"name": "Search",
+			"type": "@polidataverse/n8n-nodes-1c.oneC",
+			"typeVersion": 1,
+			"position": [300, -200],
+			"parameters": {
+				"resource": "record",
+				"operation": "search",
+				"entitySet": "Catalog_Номенклатура",
+				"searchText": "masina",
+				"searchFields": ["Description"],
+				"ignoreDiacritics": true,
+				"fields": ["Description", "Code"],
+				"limit": 10
+			},
+			"credentials": { "oneCODataApi": { "id": "e2eODataRO000001", "name": "1C trade read-only" } }
+		},
+		{
+			"id": "0b5c1e0a-0001-4000-8000-000000000004",
+			"name": "Product accumulation",
+			"type": "@polidataverse/n8n-nodes-1c.oneC",
+			"typeVersion": 1,
+			"position": [300, -100],
+			"parameters": {
+				"resource": "product",
+				"operation": "checkAvailability",
+				"searchText": "samsung",
+				"stockSource": "accumulation",
+				"stockDisplay": "exact",
+				"priceType": "00000601-1c4a-11ef-80c4-00155d0a0b00"
+			},
+			"credentials": { "oneCODataApi": { "id": "e2eODataRO000001", "name": "1C trade read-only" } }
+		},
+		{
+			"id": "0b5c1e0a-0001-4000-8000-000000000005",
+			"name": "Product accounting",
+			"type": "@polidataverse/n8n-nodes-1c.oneC",
+			"typeVersion": 1,
+			"position": [300, 0],
+			"parameters": {
+				"resource": "product",
+				"operation": "checkAvailability",
+				"searchText": "samsung",
+				"stockSource": "accounting",
+				"stockDisplay": "exact",
+				"priceType": "00000601-1c4a-11ef-80c4-00155d0a0b00"
+			},
+			"credentials": { "oneCODataApi": { "id": "e2eODataRO000001", "name": "1C trade read-only" } }
+		},
+		{
+			"id": "0b5c1e0a-0001-4000-8000-000000000006",
+			"name": "Balance",
+			"type": "@polidataverse/n8n-nodes-1c.oneC",
+			"typeVersion": 1,
+			"position": [300, 100],
+			"parameters": {
+				"resource": "register",
+				"operation": "balance",
+				"register": "AccumulationRegister_ТоварыНаСкладах",
+				"conditions": {
+					"conditions": [
+						{
+							"field": "Номенклатура_Key",
+							"operator": "eq",
+							"value": "00000301-1c4a-11ef-80c4-00155d0a0b00"
+						}
+					]
+				}
+			},
+			"credentials": { "oneCODataApi": { "id": "e2eODataRO000001", "name": "1C trade read-only" } }
+		},
+		{
+			"id": "0b5c1e0a-0001-4000-8000-000000000007",
+			"name": "Slice last",
+			"type": "@polidataverse/n8n-nodes-1c.oneC",
+			"typeVersion": 1,
+			"position": [300, 200],
+			"parameters": {
+				"resource": "register",
+				"operation": "sliceLast",
+				"register": "InformationRegister_ЦеныНоменклатуры",
+				"conditions": {
+					"conditions": [
+						{
+							"field": "Номенклатура_Key",
+							"operator": "eq",
+							"value": "00000301-1c4a-11ef-80c4-00155d0a0b00"
+						}
+					]
+				}
+			},
+			"credentials": { "oneCODataApi": { "id": "e2eODataRO000001", "name": "1C trade read-only" } }
+		},
+		{
+			"id": "0b5c1e0a-0001-4000-8000-000000000008",
+			"name": "Invoice PDF",
+			"type": "@polidataverse/n8n-nodes-1c.oneC",
+			"typeVersion": 1,
+			"position": [300, 300],
+			"parameters": {
+				"resource": "httpService",
+				"operation": "call",
+				"method": "GET",
+				"path": "test/invoice.pdf",
+				"responseFormat": "auto",
+				"binaryPropertyName": "data"
+			},
+			"credentials": { "oneCODataApi": { "id": "e2eODataRW000001", "name": "1C trade read-write" } }
+		}
+	]
+}

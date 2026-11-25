@@ -1,0 +1,165 @@
+import type {
+	ICredentialDataDecryptedObject,
+	ICredentialTestRequest,
+	ICredentialType,
+	IDataObject,
+	IHttpRequestOptions,
+	Icon,
+	INodeProperties,
+} from 'n8n-workflow';
+import { normalizeCredentials } from '../nodes/shared/credentials';
+
+const ABSOLUTE_URL = /^[a-z][a-z\d+\-.]*:\/\//i;
+
+export class OneCODataApi implements ICredentialType {
+	name = 'oneCODataApi';
+
+	displayName = '1C:Enterprise OData API';
+
+	icon: Icon = { light: 'file:../nodes/OneC/onec.svg', dark: 'file:../nodes/OneC/onec.dark.svg' };
+
+	restrictToSupportedNodes = true as const;
+
+	// n8n's domain fields would restrict nothing: only the 1C nodes may use this credential, and they ignore them.
+	hideDomainRestrictionFields = true;
+
+	properties: INodeProperties[] = [
+		{
+			displayName: 'Publication URL',
+			name: 'baseUrl',
+			type: 'string',
+			required: true,
+			default: '',
+			placeholder: 'e.g. https://1c.example.md/trade',
+			description:
+				'Address of the 1C web publication, without /odata/standard.odata. Use https; http works only for localhost.',
+		},
+		{
+			displayName: 'Username',
+			name: 'username',
+			type: 'string',
+			required: true,
+			default: '',
+			description: 'The 1C user name. A Latin login is recommended; other letters work too.',
+		},
+		{
+			displayName: 'Password',
+			name: 'password',
+			type: 'string',
+			typeOptions: { password: true },
+			default: '',
+			description: 'Leave empty if the 1C user has no password',
+		},
+		{
+			displayName: 'Access',
+			name: 'access',
+			type: 'options',
+			options: [
+				{ name: 'Read only', value: 'read' },
+				{ name: 'Read and write', value: 'readWrite' },
+			],
+			default: 'read',
+			description:
+				'Read and write allows creating, changing and posting records, and HTTP service calls. Give such a credential a 1C user whose role allows only the objects n8n may change.',
+		},
+		{
+			displayName: 'How to Pass Virtual-Table Parameters',
+			name: 'virtualTableParameters',
+			type: 'options',
+			options: [
+				{ name: 'Query string', value: 'query' },
+				{ name: 'Path', value: 'path' },
+				{ name: 'Path with doubled quotes', value: 'pathDoubled' },
+			],
+			default: 'query',
+			description:
+				'How register balances, turnovers and slices receive their parameters. Keep Query string unless your 1C base needs a path style; path styles are limited by the web server (IIS allows 260 characters in one URL segment).',
+		},
+		{
+			displayName: 'Cloudflare Access Client ID',
+			name: 'cfAccessClientId',
+			type: 'string',
+			default: '',
+			description: 'Optional. The client ID of a Cloudflare Access service token.',
+		},
+		{
+			displayName: 'Cloudflare Access Client Secret',
+			name: 'cfAccessClientSecret',
+			type: 'string',
+			typeOptions: { password: true },
+			default: '',
+			description: 'Optional. Sent only when both the client ID and the secret are set.',
+		},
+	];
+
+	authenticate = async (
+		credentials: ICredentialDataDecryptedObject,
+		requestOptions: IHttpRequestOptions,
+	): Promise<IHttpRequestOptions> => {
+		const creds = normalizeCredentials(credentials);
+		const raw: unknown =
+			requestOptions.url ?? (requestOptions as IHttpRequestOptions & { uri?: unknown }).uri;
+		if (typeof raw !== 'string' || raw === '') {
+			throw new Error('The request has no URL');
+		}
+
+		let target: string;
+		if (ABSOLUTE_URL.test(raw)) {
+			target = raw;
+		} else if (raw.startsWith('//')) {
+			throw new Error('Scheme-relative URLs are not allowed');
+		} else if (typeof requestOptions.baseURL === 'string') {
+			// The same join as axios combineURLs, which builds the URL that is sent.
+			target = requestOptions.baseURL.replace(/\/+$/, '') + '/' + raw.replace(/^\/+/, '');
+		} else {
+			throw new Error('The request has a relative URL and no base URL');
+		}
+
+		const outside = new Error(
+			'This credential sends requests only to the OData and HTTP services of its own 1C publication',
+		);
+		if (!URL.canParse(target)) {
+			throw outside;
+		}
+		const url = new URL(target);
+		const insidePublication =
+			url.pathname.startsWith(`${creds.basePath}/odata/standard.odata/`) ||
+			url.pathname.startsWith(`${creds.basePath}/hs/`);
+		if (url.username || url.password || url.origin !== creds.origin || !insidePublication) {
+			throw outside;
+		}
+
+		const headers: IDataObject = {
+			...requestOptions.headers,
+			Authorization:
+				'Basic ' + Buffer.from(`${creds.username}:${creds.password}`, 'utf8').toString('base64'),
+		};
+		if (creds.cfAccess) {
+			headers['CF-Access-Client-Id'] = creds.cfAccess.id;
+			headers['CF-Access-Client-Secret'] = creds.cfAccess.secret;
+		}
+		const options: IHttpRequestOptions = { ...requestOptions, headers };
+		delete options.auth;
+		return options;
+	};
+
+	test: ICredentialTestRequest = {
+		request: {
+			baseURL: '={{$credentials.baseUrl.trim()}}',
+			url: '/odata/standard.odata/?$format=json',
+			method: 'GET',
+			disableFollowRedirect: true,
+		},
+		rules: [
+			{
+				type: 'responseSuccessBody',
+				properties: {
+					key: 'value.length',
+					value: 0,
+					message:
+						'OData is on but publishes no objects. Ask your 1C partner to add them in the standard OData interface settings.',
+				},
+			},
+		],
+	};
+}

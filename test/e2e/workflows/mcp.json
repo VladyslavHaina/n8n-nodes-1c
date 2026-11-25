@@ -1,0 +1,62 @@
+{
+	"id": "e2e1cMcpServer01",
+	"name": "e2e MCP server",
+	"active": false,
+	"settings": { "executionOrder": "v1", "timezone": "Europe/Chisinau" },
+	"connections": {
+		"search_items": {
+			"ai_tool": [[{ "node": "MCP Server Trigger", "type": "ai_tool", "index": 0 }]]
+		},
+		"search_any_object": {
+			"ai_tool": [[{ "node": "MCP Server Trigger", "type": "ai_tool", "index": 0 }]]
+		}
+	},
+	"nodes": [
+		{
+			"id": "0b5c1e0a-0005-4000-8000-000000000001",
+			"name": "MCP Server Trigger",
+			"type": "@n8n/n8n-nodes-langchain.mcpTrigger",
+			"typeVersion": 2,
+			"position": [0, 0],
+			"webhookId": "__MCP_WEBHOOK_ID__",
+			"parameters": { "authentication": "headerAuth", "path": "__MCP_PATH__" },
+			"credentials": { "httpHeaderAuth": { "id": "e2eMcpHeader0001", "name": "MCP key" } }
+		},
+		{
+			"id": "0b5c1e0a-0005-4000-8000-000000000002",
+			"name": "search_items",
+			"type": "@polidataverse/n8n-nodes-1c.oneCTool",
+			"typeVersion": 1,
+			"position": [-200, 200],
+			"parameters": {
+				"descriptionType": "manual",
+				"toolDescription": "Find catalog items in 1C by name",
+				"resource": "record",
+				"operation": "search",
+				"entitySet": "Catalog_Номенклатура",
+				"searchText": "={{ $fromAI('searchText', 'Words of the item name', 'string') }}",
+				"searchFields": ["Description"],
+				"ignoreDiacritics": true,
+				"limit": "={{ $fromAI('limit', 'How many items to return', 'number') }}"
+			},
+			"credentials": { "oneCODataApi": { "id": "e2eODataRO000001", "name": "1C trade read-only" } }
+		},
+		{
+			"id": "0b5c1e0a-0005-4000-8000-000000000003",
+			"name": "search_any_object",
+			"type": "@polidataverse/n8n-nodes-1c.oneCTool",
+			"typeVersion": 1,
+			"position": [200, 200],
+			"parameters": {
+				"descriptionType": "manual",
+				"toolDescription": "Search any 1C object chosen by the AI",
+				"resource": "record",
+				"operation": "search",
+				"entitySet": "={{ $fromAI('entitySet', 'The 1C object to search', 'string') }}",
+				"searchText": "={{ $fromAI('searchText', 'Words to find', 'string') }}",
+				"searchFields": ["Description"]
+			},
+			"credentials": { "oneCODataApi": { "id": "e2eODataRO000001", "name": "1C trade read-only" } }
+		}
+	]
+}

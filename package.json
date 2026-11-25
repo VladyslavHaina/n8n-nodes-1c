@@ -1,0 +1,54 @@
+{
+	"name": "@polidataverse/n8n-nodes-1c",
+	"version": "0.1.0",
+	"description": "Connect n8n to 1C:Enterprise 8.3: catalogs, documents, stock, prices and AI-agent tools over the standard OData interface",
+	"license": "UNLICENSED",
+	"keywords": [
+		"n8n-community-node-package",
+		"1c",
+		"1c-enterprise",
+		"odata"
+	],
+	"author": {
+		"name": "Polidataverse"
+	},
+	"scripts": {
+		"build": "n8n-node build",
+		"lint": "n8n-node lint",
+		"lint:fix": "n8n-node lint --fix",
+		"dev": "n8n-node dev",
+		"test": "tsc -p tsconfig.test.json && node --test \".test-dist/test/unit/**/*.test.js\"",
+		"test:e2e": "bash test/e2e/run.sh"
+	},
+	"files": [
+		"dist",
+		"!dist/tsconfig.tsbuildinfo",
+		"examples",
+		"CHANGELOG.md"
+	],
+	"n8n": {
+		"n8nNodesApiVersion": 1,
+		"strict": false,
+		"credentials": [
+			"dist/credentials/OneCODataApi.credentials.js",
+			"dist/credentials/OneCExchangeApi.credentials.js"
+		],
+		"nodes": [
+			"dist/nodes/OneC/OneC.node.js",
+			"dist/nodes/OneCTrigger/OneCTrigger.node.js",
+			"dist/nodes/OneCExchangeTrigger/OneCExchangeTrigger.node.js"
+		]
+	},
+	"devDependencies": {
+		"@n8n/node-cli": "0.58.5",
+		"@types/node": "24.19.2",
+		"eslint": "9.32.0",
+		"n8n-workflow": "2.48.2",
+		"prettier": "3.6.2",
+		"typescript": "5.9.2"
+	},
+	"peerDependencies": {
+		"n8n-workflow": "*"
+	},
+	"private": true
+}

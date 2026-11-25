@@ -1,0 +1,302 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic edge cases for the $metadata parser, written for the tests. The schema elements carry a prefix on purpose: the parser matches local names only. -->
+<edmx:Edmx xmlns:edmx="http://schemas.microsoft.com/ado/2007/06/edmx" Version="1.0">
+  <edmx:DataServices xmlns:m="http://schemas.microsoft.com/ado/2007/08/dataservices/metadata" m:DataServiceVersion="3.0" m:MaxDataServiceVersion="3.0">
+    <edm:Schema xmlns:edm="http://schemas.microsoft.com/ado/2009/11/edm" Namespace="StandardODATA">
+      <edm:Documentation><edm:Summary>Unknown elements are skipped.</edm:Summary></edm:Documentation>
+      <edm:Using Namespace="Other.Schema" Alias="Other"/>
+      <!-- Underscores and digits in the name; a tabular section whose own name has an underscore. -->
+      <edm:EntityType Name="Catalog_Товары_2024" OpenType="true">
+        <edm:Key>
+          <edm:PropertyRef Name="Ref_Key"/>
+        </edm:Key>
+        <edm:Property Name="Ref_Key" Type="Edm.Guid" Nullable="false"/>
+        <edm:Property Name="Description" Type="Edm.String"/>
+        <edm:Property Name="Parent_Key" Type="Edm.Guid" Nullable="false"/>
+        <edm:Property Name="Склад_Key" Type="Edm.Guid" Nullable="false"/>
+        <edm:Property Name="Основание" Type="Edm.String" Nullable="false"/>
+        <edm:Property Name="Ячейки" Type="Edm.String" Nullable="false"/>
+        <edm:Property Name="Доп_Реквизиты" Type="Collection(StandardODATA.Catalog_Товары_2024_Доп_Реквизиты_RowType)" Nullable="false"/>
+        <edm:Property Name="Архив" Type="Collection(StandardODATA.Catalog_Товары_2024_Архив_RowType)" Nullable="false"/>
+        <edm:Property Name="Основание_Type" Type="Edm.String" Nullable="false"/>
+        <edm:Property Name="Вес_Type" Type="Edm.String" Nullable="false"/>
+        <edm:NavigationProperty Name="Parent" Relationship="StandardODATA.Catalog_Товары_2024_Parent" FromRole="Begin" ToRole="End"/>
+        <edm:NavigationProperty Name="Склад" Relationship="StandardODATA.Catalog_Товары_2024_Склад" FromRole="Items" ToRole="Owner"/>
+        <edm:NavigationProperty Name="Поставщик" Relationship="StandardODATA.Нет_Такой_Связи" FromRole="Begin" ToRole="End"/>
+        <edm:Documentation>Unknown children of a type are skipped too.</edm:Documentation>
+      </edm:EntityType>
+      <edm:EntityType Name="Catalog_Товары_2024_Доп_Реквизиты">
+        <edm:Key>
+          <edm:PropertyRef Name="Ref_Key"/>
+          <edm:PropertyRef Name="LineNumber"/>
+        </edm:Key>
+        <edm:Property Name="Ref_Key" Type="Edm.Guid" Nullable="false"/>
+        <edm:Property Name="LineNumber" Type="Edm.Int64" Nullable="false"/>
+        <edm:Property Name="Значение" Type="Edm.String" Nullable="false"/>
+      </edm:EntityType>
+      <!-- A catalog whose name looks like a tabular section of Catalog_Товары_2024; Ячейки is plain text there. -->
+      <edm:EntityType Name="Catalog_Товары_2024_Ячейки">
+        <edm:Key>
+          <edm:PropertyRef Name="Ref_Key"/>
+        </edm:Key>
+        <edm:Property Name="Ref_Key" Type="Edm.Guid" Nullable="false"/>
+        <edm:Property Name="Размеры" Type="Collection(StandardODATA.Catalog_Товары_2024_Ячейки_Размеры_RowType)" Nullable="false"/>
+      </edm:EntityType>
+      <edm:EntityType Name="Catalog_Товары_2024_Ячейки_Размеры">
+        <edm:Key>
+          <edm:PropertyRef Name="Ref_Key"/>
+          <edm:PropertyRef Name="LineNumber"/>
+        </edm:Key>
+        <edm:Property Name="Ref_Key" Type="Edm.Guid" Nullable="false"/>
+        <edm:Property Name="LineNumber" Type="Edm.Int64" Nullable="false"/>
+        <edm:Property Name="Ширина" Type="Edm.Double" Nullable="false"/>
+      </edm:EntityType>
+      <edm:EntityType Name="Catalog_Склады_3">
+        <edm:Key>
+          <edm:PropertyRef Name="Ref_Key"/>
+        </edm:Key>
+        <edm:Property Name="Ref_Key" Type="Edm.Guid" Nullable="false"/>
+        <edm:Property Name="Description" Type="Edm.String" Nullable="false"/>
+      </edm:EntityType>
+      <edm:EntityType Name="ExchangePlan_Обмен_11_0_Розница_1_0">
+        <edm:Key>
+          <edm:PropertyRef Name="Ref_Key"/>
+        </edm:Key>
+        <edm:Property Name="Ref_Key" Type="Edm.Guid" Nullable="false"/>
+        <edm:Property Name="Code" Type="Edm.String" Nullable="false"/>
+      </edm:EntityType>
+      <edm:EntityType Name="Document_Заказ_1" OpenType="true">
+        <edm:Key>
+          <edm:PropertyRef Name="Ref_Key"/>
+        </edm:Key>
+        <edm:Property Name="Ref_Key" Type="Edm.Guid" Nullable="false"/>
+        <edm:Property Name="Posted" Type="Edm.Boolean" Nullable="false"/>
+      </edm:EntityType>
+      <!-- Independent registers: no _RecordType set. -->
+      <edm:EntityType Name="InformationRegister_пр_Очередь_11_0">
+        <edm:Key>
+          <edm:PropertyRef Name="Идентификатор"/>
+        </edm:Key>
+        <edm:Property Name="Идентификатор" Type="Edm.String" Nullable="false"/>
+        <edm:Property Name="Состояние" Type="Edm.String" Nullable="false"/>
+      </edm:EntityType>
+      <edm:EntityType Name="InformationRegister_Курсы_1">
+        <edm:Key>
+          <edm:PropertyRef Name="Period"/>
+          <edm:PropertyRef Name="Валюта"/>
+        </edm:Key>
+        <edm:Property Name="Period" Type="Edm.DateTime" Nullable="false"/>
+        <edm:Property Name="Валюта" Type="Edm.String" Nullable="false"/>
+        <edm:Property Name="Курс" Type="Edm.Double" Nullable="false"/>
+      </edm:EntityType>
+      <!-- Recorder-subordinate registers: the set type holds only the record set. -->
+      <edm:EntityType Name="InformationRegister_Цены_2" OpenType="true">
+        <edm:Key>
+          <edm:PropertyRef Name="Recorder"/>
+          <edm:PropertyRef Name="Recorder_Type"/>
+        </edm:Key>
+        <edm:Property Name="Recorder" Type="Edm.String" Nullable="false"/>
+        <edm:Property Name="RecordSet" Type="Collection(StandardODATA.InformationRegister_Цены_2_RowType)" Nullable="false"/>
+        <edm:Property Name="Recorder_Type" Type="Edm.String" Nullable="false"/>
+      </edm:EntityType>
+      <edm:EntityType Name="InformationRegister_Цены_2_RecordType" OpenType="true">
+        <edm:Key>
+          <edm:PropertyRef Name="Period"/>
+          <edm:PropertyRef Name="Товар_Key"/>
+        </edm:Key>
+        <edm:Property Name="Recorder" Type="Edm.String" Nullable="false"/>
+        <edm:Property Name="Period" Type="Edm.DateTime" Nullable="false"/>
+        <edm:Property Name="LineNumber" Type="Edm.Int64" Nullable="false"/>
+        <edm:Property Name="Active" Type="Edm.Boolean" Nullable="false"/>
+        <edm:Property Name="Товар_Key" Type="Edm.Guid" Nullable="false"/>
+        <edm:Property Name="Цена" Type="Edm.Double" Nullable="false"/>
+        <edm:Property Name="Recorder_Type" Type="Edm.String" Nullable="false"/>
+        <edm:NavigationProperty Name="Товар" Relationship="StandardODATA.InformationRegister_Цены_2_RecordType_Товар" FromRole="Begin" ToRole="End"/>
+      </edm:EntityType>
+      <edm:EntityType Name="AccumulationRegister_Остатки_2" OpenType="true">
+        <edm:Key>
+          <edm:PropertyRef Name="Recorder"/>
+          <edm:PropertyRef Name="Recorder_Type"/>
+        </edm:Key>
+        <edm:Property Name="Recorder" Type="Edm.String" Nullable="false"/>
+        <edm:Property Name="RecordSet" Type="Collection(StandardODATA.AccumulationRegister_Остатки_2_RowType)" Nullable="false"/>
+        <edm:Property Name="Recorder_Type" Type="Edm.String" Nullable="false"/>
+      </edm:EntityType>
+      <edm:EntityType Name="AccumulationRegister_Остатки_2_RecordType" OpenType="true">
+        <edm:Key>
+          <edm:PropertyRef Name="Recorder"/>
+          <edm:PropertyRef Name="LineNumber"/>
+          <edm:PropertyRef Name="Recorder_Type"/>
+        </edm:Key>
+        <edm:Property Name="Recorder" Type="Edm.String" Nullable="false"/>
+        <edm:Property Name="Period" Type="Edm.DateTime" Nullable="false"/>
+        <edm:Property Name="LineNumber" Type="Edm.Int64" Nullable="false"/>
+        <edm:Property Name="Active" Type="Edm.Boolean" Nullable="false"/>
+        <edm:Property Name="RecordType" Type="Edm.String" Nullable="false"/>
+        <edm:Property Name="Товар_Key" Type="Edm.Guid" Nullable="false"/>
+        <edm:Property Name="Партия" Type="Edm.String" Nullable="false"/>
+        <edm:Property Name="Количество" Type="Edm.Double" Nullable="false"/>
+        <edm:Property Name="Партия_Type" Type="Edm.String" Nullable="false"/>
+        <edm:Property Name="Recorder_Type" Type="Edm.String" Nullable="false"/>
+      </edm:EntityType>
+      <!-- A register with one recorder type publishes Recorder_Key and no Recorder_Type. -->
+      <edm:EntityType Name="AccumulationRegister_Выпуск_1">
+        <edm:Key>
+          <edm:PropertyRef Name="Recorder_Key"/>
+        </edm:Key>
+        <edm:Property Name="Recorder_Key" Type="Edm.Guid" Nullable="false"/>
+        <edm:Property Name="RecordSet" Type="Collection(StandardODATA.AccumulationRegister_Выпуск_1_RowType)" Nullable="false"/>
+      </edm:EntityType>
+      <edm:EntityType Name="AccumulationRegister_Выпуск_1_RecordType">
+        <edm:Key>
+          <edm:PropertyRef Name="Recorder_Key"/>
+          <edm:PropertyRef Name="LineNumber"/>
+        </edm:Key>
+        <edm:Property Name="Recorder_Key" Type="Edm.Guid" Nullable="false"/>
+        <edm:Property Name="Period" Type="Edm.DateTime" Nullable="false"/>
+        <edm:Property Name="LineNumber" Type="Edm.Int64" Nullable="false"/>
+        <edm:Property Name="Active" Type="Edm.Boolean" Nullable="false"/>
+        <edm:Property Name="Изделие_Key" Type="Edm.Guid" Nullable="false"/>
+        <edm:Property Name="Количество" Type="Edm.Double" Nullable="false"/>
+      </edm:EntityType>
+      <!-- I12: names that are special on plain objects stay plain data. -->
+      <edm:EntityType Name="__proto__">
+        <edm:Key>
+          <edm:PropertyRef Name="constructor"/>
+        </edm:Key>
+        <edm:Property Name="constructor" Type="Edm.String" Nullable="false"/>
+        <edm:Property Name="prototype" Type="Edm.String" Nullable="false"/>
+      </edm:EntityType>
+      <edm:ComplexType Name="Catalog_Товары_2024_Доп_Реквизиты_RowType">
+        <edm:Property Name="Ref_Key" Type="Edm.Guid" Nullable="false"/>
+        <edm:Property Name="LineNumber" Type="Edm.Int64" Nullable="false"/>
+        <edm:Property Name="Значение" Type="Edm.String" Nullable="false"/>
+      </edm:ComplexType>
+      <edm:ComplexType Name="Catalog_Товары_2024_Ячейки_Размеры_RowType">
+        <edm:Property Name="Ref_Key" Type="Edm.Guid" Nullable="false"/>
+        <edm:Property Name="LineNumber" Type="Edm.Int64" Nullable="false"/>
+        <edm:Property Name="Ширина" Type="Edm.Double" Nullable="false"/>
+      </edm:ComplexType>
+      <edm:ComplexType Name="InformationRegister_Цены_2_RowType">
+        <edm:Property Name="Recorder" Type="Edm.String" Nullable="false"/>
+        <edm:Property Name="Period" Type="Edm.DateTime" Nullable="false"/>
+        <edm:Property Name="Товар_Key" Type="Edm.Guid" Nullable="false"/>
+        <edm:Property Name="Цена" Type="Edm.Double" Nullable="false"/>
+      </edm:ComplexType>
+      <edm:ComplexType Name="AccumulationRegister_Остатки_2_RowType">
+        <edm:Property Name="Recorder" Type="Edm.String" Nullable="false"/>
+        <edm:Property Name="Period" Type="Edm.DateTime" Nullable="false"/>
+        <edm:Property Name="Товар_Key" Type="Edm.Guid" Nullable="false"/>
+        <edm:Property Name="Партия" Type="Edm.String" Nullable="false"/>
+        <edm:Property Name="Количество" Type="Edm.Double" Nullable="false"/>
+        <edm:Property Name="Партия_Type" Type="Edm.String" Nullable="false"/>
+      </edm:ComplexType>
+      <edm:ComplexType Name="AccumulationRegister_Остатки_2_Balance">
+        <edm:Property Name="Товар_Key" Type="Edm.Guid" Nullable="false"/>
+        <edm:Property Name="Партия" Type="Edm.String" Nullable="false"/>
+        <edm:Property Name="КоличествоBalance" Type="Edm.Double" Nullable="false"/>
+        <edm:Property Name="Партия_Type" Type="Edm.String" Nullable="false"/>
+      </edm:ComplexType>
+      <edm:ComplexType Name="AccumulationRegister_Выпуск_1_Turnover">
+        <edm:Property Name="Изделие_Key" Type="Edm.Guid" Nullable="false"/>
+        <edm:Property Name="Period" Type="Edm.DateTime" Nullable="false"/>
+        <edm:Property Name="DayPeriod" Type="Edm.DateTime" Nullable="false"/>
+        <edm:Property Name="MonthPeriod" Type="Edm.DateTime" Nullable="false"/>
+        <edm:Property Name="Recorder_Key" Type="Edm.Guid" Nullable="false"/>
+        <edm:Property Name="LineNumber" Type="Edm.Int64" Nullable="false"/>
+        <edm:Property Name="КоличествоTurnover" Type="Edm.Double" Nullable="false"/>
+      </edm:ComplexType>
+      <!-- 1C publishes some platform enums twice; the last one is kept. -->
+      <edm:EnumType Name="AllowedLength" UnderlyingType="Edm.Int32">
+        <edm:Member Name="Fixed"/>
+        <edm:Member Name="Variable"/>
+      </edm:EnumType>
+      <edm:EnumType Name="AllowedLength" UnderlyingType="Edm.Int32">
+        <edm:Member Name="Variable"/>
+      </edm:EnumType>
+      <edm:EnumType Name="constructor" UnderlyingType="Edm.Int32">
+        <edm:Member Name="__proto__"/>
+      </edm:EnumType>
+      <edm:Association Name="Catalog_Товары_2024_Parent">
+        <edm:End Role="Begin" Type="StandardODATA.Catalog_Товары_2024" Multiplicity="*"/>
+        <edm:End Role="End" Type="StandardODATA.Catalog_Товары_2024" Multiplicity="0..1"/>
+      </edm:Association>
+      <edm:Association Name="Catalog_Товары_2024_Склад">
+        <edm:End Role="Owner" Type="StandardODATA.Catalog_Склады_3" Multiplicity="0..1"/>
+        <edm:End Role="Items" Type="StandardODATA.Catalog_Товары_2024" Multiplicity="*"/>
+      </edm:Association>
+      <edm:Association Name="InformationRegister_Цены_2_RecordType_Товар">
+        <edm:End Role="Begin" Type="StandardODATA.InformationRegister_Цены_2_RecordType" Multiplicity="*"/>
+        <edm:End Role="End" Type="StandardODATA.Catalog_Товары_2024" Multiplicity="0..1"/>
+      </edm:Association>
+      <edm:Annotations Target="StandardODATA.Catalog_Склады_3">
+        <edm:ValueAnnotation Term="Other.Hint" String="skipped"/>
+      </edm:Annotations>
+      <edm:EntityContainer Name="EnterpriseV8" m:IsDefaultEntityContainer="true">
+        <edm:EntitySet Name="Catalog_Товары_2024" EntityType="StandardODATA.Catalog_Товары_2024"/>
+        <edm:EntitySet Name="Catalog_Товары_2024_Доп_Реквизиты" EntityType="StandardODATA.Catalog_Товары_2024_Доп_Реквизиты"/>
+        <edm:EntitySet Name="Catalog_Товары_2024_Ячейки" EntityType="StandardODATA.Catalog_Товары_2024_Ячейки"/>
+        <edm:EntitySet Name="Catalog_Товары_2024_Ячейки_Размеры" EntityType="StandardODATA.Catalog_Товары_2024_Ячейки_Размеры"/>
+        <edm:EntitySet Name="Catalog_Склады_3" EntityType="StandardODATA.Catalog_Склады_3"/>
+        <edm:EntitySet Name="ExchangePlan_Обмен_11_0_Розница_1_0" EntityType="StandardODATA.ExchangePlan_Обмен_11_0_Розница_1_0"/>
+        <edm:EntitySet Name="Document_Заказ_1" EntityType="StandardODATA.Document_Заказ_1"/>
+        <edm:EntitySet Name="InformationRegister_пр_Очередь_11_0" EntityType="StandardODATA.InformationRegister_пр_Очередь_11_0"/>
+        <edm:EntitySet Name="InformationRegister_Курсы_1" EntityType="StandardODATA.InformationRegister_Курсы_1"/>
+        <edm:EntitySet Name="InformationRegister_Цены_2" EntityType="StandardODATA.InformationRegister_Цены_2"/>
+        <edm:EntitySet Name="InformationRegister_Цены_2_RecordType" EntityType="StandardODATA.InformationRegister_Цены_2_RecordType"/>
+        <edm:EntitySet Name="AccumulationRegister_Остатки_2" EntityType="StandardODATA.AccumulationRegister_Остатки_2"/>
+        <edm:EntitySet Name="AccumulationRegister_Остатки_2_RecordType" EntityType="StandardODATA.AccumulationRegister_Остатки_2_RecordType"/>
+        <edm:EntitySet Name="AccumulationRegister_Выпуск_1" EntityType="StandardODATA.AccumulationRegister_Выпуск_1"/>
+        <edm:EntitySet Name="AccumulationRegister_Выпуск_1_RecordType" EntityType="StandardODATA.AccumulationRegister_Выпуск_1_RecordType"/>
+        <edm:EntitySet Name="__proto__" EntityType="StandardODATA.__proto__"/>
+        <edm:AssociationSet Name="Catalog_Товары_2024_Parent" Association="StandardODATA.Catalog_Товары_2024_Parent">
+          <edm:End Role="Begin" EntitySet="Catalog_Товары_2024"/>
+          <edm:End Role="End" EntitySet="Catalog_Товары_2024"/>
+        </edm:AssociationSet>
+        <edm:FunctionImport Name="Post" IsBindable="true" IsSideEffecting="true">
+          <edm:Parameter Name="bindingParameter" Type="StandardODATA.Document_Заказ_1"/>
+          <edm:Parameter Name="PostingModeOperational" Type="Edm.Boolean"/>
+        </edm:FunctionImport>
+        <!-- No IsSideEffecting: the EDM default is true. -->
+        <edm:FunctionImport Name="Пересчитать" IsBindable="true">
+          <edm:Parameter Name="bindingParameter" Type="StandardODATA.Document_Заказ_1"/>
+        </edm:FunctionImport>
+        <!-- Not bound to a set: skipped. -->
+        <edm:FunctionImport Name="Ping" IsSideEffecting="false" ReturnType="Edm.String"/>
+        <edm:FunctionImport Name="SliceLast" IsBindable="true" IsSideEffecting="false" ReturnType="Collection(StandardODATA.InformationRegister_Цены_2_RecordType)">
+          <edm:Parameter Name="bindingParameter" Type="StandardODATA.InformationRegister_Цены_2_RecordType"/>
+          <edm:Parameter Name="Condition" Type="Edm.String"/>
+          <edm:Parameter Name="Period" Type="Edm.DateTime"/>
+        </edm:FunctionImport>
+        <edm:FunctionImport Name="SliceFirst" IsBindable="true" IsSideEffecting="false" ReturnType="Collection(StandardODATA.InformationRegister_Цены_2_RecordType)">
+          <edm:Parameter Name="bindingParameter" Type="StandardODATA.InformationRegister_Цены_2_RecordType"/>
+          <edm:Parameter Name="Condition" Type="Edm.String"/>
+          <edm:Parameter Name="Period" Type="Edm.DateTime"/>
+        </edm:FunctionImport>
+        <edm:FunctionImport Name="SliceLast" IsBindable="true" IsSideEffecting="false" ReturnType="Collection(StandardODATA.InformationRegister_Курсы_1)">
+          <edm:Parameter Name="bindingParameter" Type="StandardODATA.InformationRegister_Курсы_1"/>
+          <edm:Parameter Name="Condition" Type="Edm.String"/>
+          <edm:Parameter Name="Period" Type="Edm.DateTime"/>
+        </edm:FunctionImport>
+        <edm:FunctionImport Name="Balance" IsBindable="true" IsSideEffecting="false" ReturnType="Collection(StandardODATA.AccumulationRegister_Остатки_2_Balance)">
+          <edm:Parameter Name="bindingParameter" Type="StandardODATA.AccumulationRegister_Остатки_2"/>
+          <edm:Parameter Name="Condition" Type="Edm.String"/>
+          <edm:Parameter Name="Dimensions" Type="Edm.String"/>
+          <edm:Parameter Name="Period" Type="Edm.DateTime"/>
+        </edm:FunctionImport>
+        <edm:FunctionImport Name="Turnovers" IsBindable="true" IsSideEffecting="false" ReturnType="Collection(StandardODATA.AccumulationRegister_Выпуск_1_Turnover)">
+          <edm:Parameter Name="bindingParameter" Type="StandardODATA.AccumulationRegister_Выпуск_1"/>
+          <edm:Parameter Name="Condition" Type="Edm.String"/>
+          <edm:Parameter Name="Dimensions" Type="Edm.String"/>
+          <edm:Parameter Name="EndPeriod" Type="Edm.DateTime"/>
+          <edm:Parameter Name="StartPeriod" Type="Edm.DateTime"/>
+        </edm:FunctionImport>
+        <!-- Its result type is missing from the document. -->
+        <edm:FunctionImport Name="Turnovers" IsBindable="true" IsSideEffecting="false" ReturnType="Collection(StandardODATA.AccumulationRegister_Остатки_2_Turnover)">
+          <edm:Parameter Name="bindingParameter" Type="StandardODATA.AccumulationRegister_Остатки_2"/>
+          <edm:Parameter Name="Condition" Type="Edm.String"/>
+        </edm:FunctionImport>
+      </edm:EntityContainer>
+    </edm:Schema>
+  </edmx:DataServices>
+</edmx:Edmx>

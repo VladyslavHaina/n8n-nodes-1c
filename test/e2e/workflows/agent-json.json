@@ -1,0 +1,70 @@
+{
+	"id": "e2e1cAgentJson01",
+	"name": "e2e agent with $json in the 1C tool",
+	"active": false,
+	"settings": { "executionOrder": "v1", "timezone": "Europe/Chisinau" },
+	"connections": {
+		"Webhook": { "main": [[{ "node": "AI Agent", "type": "main", "index": 0 }]] },
+		"OpenAI Chat Model": {
+			"ai_languageModel": [[{ "node": "AI Agent", "type": "ai_languageModel", "index": 0 }]]
+		},
+		"check_stock": { "ai_tool": [[{ "node": "AI Agent", "type": "ai_tool", "index": 0 }]] }
+	},
+	"nodes": [
+		{
+			"id": "0b5c1e0a-0007-4000-8000-000000000001",
+			"name": "Webhook",
+			"type": "n8n-nodes-base.webhook",
+			"typeVersion": 2,
+			"position": [0, 0],
+			"webhookId": "__AGENT2_WEBHOOK_ID__",
+			"parameters": {
+				"httpMethod": "POST",
+				"path": "__AGENT2_PATH__",
+				"responseMode": "lastNode",
+				"options": {}
+			}
+		},
+		{
+			"id": "0b5c1e0a-0007-4000-8000-000000000002",
+			"name": "AI Agent",
+			"type": "@n8n/n8n-nodes-langchain.agent",
+			"typeVersion": 3.1,
+			"position": [300, 0],
+			"parameters": {
+				"promptType": "define",
+				"text": "={{ $json.body.question }}",
+				"options": { "systemMessage": "You answer shop customers about stock and prices from 1C." }
+			}
+		},
+		{
+			"id": "0b5c1e0a-0007-4000-8000-000000000003",
+			"name": "OpenAI Chat Model",
+			"type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+			"typeVersion": 1.2,
+			"position": [200, 250],
+			"parameters": {
+				"model": { "__rl": true, "mode": "list", "value": "gpt-4o-mini" },
+				"options": {}
+			},
+			"credentials": { "openAiApi": { "id": "e2eOpenAiMock001", "name": "LLM mock" } }
+		},
+		{
+			"id": "0b5c1e0a-0007-4000-8000-000000000004",
+			"name": "check_stock",
+			"type": "@polidataverse/n8n-nodes-1c.oneCTool",
+			"typeVersion": 1,
+			"position": [400, 250],
+			"parameters": {
+				"descriptionType": "manual",
+				"toolDescription": "Check stock and price of a product in 1C",
+				"resource": "product",
+				"operation": "checkAvailability",
+				"searchText": "={{ $json.body.question }}",
+				"stockSource": "accumulation",
+				"priceType": "00000601-1c4a-11ef-80c4-00155d0a0b00"
+			},
+			"credentials": { "oneCODataApi": { "id": "e2eODataRO000001", "name": "1C trade read-only" } }
+		}
+	]
+}

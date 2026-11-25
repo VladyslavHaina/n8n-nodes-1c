@@ -1,0 +1,49 @@
+{
+	"id": "e2e1cCreate00001",
+	"name": "e2e create and post",
+	"active": false,
+	"settings": { "executionOrder": "v1", "timezone": "Europe/Chisinau" },
+	"connections": {
+		"Start": { "main": [[{ "node": "Create order", "type": "main", "index": 0 }]] },
+		"Create order": { "main": [[{ "node": "Post order", "type": "main", "index": 0 }]] }
+	},
+	"nodes": [
+		{
+			"id": "0b5c1e0a-0002-4000-8000-000000000001",
+			"name": "Start",
+			"type": "n8n-nodes-base.manualTrigger",
+			"typeVersion": 1,
+			"position": [0, 0],
+			"parameters": {}
+		},
+		{
+			"id": "0b5c1e0a-0002-4000-8000-000000000002",
+			"name": "Create order",
+			"type": "@polidataverse/n8n-nodes-1c.oneC",
+			"typeVersion": 1,
+			"position": [300, 0],
+			"parameters": {
+				"resource": "record",
+				"operation": "create",
+				"entitySet": "Document_ЗаказКлиента",
+				"idempotencyKey": "__ORDER_KEY__",
+				"data": "{\"Date\": \"2026-11-01T10:00:00\", \"Контрагент_Key\": \"00000801-1c4a-11ef-80c4-00155d0a0b00\", \"Склад_Key\": \"00000501-1c4a-11ef-80c4-00155d0a0b00\", \"СуммаДокумента\": 2999, \"Комментарий\": \"Comanda e2e\", \"Товары\": [{\"Номенклатура_Key\": \"00000301-1c4a-11ef-80c4-00155d0a0b00\", \"Количество\": 1, \"Цена\": 2999, \"Сумма\": 2999}]}"
+			},
+			"credentials": { "oneCODataApi": { "id": "e2eODataRW000001", "name": "1C trade read-write" } }
+		},
+		{
+			"id": "0b5c1e0a-0002-4000-8000-000000000003",
+			"name": "Post order",
+			"type": "@polidataverse/n8n-nodes-1c.oneC",
+			"typeVersion": 1,
+			"position": [600, 0],
+			"parameters": {
+				"resource": "record",
+				"operation": "post",
+				"entitySet": "Document_ЗаказКлиента",
+				"key": "={{ $json.Ref_Key }}"
+			},
+			"credentials": { "oneCODataApi": { "id": "e2eODataRW000001", "name": "1C trade read-write" } }
+		}
+	]
+}

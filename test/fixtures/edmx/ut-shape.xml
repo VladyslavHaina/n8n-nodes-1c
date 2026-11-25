@@ -1,0 +1,645 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic fragment in the shape of a Trade Management $metadata (design section 6); written for the tests, not taken from a real base. -->
+<edmx:Edmx xmlns:edmx="http://schemas.microsoft.com/ado/2007/06/edmx" Version="1.0">
+  <edmx:DataServices xmlns:m="http://schemas.microsoft.com/ado/2007/08/dataservices/metadata" m:DataServiceVersion="3.0" m:MaxDataServiceVersion="3.0">
+    <Schema xmlns="http://schemas.microsoft.com/ado/2009/11/edm" Namespace="StandardODATA">
+      <EntityType Name="Catalog_Номенклатура" OpenType="true">
+        <Key>
+          <PropertyRef Name="Ref_Key"/>
+        </Key>
+        <Property Name="Ref_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="DataVersion" Type="Edm.String" Nullable="false"/>
+        <Property Name="DeletionMark" Type="Edm.Boolean" Nullable="false"/>
+        <Property Name="Parent_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="IsFolder" Type="Edm.Boolean" Nullable="false"/>
+        <Property Name="Code" Type="Edm.String" Nullable="false"/>
+        <Property Name="Description" Type="Edm.String" Nullable="false"/>
+        <Property Name="Артикул" Type="Edm.String" Nullable="false"/>
+        <Property Name="ЕдиницаИзмерения_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="ТипНоменклатуры" Type="Edm.String" Nullable="false"/>
+        <Property Name="Predefined" Type="Edm.Boolean" Nullable="false"/>
+        <Property Name="PredefinedDataName" Type="Edm.String" Nullable="false"/>
+        <Property Name="ДополнительныеРеквизиты" Type="Collection(StandardODATA.Catalog_Номенклатура_ДополнительныеРеквизиты_RowType)" Nullable="false"/>
+        <NavigationProperty Name="Parent" Relationship="StandardODATA.Catalog_Номенклатура_Parent" FromRole="Begin" ToRole="End"/>
+        <NavigationProperty Name="ЕдиницаИзмерения" Relationship="StandardODATA.Catalog_Номенклатура_ЕдиницаИзмерения" FromRole="Begin" ToRole="End"/>
+      </EntityType>
+      <EntityType Name="Catalog_Номенклатура_ДополнительныеРеквизиты">
+        <Key>
+          <PropertyRef Name="Ref_Key"/>
+          <PropertyRef Name="LineNumber"/>
+        </Key>
+        <Property Name="Ref_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="LineNumber" Type="Edm.Int64" Nullable="false"/>
+        <Property Name="Значение" Type="Edm.String" Nullable="false"/>
+        <Property Name="ТекстоваяСтрока" Type="Edm.String" Nullable="false"/>
+        <Property Name="Значение_Type" Type="Edm.String" Nullable="false"/>
+      </EntityType>
+      <EntityType Name="Catalog_УпаковкиЕдиницыИзмерения">
+        <Key>
+          <PropertyRef Name="Ref_Key"/>
+        </Key>
+        <Property Name="Ref_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="DataVersion" Type="Edm.String" Nullable="false"/>
+        <Property Name="DeletionMark" Type="Edm.Boolean" Nullable="false"/>
+        <Property Name="Code" Type="Edm.String" Nullable="false"/>
+        <Property Name="Description" Type="Edm.String" Nullable="false"/>
+      </EntityType>
+      <EntityType Name="Catalog_ХарактеристикиНоменклатуры">
+        <Key>
+          <PropertyRef Name="Ref_Key"/>
+        </Key>
+        <Property Name="Ref_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="DataVersion" Type="Edm.String" Nullable="false"/>
+        <Property Name="DeletionMark" Type="Edm.Boolean" Nullable="false"/>
+        <Property Name="Description" Type="Edm.String" Nullable="false"/>
+      </EntityType>
+      <EntityType Name="Catalog_Склады">
+        <Key>
+          <PropertyRef Name="Ref_Key"/>
+        </Key>
+        <Property Name="Ref_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="DataVersion" Type="Edm.String" Nullable="false"/>
+        <Property Name="DeletionMark" Type="Edm.Boolean" Nullable="false"/>
+        <Property Name="Parent_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="IsFolder" Type="Edm.Boolean" Nullable="false"/>
+        <Property Name="Description" Type="Edm.String" Nullable="false"/>
+        <NavigationProperty Name="Parent" Relationship="StandardODATA.Catalog_Склады_Parent" FromRole="Begin" ToRole="End"/>
+      </EntityType>
+      <EntityType Name="Catalog_ВидыЦен">
+        <Key>
+          <PropertyRef Name="Ref_Key"/>
+        </Key>
+        <Property Name="Ref_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="DataVersion" Type="Edm.String" Nullable="false"/>
+        <Property Name="DeletionMark" Type="Edm.Boolean" Nullable="false"/>
+        <Property Name="Description" Type="Edm.String" Nullable="false"/>
+        <Property Name="ВалютаЦены_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="ЦенаВключаетНДС" Type="Edm.Boolean" Nullable="false"/>
+        <NavigationProperty Name="ВалютаЦены" Relationship="StandardODATA.Catalog_ВидыЦен_ВалютаЦены" FromRole="Begin" ToRole="End"/>
+      </EntityType>
+      <EntityType Name="Catalog_Валюты">
+        <Key>
+          <PropertyRef Name="Ref_Key"/>
+        </Key>
+        <Property Name="Ref_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="DataVersion" Type="Edm.String" Nullable="false"/>
+        <Property Name="DeletionMark" Type="Edm.Boolean" Nullable="false"/>
+        <Property Name="Code" Type="Edm.String" Nullable="false"/>
+        <Property Name="Description" Type="Edm.String" Nullable="false"/>
+        <Property Name="НаименованиеПолное" Type="Edm.String" Nullable="false"/>
+      </EntityType>
+      <EntityType Name="Catalog_Организации">
+        <Key>
+          <PropertyRef Name="Ref_Key"/>
+        </Key>
+        <Property Name="Ref_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="DataVersion" Type="Edm.String" Nullable="false"/>
+        <Property Name="DeletionMark" Type="Edm.Boolean" Nullable="false"/>
+        <Property Name="Description" Type="Edm.String" Nullable="false"/>
+        <Property Name="КодФискальный" Type="Edm.String" Nullable="false"/>
+      </EntityType>
+      <EntityType Name="Catalog_Контрагенты">
+        <Key>
+          <PropertyRef Name="Ref_Key"/>
+        </Key>
+        <Property Name="Ref_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="DataVersion" Type="Edm.String" Nullable="false"/>
+        <Property Name="DeletionMark" Type="Edm.Boolean" Nullable="false"/>
+        <Property Name="Code" Type="Edm.String" Nullable="false"/>
+        <Property Name="Description" Type="Edm.String" Nullable="false"/>
+        <Property Name="НаименованиеПолное" Type="Edm.String" Nullable="false"/>
+        <Property Name="КодФискальный" Type="Edm.String" Nullable="false"/>
+      </EntityType>
+      <EntityType Name="ChartOfAccounts_Хозрасчетный">
+        <Key>
+          <PropertyRef Name="Ref_Key"/>
+        </Key>
+        <Property Name="Ref_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="DataVersion" Type="Edm.String" Nullable="false"/>
+        <Property Name="DeletionMark" Type="Edm.Boolean" Nullable="false"/>
+        <Property Name="Parent_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Code" Type="Edm.String" Nullable="false"/>
+        <Property Name="Description" Type="Edm.String" Nullable="false"/>
+        <Property Name="Order" Type="Edm.String" Nullable="false"/>
+        <Property Name="Type" Type="Edm.String" Nullable="false"/>
+        <Property Name="OffBalance" Type="Edm.Boolean" Nullable="false"/>
+        <Property Name="Количественный" Type="Edm.Boolean" Nullable="false"/>
+        <Property Name="ExtDimensionTypes" Type="Collection(StandardODATA.ChartOfAccounts_Хозрасчетный_ExtDimensionTypes_RowType)" Nullable="false"/>
+        <NavigationProperty Name="Parent" Relationship="StandardODATA.ChartOfAccounts_Хозрасчетный_Parent" FromRole="Begin" ToRole="End"/>
+      </EntityType>
+      <EntityType Name="ChartOfAccounts_Хозрасчетный_ExtDimensionTypes">
+        <Key>
+          <PropertyRef Name="Ref_Key"/>
+          <PropertyRef Name="LineNumber"/>
+        </Key>
+        <Property Name="Ref_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="LineNumber" Type="Edm.Int64" Nullable="false"/>
+        <Property Name="ExtDimensionType_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="TurnoversOnly" Type="Edm.Boolean" Nullable="false"/>
+        <NavigationProperty Name="ExtDimensionType" Relationship="StandardODATA.ChartOfAccounts_Хозрасчетный_ExtDimensionTypes_ExtDimensionType" FromRole="Begin" ToRole="End"/>
+      </EntityType>
+      <EntityType Name="ChartOfCharacteristicTypes_ВидыСубконтоХозрасчетные">
+        <Key>
+          <PropertyRef Name="Ref_Key"/>
+        </Key>
+        <Property Name="Ref_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="DataVersion" Type="Edm.String" Nullable="false"/>
+        <Property Name="DeletionMark" Type="Edm.Boolean" Nullable="false"/>
+        <Property Name="Code" Type="Edm.String" Nullable="false"/>
+        <Property Name="Description" Type="Edm.String" Nullable="false"/>
+      </EntityType>
+      <EntityType Name="Document_ЗаказКлиента" OpenType="true">
+        <Key>
+          <PropertyRef Name="Ref_Key"/>
+        </Key>
+        <Property Name="Ref_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="DataVersion" Type="Edm.String" Nullable="false"/>
+        <Property Name="DeletionMark" Type="Edm.Boolean" Nullable="false"/>
+        <Property Name="Number" Type="Edm.String" Nullable="false"/>
+        <Property Name="Date" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="Posted" Type="Edm.Boolean" Nullable="false"/>
+        <Property Name="Организация_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Контрагент_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Склад_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Валюта_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="СуммаДокумента" Type="Edm.Double" Nullable="false"/>
+        <Property Name="ДокументОснование" Type="Edm.String" Nullable="false"/>
+        <Property Name="Комментарий" Type="Edm.String" Nullable="false"/>
+        <Property Name="Товары" Type="Collection(StandardODATA.Document_ЗаказКлиента_Товары_RowType)" Nullable="false"/>
+        <Property Name="ДокументОснование_Type" Type="Edm.String" Nullable="false"/>
+        <NavigationProperty Name="Организация" Relationship="StandardODATA.Document_ЗаказКлиента_Организация" FromRole="Begin" ToRole="End"/>
+        <NavigationProperty Name="Контрагент" Relationship="StandardODATA.Document_ЗаказКлиента_Контрагент" FromRole="Begin" ToRole="End"/>
+        <NavigationProperty Name="Склад" Relationship="StandardODATA.Document_ЗаказКлиента_Склад" FromRole="Begin" ToRole="End"/>
+        <NavigationProperty Name="Валюта" Relationship="StandardODATA.Document_ЗаказКлиента_Валюта" FromRole="Begin" ToRole="End"/>
+      </EntityType>
+      <EntityType Name="Document_ЗаказКлиента_Товары" OpenType="true">
+        <Key>
+          <PropertyRef Name="Ref_Key"/>
+          <PropertyRef Name="LineNumber"/>
+        </Key>
+        <Property Name="Ref_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="LineNumber" Type="Edm.Int64" Nullable="false"/>
+        <Property Name="Номенклатура_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Характеристика_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Упаковка_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Количество" Type="Edm.Double" Nullable="false"/>
+        <Property Name="Цена" Type="Edm.Double" Nullable="false"/>
+        <Property Name="Сумма" Type="Edm.Double" Nullable="false"/>
+        <Property Name="СтавкаНДС" Type="Edm.String" Nullable="false"/>
+        <NavigationProperty Name="Номенклатура" Relationship="StandardODATA.Document_ЗаказКлиента_Товары_Номенклатура" FromRole="Begin" ToRole="End"/>
+        <NavigationProperty Name="Характеристика" Relationship="StandardODATA.Document_ЗаказКлиента_Товары_Характеристика" FromRole="Begin" ToRole="End"/>
+        <NavigationProperty Name="Упаковка" Relationship="StandardODATA.Document_ЗаказКлиента_Товары_Упаковка" FromRole="Begin" ToRole="End"/>
+      </EntityType>
+      <EntityType Name="AccumulationRegister_ТоварыНаСкладах" OpenType="true">
+        <Key>
+          <PropertyRef Name="Recorder"/>
+          <PropertyRef Name="Recorder_Type"/>
+        </Key>
+        <Property Name="Recorder" Type="Edm.String" Nullable="false"/>
+        <Property Name="RecordSet" Type="Collection(StandardODATA.AccumulationRegister_ТоварыНаСкладах_RowType)" Nullable="false"/>
+        <Property Name="Recorder_Type" Type="Edm.String" Nullable="false"/>
+      </EntityType>
+      <EntityType Name="AccumulationRegister_ТоварыНаСкладах_RecordType" OpenType="true">
+        <Key>
+          <PropertyRef Name="Recorder"/>
+          <PropertyRef Name="LineNumber"/>
+          <PropertyRef Name="Recorder_Type"/>
+        </Key>
+        <Property Name="Recorder" Type="Edm.String" Nullable="false"/>
+        <Property Name="Period" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="LineNumber" Type="Edm.Int64" Nullable="false"/>
+        <Property Name="Active" Type="Edm.Boolean" Nullable="false"/>
+        <Property Name="RecordType" Type="Edm.String" Nullable="false"/>
+        <Property Name="Номенклатура_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Характеристика_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Склад_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="ВНаличии" Type="Edm.Double" Nullable="false"/>
+        <Property Name="ВРезервеСоСклада" Type="Edm.Double" Nullable="false"/>
+        <Property Name="Recorder_Type" Type="Edm.String" Nullable="false"/>
+        <NavigationProperty Name="Номенклатура" Relationship="StandardODATA.AccumulationRegister_ТоварыНаСкладах_RecordType_Номенклатура" FromRole="Begin" ToRole="End"/>
+        <NavigationProperty Name="Характеристика" Relationship="StandardODATA.AccumulationRegister_ТоварыНаСкладах_RecordType_Характеристика" FromRole="Begin" ToRole="End"/>
+        <NavigationProperty Name="Склад" Relationship="StandardODATA.AccumulationRegister_ТоварыНаСкладах_RecordType_Склад" FromRole="Begin" ToRole="End"/>
+      </EntityType>
+      <EntityType Name="InformationRegister_ЦеныНоменклатуры" OpenType="true">
+        <Key>
+          <PropertyRef Name="Recorder"/>
+          <PropertyRef Name="Recorder_Type"/>
+        </Key>
+        <Property Name="Recorder" Type="Edm.String" Nullable="false"/>
+        <Property Name="RecordSet" Type="Collection(StandardODATA.InformationRegister_ЦеныНоменклатуры_RowType)" Nullable="false"/>
+        <Property Name="Recorder_Type" Type="Edm.String" Nullable="false"/>
+      </EntityType>
+      <EntityType Name="InformationRegister_ЦеныНоменклатуры_RecordType" OpenType="true">
+        <Key>
+          <PropertyRef Name="Period"/>
+          <PropertyRef Name="Номенклатура_Key"/>
+          <PropertyRef Name="Характеристика_Key"/>
+          <PropertyRef Name="ВидЦены_Key"/>
+        </Key>
+        <Property Name="Recorder" Type="Edm.String" Nullable="false"/>
+        <Property Name="Period" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="LineNumber" Type="Edm.Int64" Nullable="false"/>
+        <Property Name="Active" Type="Edm.Boolean" Nullable="false"/>
+        <Property Name="Номенклатура_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Характеристика_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="ВидЦены_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Упаковка_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Цена" Type="Edm.Double" Nullable="false"/>
+        <Property Name="Recorder_Type" Type="Edm.String" Nullable="false"/>
+        <NavigationProperty Name="Номенклатура" Relationship="StandardODATA.InformationRegister_ЦеныНоменклатуры_RecordType_Номенклатура" FromRole="Begin" ToRole="End"/>
+        <NavigationProperty Name="Характеристика" Relationship="StandardODATA.InformationRegister_ЦеныНоменклатуры_RecordType_Характеристика" FromRole="Begin" ToRole="End"/>
+        <NavigationProperty Name="ВидЦены" Relationship="StandardODATA.InformationRegister_ЦеныНоменклатуры_RecordType_ВидЦены" FromRole="Begin" ToRole="End"/>
+        <NavigationProperty Name="Упаковка" Relationship="StandardODATA.InformationRegister_ЦеныНоменклатуры_RecordType_Упаковка" FromRole="Begin" ToRole="End"/>
+      </EntityType>
+      <EntityType Name="InformationRegister_КурсыВалют">
+        <Key>
+          <PropertyRef Name="Period"/>
+          <PropertyRef Name="Валюта_Key"/>
+        </Key>
+        <Property Name="Period" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="Валюта_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Курс" Type="Edm.Double" Nullable="false"/>
+        <Property Name="Кратность" Type="Edm.Int64" Nullable="false"/>
+        <NavigationProperty Name="Валюта" Relationship="StandardODATA.InformationRegister_КурсыВалют_Валюта" FromRole="Begin" ToRole="End"/>
+      </EntityType>
+      <EntityType Name="AccountingRegister_Хозрасчетный" OpenType="true">
+        <Key>
+          <PropertyRef Name="Recorder"/>
+          <PropertyRef Name="Recorder_Type"/>
+        </Key>
+        <Property Name="Recorder" Type="Edm.String" Nullable="false"/>
+        <Property Name="RecordSet" Type="Collection(StandardODATA.AccountingRegister_Хозрасчетный_RowType)" Nullable="false"/>
+        <Property Name="Recorder_Type" Type="Edm.String" Nullable="false"/>
+      </EntityType>
+      <EntityType Name="AccountingRegister_Хозрасчетный_RecordType" OpenType="true">
+        <Key>
+          <PropertyRef Name="Recorder"/>
+          <PropertyRef Name="LineNumber"/>
+          <PropertyRef Name="Recorder_Type"/>
+        </Key>
+        <Property Name="Recorder" Type="Edm.String" Nullable="false"/>
+        <Property Name="Period" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="LineNumber" Type="Edm.Int64" Nullable="false"/>
+        <Property Name="Active" Type="Edm.Boolean" Nullable="false"/>
+        <Property Name="AccountDr_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="AccountCr_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="ExtDimensionDr1" Type="Edm.String" Nullable="false"/>
+        <Property Name="ExtDimensionDr2" Type="Edm.String" Nullable="false"/>
+        <Property Name="ExtDimensionCr1" Type="Edm.String" Nullable="false"/>
+        <Property Name="ExtDimensionCr2" Type="Edm.String" Nullable="false"/>
+        <Property Name="Организация_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="ВалютаDr_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="ВалютаCr_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Сумма" Type="Edm.Double" Nullable="false"/>
+        <Property Name="ВалютнаяСуммаDr" Type="Edm.Double" Nullable="false"/>
+        <Property Name="ВалютнаяСуммаCr" Type="Edm.Double" Nullable="false"/>
+        <Property Name="КоличествоDr" Type="Edm.Double" Nullable="false"/>
+        <Property Name="КоличествоCr" Type="Edm.Double" Nullable="false"/>
+        <Property Name="Содержание" Type="Edm.String" Nullable="false"/>
+        <Property Name="ExtDimensionDr1_Type" Type="Edm.String" Nullable="false"/>
+        <Property Name="ExtDimensionDr2_Type" Type="Edm.String" Nullable="false"/>
+        <Property Name="ExtDimensionCr1_Type" Type="Edm.String" Nullable="false"/>
+        <Property Name="ExtDimensionCr2_Type" Type="Edm.String" Nullable="false"/>
+        <Property Name="Recorder_Type" Type="Edm.String" Nullable="false"/>
+        <NavigationProperty Name="AccountDr" Relationship="StandardODATA.AccountingRegister_Хозрасчетный_RecordType_AccountDr" FromRole="Begin" ToRole="End"/>
+        <NavigationProperty Name="AccountCr" Relationship="StandardODATA.AccountingRegister_Хозрасчетный_RecordType_AccountCr" FromRole="Begin" ToRole="End"/>
+        <NavigationProperty Name="Организация" Relationship="StandardODATA.AccountingRegister_Хозрасчетный_RecordType_Организация" FromRole="Begin" ToRole="End"/>
+        <NavigationProperty Name="ВалютаDr" Relationship="StandardODATA.AccountingRegister_Хозрасчетный_RecordType_ВалютаDr" FromRole="Begin" ToRole="End"/>
+        <NavigationProperty Name="ВалютаCr" Relationship="StandardODATA.AccountingRegister_Хозрасчетный_RecordType_ВалютаCr" FromRole="Begin" ToRole="End"/>
+      </EntityType>
+      <ComplexType Name="Catalog_Номенклатура_ДополнительныеРеквизиты_RowType">
+        <Property Name="Ref_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="LineNumber" Type="Edm.Int64" Nullable="false"/>
+        <Property Name="Значение" Type="Edm.String" Nullable="false"/>
+        <Property Name="ТекстоваяСтрока" Type="Edm.String" Nullable="false"/>
+        <Property Name="Значение_Type" Type="Edm.String" Nullable="false"/>
+      </ComplexType>
+      <ComplexType Name="ChartOfAccounts_Хозрасчетный_ExtDimensionTypes_RowType">
+        <Property Name="Ref_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="LineNumber" Type="Edm.Int64" Nullable="false"/>
+        <Property Name="ExtDimensionType_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="TurnoversOnly" Type="Edm.Boolean" Nullable="false"/>
+      </ComplexType>
+      <ComplexType Name="Document_ЗаказКлиента_Товары_RowType">
+        <Property Name="Ref_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="LineNumber" Type="Edm.Int64" Nullable="false"/>
+        <Property Name="Номенклатура_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Характеристика_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Упаковка_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Количество" Type="Edm.Double" Nullable="false"/>
+        <Property Name="Цена" Type="Edm.Double" Nullable="false"/>
+        <Property Name="Сумма" Type="Edm.Double" Nullable="false"/>
+        <Property Name="СтавкаНДС" Type="Edm.String" Nullable="false"/>
+      </ComplexType>
+      <ComplexType Name="AccumulationRegister_ТоварыНаСкладах_RowType">
+        <Property Name="Recorder" Type="Edm.String" Nullable="false"/>
+        <Property Name="Period" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="LineNumber" Type="Edm.Int64" Nullable="false"/>
+        <Property Name="Active" Type="Edm.Boolean" Nullable="false"/>
+        <Property Name="RecordType" Type="Edm.String" Nullable="false"/>
+        <Property Name="Номенклатура_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Характеристика_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Склад_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="ВНаличии" Type="Edm.Double" Nullable="false"/>
+        <Property Name="ВРезервеСоСклада" Type="Edm.Double" Nullable="false"/>
+      </ComplexType>
+      <ComplexType Name="AccumulationRegister_ТоварыНаСкладах_Balance">
+        <Property Name="Номенклатура_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Характеристика_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Склад_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="ВНаличииBalance" Type="Edm.Double" Nullable="false"/>
+        <Property Name="ВРезервеСоСкладаBalance" Type="Edm.Double" Nullable="false"/>
+      </ComplexType>
+      <ComplexType Name="AccumulationRegister_ТоварыНаСкладах_Turnover">
+        <Property Name="Номенклатура_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Характеристика_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Склад_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Period" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="SecondPeriod" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="MinutePeriod" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="HourPeriod" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="DayPeriod" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="WeekPeriod" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="TenDaysPeriod" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="MonthPeriod" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="QuarterPeriod" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="HalfYearPeriod" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="YearPeriod" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="Recorder" Type="Edm.String" Nullable="false"/>
+        <Property Name="LineNumber" Type="Edm.Int64" Nullable="false"/>
+        <Property Name="ВНаличииTurnover" Type="Edm.Double" Nullable="false"/>
+        <Property Name="ВНаличииReceipt" Type="Edm.Double" Nullable="false"/>
+        <Property Name="ВНаличииExpense" Type="Edm.Double" Nullable="false"/>
+        <Property Name="ВРезервеСоСкладаTurnover" Type="Edm.Double" Nullable="false"/>
+        <Property Name="ВРезервеСоСкладаReceipt" Type="Edm.Double" Nullable="false"/>
+        <Property Name="ВРезервеСоСкладаExpense" Type="Edm.Double" Nullable="false"/>
+        <Property Name="Recorder_Type" Type="Edm.String" Nullable="false"/>
+      </ComplexType>
+      <ComplexType Name="AccumulationRegister_ТоварыНаСкладах_BalanceAndTurnover">
+        <Property Name="Номенклатура_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Характеристика_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Склад_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Period" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="SecondPeriod" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="MinutePeriod" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="HourPeriod" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="DayPeriod" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="WeekPeriod" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="TenDaysPeriod" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="MonthPeriod" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="QuarterPeriod" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="HalfYearPeriod" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="YearPeriod" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="Recorder" Type="Edm.String" Nullable="false"/>
+        <Property Name="LineNumber" Type="Edm.Int64" Nullable="false"/>
+        <Property Name="ВНаличииOpeningBalance" Type="Edm.Double" Nullable="false"/>
+        <Property Name="ВНаличииTurnover" Type="Edm.Double" Nullable="false"/>
+        <Property Name="ВНаличииReceipt" Type="Edm.Double" Nullable="false"/>
+        <Property Name="ВНаличииExpense" Type="Edm.Double" Nullable="false"/>
+        <Property Name="ВНаличииClosingBalance" Type="Edm.Double" Nullable="false"/>
+        <Property Name="ВРезервеСоСкладаOpeningBalance" Type="Edm.Double" Nullable="false"/>
+        <Property Name="ВРезервеСоСкладаTurnover" Type="Edm.Double" Nullable="false"/>
+        <Property Name="ВРезервеСоСкладаReceipt" Type="Edm.Double" Nullable="false"/>
+        <Property Name="ВРезервеСоСкладаExpense" Type="Edm.Double" Nullable="false"/>
+        <Property Name="ВРезервеСоСкладаClosingBalance" Type="Edm.Double" Nullable="false"/>
+        <Property Name="Recorder_Type" Type="Edm.String" Nullable="false"/>
+      </ComplexType>
+      <ComplexType Name="InformationRegister_ЦеныНоменклатуры_RowType">
+        <Property Name="Recorder" Type="Edm.String" Nullable="false"/>
+        <Property Name="Period" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="LineNumber" Type="Edm.Int64" Nullable="false"/>
+        <Property Name="Active" Type="Edm.Boolean" Nullable="false"/>
+        <Property Name="Номенклатура_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Характеристика_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="ВидЦены_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Упаковка_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Цена" Type="Edm.Double" Nullable="false"/>
+      </ComplexType>
+      <ComplexType Name="AccountingRegister_Хозрасчетный_RowType">
+        <Property Name="Recorder" Type="Edm.String" Nullable="false"/>
+        <Property Name="Period" Type="Edm.DateTime" Nullable="false"/>
+        <Property Name="LineNumber" Type="Edm.Int64" Nullable="false"/>
+        <Property Name="Active" Type="Edm.Boolean" Nullable="false"/>
+        <Property Name="AccountDr_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="AccountCr_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Организация_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Сумма" Type="Edm.Double" Nullable="false"/>
+        <Property Name="КоличествоDr" Type="Edm.Double" Nullable="false"/>
+        <Property Name="КоличествоCr" Type="Edm.Double" Nullable="false"/>
+        <Property Name="Содержание" Type="Edm.String" Nullable="false"/>
+      </ComplexType>
+      <ComplexType Name="AccountingRegister_Хозрасчетный_Balance">
+        <Property Name="Account_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="ExtDimension1" Type="Edm.String" Nullable="false"/>
+        <Property Name="ExtDimension2" Type="Edm.String" Nullable="false"/>
+        <Property Name="ExtDimension3" Type="Edm.String" Nullable="false"/>
+        <Property Name="Организация_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Валюта_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="СуммаBalance" Type="Edm.Double" Nullable="false"/>
+        <Property Name="СуммаBalanceDr" Type="Edm.Double" Nullable="false"/>
+        <Property Name="СуммаBalanceCr" Type="Edm.Double" Nullable="false"/>
+        <Property Name="ВалютнаяСуммаBalance" Type="Edm.Double" Nullable="false"/>
+        <Property Name="ВалютнаяСуммаBalanceDr" Type="Edm.Double" Nullable="false"/>
+        <Property Name="ВалютнаяСуммаBalanceCr" Type="Edm.Double" Nullable="false"/>
+        <Property Name="КоличествоBalance" Type="Edm.Double" Nullable="false"/>
+        <Property Name="КоличествоBalanceDr" Type="Edm.Double" Nullable="false"/>
+        <Property Name="КоличествоBalanceCr" Type="Edm.Double" Nullable="false"/>
+        <Property Name="ExtDimension1_Type" Type="Edm.String" Nullable="false"/>
+        <Property Name="ExtDimension2_Type" Type="Edm.String" Nullable="false"/>
+        <Property Name="ExtDimension3_Type" Type="Edm.String" Nullable="false"/>
+      </ComplexType>
+      <EnumType Name="ТипыНоменклатуры" UnderlyingType="Edm.Int32">
+        <Member Name="Товар"/>
+        <Member Name="Услуга"/>
+        <Member Name="Работа"/>
+      </EnumType>
+      <EnumType Name="СтавкиНДС" UnderlyingType="Edm.Int32">
+        <Member Name="НДС20"/>
+        <Member Name="НДС8"/>
+        <Member Name="БезНДС"/>
+      </EnumType>
+      <Association Name="Catalog_Номенклатура_Parent">
+        <End Role="Begin" Type="StandardODATA.Catalog_Номенклатура" Multiplicity="*"/>
+        <End Role="End" Type="StandardODATA.Catalog_Номенклатура" Multiplicity="0..1"/>
+      </Association>
+      <Association Name="Catalog_Номенклатура_ЕдиницаИзмерения">
+        <End Role="Begin" Type="StandardODATA.Catalog_Номенклатура" Multiplicity="*"/>
+        <End Role="End" Type="StandardODATA.Catalog_УпаковкиЕдиницыИзмерения" Multiplicity="0..1"/>
+      </Association>
+      <Association Name="Catalog_Склады_Parent">
+        <End Role="Begin" Type="StandardODATA.Catalog_Склады" Multiplicity="*"/>
+        <End Role="End" Type="StandardODATA.Catalog_Склады" Multiplicity="0..1"/>
+      </Association>
+      <Association Name="Catalog_ВидыЦен_ВалютаЦены">
+        <End Role="Begin" Type="StandardODATA.Catalog_ВидыЦен" Multiplicity="*"/>
+        <End Role="End" Type="StandardODATA.Catalog_Валюты" Multiplicity="0..1"/>
+      </Association>
+      <Association Name="ChartOfAccounts_Хозрасчетный_Parent">
+        <End Role="Begin" Type="StandardODATA.ChartOfAccounts_Хозрасчетный" Multiplicity="*"/>
+        <End Role="End" Type="StandardODATA.ChartOfAccounts_Хозрасчетный" Multiplicity="0..1"/>
+      </Association>
+      <Association Name="ChartOfAccounts_Хозрасчетный_ExtDimensionTypes_ExtDimensionType">
+        <End Role="Begin" Type="StandardODATA.ChartOfAccounts_Хозрасчетный_ExtDimensionTypes" Multiplicity="*"/>
+        <End Role="End" Type="StandardODATA.ChartOfCharacteristicTypes_ВидыСубконтоХозрасчетные" Multiplicity="0..1"/>
+      </Association>
+      <Association Name="Document_ЗаказКлиента_Организация">
+        <End Role="Begin" Type="StandardODATA.Document_ЗаказКлиента" Multiplicity="*"/>
+        <End Role="End" Type="StandardODATA.Catalog_Организации" Multiplicity="0..1"/>
+      </Association>
+      <Association Name="Document_ЗаказКлиента_Контрагент">
+        <End Role="Begin" Type="StandardODATA.Document_ЗаказКлиента" Multiplicity="*"/>
+        <End Role="End" Type="StandardODATA.Catalog_Контрагенты" Multiplicity="0..1"/>
+      </Association>
+      <Association Name="Document_ЗаказКлиента_Склад">
+        <End Role="Begin" Type="StandardODATA.Document_ЗаказКлиента" Multiplicity="*"/>
+        <End Role="End" Type="StandardODATA.Catalog_Склады" Multiplicity="0..1"/>
+      </Association>
+      <Association Name="Document_ЗаказКлиента_Валюта">
+        <End Role="Begin" Type="StandardODATA.Document_ЗаказКлиента" Multiplicity="*"/>
+        <End Role="End" Type="StandardODATA.Catalog_Валюты" Multiplicity="0..1"/>
+      </Association>
+      <Association Name="Document_ЗаказКлиента_Товары_Номенклатура">
+        <End Role="Begin" Type="StandardODATA.Document_ЗаказКлиента_Товары" Multiplicity="*"/>
+        <End Role="End" Type="StandardODATA.Catalog_Номенклатура" Multiplicity="0..1"/>
+      </Association>
+      <Association Name="Document_ЗаказКлиента_Товары_Характеристика">
+        <End Role="Begin" Type="StandardODATA.Document_ЗаказКлиента_Товары" Multiplicity="*"/>
+        <End Role="End" Type="StandardODATA.Catalog_ХарактеристикиНоменклатуры" Multiplicity="0..1"/>
+      </Association>
+      <Association Name="Document_ЗаказКлиента_Товары_Упаковка">
+        <End Role="Begin" Type="StandardODATA.Document_ЗаказКлиента_Товары" Multiplicity="*"/>
+        <End Role="End" Type="StandardODATA.Catalog_УпаковкиЕдиницыИзмерения" Multiplicity="0..1"/>
+      </Association>
+      <Association Name="AccumulationRegister_ТоварыНаСкладах_RecordType_Номенклатура">
+        <End Role="Begin" Type="StandardODATA.AccumulationRegister_ТоварыНаСкладах_RecordType" Multiplicity="*"/>
+        <End Role="End" Type="StandardODATA.Catalog_Номенклатура" Multiplicity="0..1"/>
+      </Association>
+      <Association Name="AccumulationRegister_ТоварыНаСкладах_RecordType_Характеристика">
+        <End Role="Begin" Type="StandardODATA.AccumulationRegister_ТоварыНаСкладах_RecordType" Multiplicity="*"/>
+        <End Role="End" Type="StandardODATA.Catalog_ХарактеристикиНоменклатуры" Multiplicity="0..1"/>
+      </Association>
+      <Association Name="AccumulationRegister_ТоварыНаСкладах_RecordType_Склад">
+        <End Role="Begin" Type="StandardODATA.AccumulationRegister_ТоварыНаСкладах_RecordType" Multiplicity="*"/>
+        <End Role="End" Type="StandardODATA.Catalog_Склады" Multiplicity="0..1"/>
+      </Association>
+      <Association Name="InformationRegister_ЦеныНоменклатуры_RecordType_Номенклатура">
+        <End Role="Begin" Type="StandardODATA.InformationRegister_ЦеныНоменклатуры_RecordType" Multiplicity="*"/>
+        <End Role="End" Type="StandardODATA.Catalog_Номенклатура" Multiplicity="0..1"/>
+      </Association>
+      <Association Name="InformationRegister_ЦеныНоменклатуры_RecordType_Характеристика">
+        <End Role="Begin" Type="StandardODATA.InformationRegister_ЦеныНоменклатуры_RecordType" Multiplicity="*"/>
+        <End Role="End" Type="StandardODATA.Catalog_ХарактеристикиНоменклатуры" Multiplicity="0..1"/>
+      </Association>
+      <Association Name="InformationRegister_ЦеныНоменклатуры_RecordType_ВидЦены">
+        <End Role="Begin" Type="StandardODATA.InformationRegister_ЦеныНоменклатуры_RecordType" Multiplicity="*"/>
+        <End Role="End" Type="StandardODATA.Catalog_ВидыЦен" Multiplicity="0..1"/>
+      </Association>
+      <Association Name="InformationRegister_ЦеныНоменклатуры_RecordType_Упаковка">
+        <End Role="Begin" Type="StandardODATA.InformationRegister_ЦеныНоменклатуры_RecordType" Multiplicity="*"/>
+        <End Role="End" Type="StandardODATA.Catalog_УпаковкиЕдиницыИзмерения" Multiplicity="0..1"/>
+      </Association>
+      <Association Name="InformationRegister_КурсыВалют_Валюта">
+        <End Role="Begin" Type="StandardODATA.InformationRegister_КурсыВалют" Multiplicity="*"/>
+        <End Role="End" Type="StandardODATA.Catalog_Валюты" Multiplicity="0..1"/>
+      </Association>
+      <Association Name="AccountingRegister_Хозрасчетный_RecordType_AccountDr">
+        <End Role="Begin" Type="StandardODATA.AccountingRegister_Хозрасчетный_RecordType" Multiplicity="*"/>
+        <End Role="End" Type="StandardODATA.ChartOfAccounts_Хозрасчетный" Multiplicity="0..1"/>
+      </Association>
+      <Association Name="AccountingRegister_Хозрасчетный_RecordType_AccountCr">
+        <End Role="Begin" Type="StandardODATA.AccountingRegister_Хозрасчетный_RecordType" Multiplicity="*"/>
+        <End Role="End" Type="StandardODATA.ChartOfAccounts_Хозрасчетный" Multiplicity="0..1"/>
+      </Association>
+      <Association Name="AccountingRegister_Хозрасчетный_RecordType_Организация">
+        <End Role="Begin" Type="StandardODATA.AccountingRegister_Хозрасчетный_RecordType" Multiplicity="*"/>
+        <End Role="End" Type="StandardODATA.Catalog_Организации" Multiplicity="0..1"/>
+      </Association>
+      <Association Name="AccountingRegister_Хозрасчетный_RecordType_ВалютаDr">
+        <End Role="Begin" Type="StandardODATA.AccountingRegister_Хозрасчетный_RecordType" Multiplicity="*"/>
+        <End Role="End" Type="StandardODATA.Catalog_Валюты" Multiplicity="0..1"/>
+      </Association>
+      <Association Name="AccountingRegister_Хозрасчетный_RecordType_ВалютаCr">
+        <End Role="Begin" Type="StandardODATA.AccountingRegister_Хозрасчетный_RecordType" Multiplicity="*"/>
+        <End Role="End" Type="StandardODATA.Catalog_Валюты" Multiplicity="0..1"/>
+      </Association>
+      <EntityContainer Name="EnterpriseV8" m:IsDefaultEntityContainer="true">
+        <EntitySet Name="Catalog_Номенклатура" EntityType="StandardODATA.Catalog_Номенклатура"/>
+        <EntitySet Name="Catalog_Номенклатура_ДополнительныеРеквизиты" EntityType="StandardODATA.Catalog_Номенклатура_ДополнительныеРеквизиты"/>
+        <EntitySet Name="Catalog_УпаковкиЕдиницыИзмерения" EntityType="StandardODATA.Catalog_УпаковкиЕдиницыИзмерения"/>
+        <EntitySet Name="Catalog_ХарактеристикиНоменклатуры" EntityType="StandardODATA.Catalog_ХарактеристикиНоменклатуры"/>
+        <EntitySet Name="Catalog_Склады" EntityType="StandardODATA.Catalog_Склады"/>
+        <EntitySet Name="Catalog_ВидыЦен" EntityType="StandardODATA.Catalog_ВидыЦен"/>
+        <EntitySet Name="Catalog_Валюты" EntityType="StandardODATA.Catalog_Валюты"/>
+        <EntitySet Name="Catalog_Организации" EntityType="StandardODATA.Catalog_Организации"/>
+        <EntitySet Name="Catalog_Контрагенты" EntityType="StandardODATA.Catalog_Контрагенты"/>
+        <EntitySet Name="ChartOfAccounts_Хозрасчетный" EntityType="StandardODATA.ChartOfAccounts_Хозрасчетный"/>
+        <EntitySet Name="ChartOfAccounts_Хозрасчетный_ExtDimensionTypes" EntityType="StandardODATA.ChartOfAccounts_Хозрасчетный_ExtDimensionTypes"/>
+        <EntitySet Name="ChartOfCharacteristicTypes_ВидыСубконтоХозрасчетные" EntityType="StandardODATA.ChartOfCharacteristicTypes_ВидыСубконтоХозрасчетные"/>
+        <EntitySet Name="Document_ЗаказКлиента" EntityType="StandardODATA.Document_ЗаказКлиента"/>
+        <EntitySet Name="Document_ЗаказКлиента_Товары" EntityType="StandardODATA.Document_ЗаказКлиента_Товары"/>
+        <EntitySet Name="AccumulationRegister_ТоварыНаСкладах" EntityType="StandardODATA.AccumulationRegister_ТоварыНаСкладах"/>
+        <EntitySet Name="AccumulationRegister_ТоварыНаСкладах_RecordType" EntityType="StandardODATA.AccumulationRegister_ТоварыНаСкладах_RecordType"/>
+        <EntitySet Name="InformationRegister_ЦеныНоменклатуры" EntityType="StandardODATA.InformationRegister_ЦеныНоменклатуры"/>
+        <EntitySet Name="InformationRegister_ЦеныНоменклатуры_RecordType" EntityType="StandardODATA.InformationRegister_ЦеныНоменклатуры_RecordType"/>
+        <EntitySet Name="InformationRegister_КурсыВалют" EntityType="StandardODATA.InformationRegister_КурсыВалют"/>
+        <EntitySet Name="AccountingRegister_Хозрасчетный" EntityType="StandardODATA.AccountingRegister_Хозрасчетный"/>
+        <EntitySet Name="AccountingRegister_Хозрасчетный_RecordType" EntityType="StandardODATA.AccountingRegister_Хозрасчетный_RecordType"/>
+        <FunctionImport Name="Post" IsBindable="true" IsSideEffecting="true">
+          <Parameter Name="bindingParameter" Type="StandardODATA.Document_ЗаказКлиента"/>
+          <Parameter Name="PostingModeOperational" Type="Edm.Boolean"/>
+        </FunctionImport>
+        <FunctionImport Name="Unpost" IsBindable="true" IsSideEffecting="true">
+          <Parameter Name="bindingParameter" Type="StandardODATA.Document_ЗаказКлиента"/>
+        </FunctionImport>
+        <FunctionImport Name="Balance" IsBindable="true" IsSideEffecting="false" ReturnType="Collection(StandardODATA.AccumulationRegister_ТоварыНаСкладах_Balance)">
+          <Parameter Name="bindingParameter" Type="StandardODATA.AccumulationRegister_ТоварыНаСкладах"/>
+          <Parameter Name="Condition" Type="Edm.String"/>
+          <Parameter Name="Dimensions" Type="Edm.String"/>
+          <Parameter Name="Period" Type="Edm.DateTime"/>
+        </FunctionImport>
+        <FunctionImport Name="Turnovers" IsBindable="true" IsSideEffecting="false" ReturnType="Collection(StandardODATA.AccumulationRegister_ТоварыНаСкладах_Turnover)">
+          <Parameter Name="bindingParameter" Type="StandardODATA.AccumulationRegister_ТоварыНаСкладах"/>
+          <Parameter Name="Condition" Type="Edm.String"/>
+          <Parameter Name="Dimensions" Type="Edm.String"/>
+          <Parameter Name="EndPeriod" Type="Edm.DateTime"/>
+          <Parameter Name="StartPeriod" Type="Edm.DateTime"/>
+        </FunctionImport>
+        <FunctionImport Name="BalanceAndTurnovers" IsBindable="true" IsSideEffecting="false" ReturnType="Collection(StandardODATA.AccumulationRegister_ТоварыНаСкладах_BalanceAndTurnover)">
+          <Parameter Name="bindingParameter" Type="StandardODATA.AccumulationRegister_ТоварыНаСкладах"/>
+          <Parameter Name="Condition" Type="Edm.String"/>
+          <Parameter Name="Dimensions" Type="Edm.String"/>
+          <Parameter Name="EndPeriod" Type="Edm.DateTime"/>
+          <Parameter Name="StartPeriod" Type="Edm.DateTime"/>
+        </FunctionImport>
+        <FunctionImport Name="SliceLast" IsBindable="true" IsSideEffecting="false" ReturnType="Collection(StandardODATA.InformationRegister_ЦеныНоменклатуры_RecordType)">
+          <Parameter Name="bindingParameter" Type="StandardODATA.InformationRegister_ЦеныНоменклатуры_RecordType"/>
+          <Parameter Name="Condition" Type="Edm.String"/>
+          <Parameter Name="Period" Type="Edm.DateTime"/>
+        </FunctionImport>
+        <FunctionImport Name="SliceFirst" IsBindable="true" IsSideEffecting="false" ReturnType="Collection(StandardODATA.InformationRegister_ЦеныНоменклатуры_RecordType)">
+          <Parameter Name="bindingParameter" Type="StandardODATA.InformationRegister_ЦеныНоменклатуры_RecordType"/>
+          <Parameter Name="Condition" Type="Edm.String"/>
+          <Parameter Name="Period" Type="Edm.DateTime"/>
+        </FunctionImport>
+        <FunctionImport Name="SliceLast" IsBindable="true" IsSideEffecting="false" ReturnType="Collection(StandardODATA.InformationRegister_КурсыВалют)">
+          <Parameter Name="bindingParameter" Type="StandardODATA.InformationRegister_КурсыВалют"/>
+          <Parameter Name="Condition" Type="Edm.String"/>
+          <Parameter Name="Period" Type="Edm.DateTime"/>
+        </FunctionImport>
+        <FunctionImport Name="SliceFirst" IsBindable="true" IsSideEffecting="false" ReturnType="Collection(StandardODATA.InformationRegister_КурсыВалют)">
+          <Parameter Name="bindingParameter" Type="StandardODATA.InformationRegister_КурсыВалют"/>
+          <Parameter Name="Condition" Type="Edm.String"/>
+          <Parameter Name="Period" Type="Edm.DateTime"/>
+        </FunctionImport>
+        <FunctionImport Name="Balance" IsBindable="true" IsSideEffecting="false" ReturnType="Collection(StandardODATA.AccountingRegister_Хозрасчетный_Balance)">
+          <Parameter Name="bindingParameter" Type="StandardODATA.AccountingRegister_Хозрасчетный"/>
+          <Parameter Name="AccountCondition" Type="Edm.String"/>
+          <Parameter Name="Condition" Type="Edm.String"/>
+          <Parameter Name="Dimensions" Type="Edm.String"/>
+          <Parameter Name="ExtraDimensions" Type="Edm.String"/>
+          <Parameter Name="Period" Type="Edm.DateTime"/>
+        </FunctionImport>
+      </EntityContainer>
+    </Schema>
+  </edmx:DataServices>
+</edmx:Edmx>
