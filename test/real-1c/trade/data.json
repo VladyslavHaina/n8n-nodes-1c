@@ -1,0 +1,858 @@
+{
+	"Catalog_ЕдиницыИзмерения": [
+		{
+			"Ref_Key": "00000101-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "796",
+			"Description": "шт"
+		},
+		{
+			"Ref_Key": "00000102-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "166",
+			"Description": "кг"
+		}
+	],
+	"Catalog_Номенклатура": [
+		{
+			"Ref_Key": "00000201-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "000000001",
+			"Description": "Телефоны",
+			"IsFolder": true
+		},
+		{
+			"Ref_Key": "00000202-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "000000002",
+			"Description": "Electrocasnice",
+			"IsFolder": true
+		},
+		{
+			"Ref_Key": "00000203-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "000000003",
+			"Description": "Îmbrăcăminte și încălțăminte",
+			"IsFolder": true
+		},
+		{
+			"Ref_Key": "00000301-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "000000011",
+			"Description": "Смартфон Samsung Galaxy A15",
+			"Артикул": "SM-A155F",
+			"Parent_Key": "00000201-1c4a-11ef-80c4-00155d0a0b00",
+			"ЕдиницаИзмерения_Key": "00000101-1c4a-11ef-80c4-00155d0a0b00",
+			"ВидНоменклатуры": "Товар"
+		},
+		{
+			"Ref_Key": "00000302-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "000000012",
+			"Description": "Смартфон Xiaomi Redmi 13C",
+			"Артикул": "23100RN82L",
+			"Parent_Key": "00000201-1c4a-11ef-80c4-00155d0a0b00",
+			"ЕдиницаИзмерения_Key": "00000101-1c4a-11ef-80c4-00155d0a0b00",
+			"ВидНоменклатуры": "Товар"
+		},
+		{
+			"Ref_Key": "00000303-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "000000013",
+			"Description": "Mașină de spălat Bosch Serie 4",
+			"Артикул": "WAN28263BY",
+			"Parent_Key": "00000202-1c4a-11ef-80c4-00155d0a0b00",
+			"ЕдиницаИзмерения_Key": "00000101-1c4a-11ef-80c4-00155d0a0b00",
+			"ВидНоменклатуры": "Товар"
+		},
+		{
+			"Ref_Key": "00000304-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "000000014",
+			"Description": "Maşină de cusut Singer Tradition",
+			"Артикул": "SINGER-2259",
+			"Parent_Key": "00000202-1c4a-11ef-80c4-00155d0a0b00",
+			"ЕдиницаИзмерения_Key": "00000101-1c4a-11ef-80c4-00155d0a0b00",
+			"ВидНоменклатуры": "Товар"
+		},
+		{
+			"Ref_Key": "00000305-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "000000015",
+			"Description": "Încălțăminte sport Adidas Runfalcon",
+			"Артикул": "ID2289",
+			"Parent_Key": "00000203-1c4a-11ef-80c4-00155d0a0b00",
+			"ЕдиницаИзмерения_Key": "00000101-1c4a-11ef-80c4-00155d0a0b00",
+			"ВидНоменклатуры": "Товар"
+		},
+		{
+			"Ref_Key": "00000306-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "000000016",
+			"Description": "Încălţăminte de iarnă Ecco",
+			"Артикул": "ECCO-21",
+			"Parent_Key": "00000203-1c4a-11ef-80c4-00155d0a0b00",
+			"ЕдиницаИзмерения_Key": "00000101-1c4a-11ef-80c4-00155d0a0b00",
+			"ВидНоменклатуры": "Товар"
+		},
+		{
+			"Ref_Key": "00000307-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "000000017",
+			"Description": "Geacă O'Neill Hybrid",
+			"Артикул": "1500033",
+			"Parent_Key": "00000203-1c4a-11ef-80c4-00155d0a0b00",
+			"ЕдиницаИзмерения_Key": "00000101-1c4a-11ef-80c4-00155d0a0b00",
+			"ВидНоменклатуры": "Товар"
+		},
+		{
+			"Ref_Key": "00000308-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "000000018",
+			"Description": "Телевизор LG 43UR78006LK",
+			"Артикул": "43UR78006LK",
+			"Parent_Key": "00000202-1c4a-11ef-80c4-00155d0a0b00",
+			"ЕдиницаИзмерения_Key": "00000101-1c4a-11ef-80c4-00155d0a0b00",
+			"ВидНоменклатуры": "Товар"
+		},
+		{
+			"Ref_Key": "00000309-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "000000019",
+			"Description": "Чайник электрический Tefal",
+			"Артикул": "KI700830",
+			"Parent_Key": "00000202-1c4a-11ef-80c4-00155d0a0b00",
+			"ЕдиницаИзмерения_Key": "00000101-1c4a-11ef-80c4-00155d0a0b00",
+			"ВидНоменклатуры": "Товар",
+			"DeletionMark": true
+		},
+		{
+			"Ref_Key": "0000030a-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "000000020",
+			"Description": "Tricou din bumbac",
+			"Артикул": "TS-100",
+			"Parent_Key": "00000203-1c4a-11ef-80c4-00155d0a0b00",
+			"ЕдиницаИзмерения_Key": "00000101-1c4a-11ef-80c4-00155d0a0b00",
+			"ВидНоменклатуры": "Товар",
+			"Комментарий": "Prețul depinde de mărime"
+		},
+		{
+			"Ref_Key": "0000030b-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "000000021",
+			"Description": "Livrare la domiciliu",
+			"Артикул": "",
+			"ЕдиницаИзмерения_Key": "00000101-1c4a-11ef-80c4-00155d0a0b00",
+			"ВидНоменклатуры": "Услуга"
+		}
+	],
+	"Catalog_ХарактеристикиНоменклатуры": [
+		{
+			"Ref_Key": "00000401-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "000000001",
+			"Description": "Mărimea M"
+		},
+		{
+			"Ref_Key": "00000402-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "000000002",
+			"Description": "Mărimea XL"
+		}
+	],
+	"Catalog_Склады": [
+		{
+			"Ref_Key": "00000501-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "000000001",
+			"Description": "Depozitul central Chișinău"
+		},
+		{
+			"Ref_Key": "00000502-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "000000002",
+			"Description": "Magazinul Bălți"
+		}
+	],
+	"Catalog_ВидыЦен": [
+		{
+			"Ref_Key": "00000601-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "000000001",
+			"Description": "Розничная"
+		},
+		{
+			"Ref_Key": "00000602-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "000000002",
+			"Description": "Оптовая"
+		}
+	],
+	"Catalog_Валюты": [
+		{
+			"Ref_Key": "00000701-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "498",
+			"Description": "MDL",
+			"НаименованиеПолное": "Leu moldovenesc"
+		},
+		{
+			"Ref_Key": "00000702-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "978",
+			"Description": "EUR",
+			"НаименованиеПолное": "Euro"
+		},
+		{
+			"Ref_Key": "00000703-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "840",
+			"Description": "USD",
+			"НаименованиеПолное": "Dolar american"
+		}
+	],
+	"Catalog_Контрагенты": [
+		{
+			"Ref_Key": "00000801-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "000000001",
+			"Description": "Alfa-Trade SRL",
+			"НаименованиеПолное": "Societatea cu Răspundere Limitată Alfa-Trade",
+			"КодФискальный": "1003600012345"
+		},
+		{
+			"Ref_Key": "00000802-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "000000002",
+			"Description": "ÎI Popescu Ion",
+			"НаименованиеПолное": "Întreprinderea Individuală Popescu Ion",
+			"КодФискальный": "1012600034567"
+		},
+		{
+			"Ref_Key": "00000803-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "000000003",
+			"Description": "Ştefan şi Fiii SRL",
+			"НаименованиеПолное": "Ştefan şi Fiii SRL",
+			"КодФискальный": "1009600056789"
+		},
+		{
+			"Ref_Key": "00000804-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "000000004",
+			"Description": "ООО «Северный ветер»",
+			"НаименованиеПолное": "Общество с ограниченной ответственностью «Северный ветер»",
+			"КодФискальный": "1004600078901"
+		}
+	],
+	"ChartOfAccounts_Хозрасчетный": [
+		{
+			"Ref_Key": "00000b01-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "211",
+			"Description": "Материалы",
+			"Order": "211",
+			"Type": "Active"
+		},
+		{
+			"Ref_Key": "00000b02-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "2111",
+			"Description": "Сырье и материалы",
+			"Order": "2111",
+			"Type": "Active",
+			"Parent_Key": "00000b01-1c4a-11ef-80c4-00155d0a0b00"
+		},
+		{
+			"Ref_Key": "00000b03-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "2112",
+			"Description": "Покупные полуфабрикаты",
+			"Order": "2112",
+			"Type": "Active",
+			"Parent_Key": "00000b01-1c4a-11ef-80c4-00155d0a0b00"
+		},
+		{
+			"Ref_Key": "00000b04-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "2113",
+			"Description": "Топливо",
+			"Order": "2113",
+			"Type": "Active",
+			"Parent_Key": "00000b01-1c4a-11ef-80c4-00155d0a0b00"
+		},
+		{
+			"Ref_Key": "00000b05-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "2114",
+			"Description": "Тара и тарные материалы",
+			"Order": "2114",
+			"Type": "Active",
+			"Parent_Key": "00000b01-1c4a-11ef-80c4-00155d0a0b00"
+		},
+		{
+			"Ref_Key": "00000b06-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "2115",
+			"Description": "Запасные части",
+			"Order": "2115",
+			"Type": "Active",
+			"Parent_Key": "00000b01-1c4a-11ef-80c4-00155d0a0b00"
+		},
+		{
+			"Ref_Key": "00000b07-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "2116",
+			"Description": "Прочие материалы",
+			"Order": "2116",
+			"Type": "Active",
+			"Parent_Key": "00000b01-1c4a-11ef-80c4-00155d0a0b00"
+		},
+		{
+			"Ref_Key": "00000b08-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "2117",
+			"Description": "Материалы, переданные в переработку",
+			"Order": "2117",
+			"Type": "Active",
+			"Parent_Key": "00000b01-1c4a-11ef-80c4-00155d0a0b00"
+		},
+		{
+			"Ref_Key": "00000b09-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "2118",
+			"Description": "Строительные материалы",
+			"Order": "2118",
+			"Type": "Active",
+			"Parent_Key": "00000b01-1c4a-11ef-80c4-00155d0a0b00"
+		},
+		{
+			"Ref_Key": "00000b0a-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "2119",
+			"Description": "Материалы в пути",
+			"Order": "2119",
+			"Type": "Active",
+			"Parent_Key": "00000b01-1c4a-11ef-80c4-00155d0a0b00"
+		},
+		{
+			"Ref_Key": "00000b0b-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "216",
+			"Description": "Товары",
+			"Order": "216",
+			"Type": "Active"
+		},
+		{
+			"Ref_Key": "00000b0c-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "217",
+			"Description": "Товары отгруженные и на комиссии",
+			"Order": "217",
+			"Type": "Active"
+		},
+		{
+			"Ref_Key": "00000b0d-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "2171",
+			"Description": "Товары отгруженные",
+			"Order": "2171",
+			"Type": "Active",
+			"Parent_Key": "00000b0c-1c4a-11ef-80c4-00155d0a0b00"
+		},
+		{
+			"Ref_Key": "00000b0e-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "2172",
+			"Description": "Товары на комиссии",
+			"Order": "2172",
+			"Type": "Active",
+			"Parent_Key": "00000b0c-1c4a-11ef-80c4-00155d0a0b00"
+		},
+		{
+			"Ref_Key": "00000b0f-1c4a-11ef-80c4-00155d0a0b00",
+			"Code": "221",
+			"Description": "Торговая дебиторская задолженность",
+			"Order": "221",
+			"Type": "Active"
+		}
+	],
+	"Document_ЗаказКлиента": [
+		{
+			"Ref_Key": "00000901-1c4a-11ef-80c4-00155d0a0b00",
+			"Number": "ЗК00-000001",
+			"Date": "2026-11-20T10:15:00",
+			"Контрагент_Key": "00000801-1c4a-11ef-80c4-00155d0a0b00",
+			"Склад_Key": "00000501-1c4a-11ef-80c4-00155d0a0b00",
+			"СуммаДокумента": 5998,
+			"Комментарий": "Comanda de pe site nr. 1042",
+			"Товары": [
+				{
+					"LineNumber": 1,
+					"Номенклатура_Key": "00000301-1c4a-11ef-80c4-00155d0a0b00",
+					"Количество": 2,
+					"Цена": 2999,
+					"Сумма": 5998
+				}
+			]
+		},
+		{
+			"Ref_Key": "00000902-1c4a-11ef-80c4-00155d0a0b00",
+			"Number": "ЗК00-000002",
+			"Date": "2026-11-21T14:30:00",
+			"Posted": true,
+			"Контрагент_Key": "00000802-1c4a-11ef-80c4-00155d0a0b00",
+			"Склад_Key": "00000501-1c4a-11ef-80c4-00155d0a0b00",
+			"СуммаДокумента": 7499,
+			"ДокументОснование": "00000901-1c4a-11ef-80c4-00155d0a0b00",
+			"ДокументОснование_Type": "StandardODATA.Document_ЗаказКлиента",
+			"Товары": [
+				{
+					"LineNumber": 1,
+					"Номенклатура_Key": "00000303-1c4a-11ef-80c4-00155d0a0b00",
+					"Количество": 1,
+					"Цена": 7499,
+					"Сумма": 7499
+				}
+			]
+		},
+		{
+			"Ref_Key": "00000903-1c4a-11ef-80c4-00155d0a0b00",
+			"Number": "ЗК00-000003",
+			"Date": "2026-11-22T09:00:00",
+			"DeletionMark": true,
+			"Контрагент_Key": "00000803-1c4a-11ef-80c4-00155d0a0b00",
+			"Склад_Key": "00000502-1c4a-11ef-80c4-00155d0a0b00",
+			"СуммаДокумента": 3299,
+			"Товары": [
+				{
+					"LineNumber": 1,
+					"Номенклатура_Key": "00000304-1c4a-11ef-80c4-00155d0a0b00",
+					"Количество": 1,
+					"Цена": 3299,
+					"Сумма": 3299
+				}
+			]
+		}
+	],
+	"AccumulationRegister_ТоварыНаСкладах_RecordType": [
+		{
+			"Recorder": "00000a01-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_ПриобретениеТоваровУслуг",
+			"Period": "2026-10-01T09:00:00",
+			"Active": true,
+			"LineNumber": 1,
+			"RecordType": "Receipt",
+			"Номенклатура_Key": "00000301-1c4a-11ef-80c4-00155d0a0b00",
+			"Склад_Key": "00000501-1c4a-11ef-80c4-00155d0a0b00",
+			"ВНаличии": 15
+		},
+		{
+			"Recorder": "00000a01-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_ПриобретениеТоваровУслуг",
+			"Period": "2026-10-01T09:00:00",
+			"Active": true,
+			"LineNumber": 2,
+			"RecordType": "Receipt",
+			"Номенклатура_Key": "00000301-1c4a-11ef-80c4-00155d0a0b00",
+			"Склад_Key": "00000502-1c4a-11ef-80c4-00155d0a0b00",
+			"ВНаличии": 3
+		},
+		{
+			"Recorder": "00000a01-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_ПриобретениеТоваровУслуг",
+			"Period": "2026-10-01T09:00:00",
+			"Active": true,
+			"LineNumber": 3,
+			"RecordType": "Receipt",
+			"Номенклатура_Key": "00000302-1c4a-11ef-80c4-00155d0a0b00",
+			"Склад_Key": "00000501-1c4a-11ef-80c4-00155d0a0b00",
+			"ВНаличии": 5
+		},
+		{
+			"Recorder": "00000a01-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_ПриобретениеТоваровУслуг",
+			"Period": "2026-10-01T09:00:00",
+			"Active": true,
+			"LineNumber": 4,
+			"RecordType": "Receipt",
+			"Номенклатура_Key": "00000303-1c4a-11ef-80c4-00155d0a0b00",
+			"Склад_Key": "00000501-1c4a-11ef-80c4-00155d0a0b00",
+			"ВНаличии": 4
+		},
+		{
+			"Recorder": "00000a01-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_ПриобретениеТоваровУслуг",
+			"Period": "2026-10-01T09:00:00",
+			"Active": true,
+			"LineNumber": 5,
+			"RecordType": "Receipt",
+			"Номенклатура_Key": "00000304-1c4a-11ef-80c4-00155d0a0b00",
+			"Склад_Key": "00000502-1c4a-11ef-80c4-00155d0a0b00",
+			"ВНаличии": 2
+		},
+		{
+			"Recorder": "00000a01-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_ПриобретениеТоваровУслуг",
+			"Period": "2026-10-01T09:00:00",
+			"Active": true,
+			"LineNumber": 6,
+			"RecordType": "Receipt",
+			"Номенклатура_Key": "00000305-1c4a-11ef-80c4-00155d0a0b00",
+			"Склад_Key": "00000501-1c4a-11ef-80c4-00155d0a0b00",
+			"ВНаличии": 20
+		},
+		{
+			"Recorder": "00000a01-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_ПриобретениеТоваровУслуг",
+			"Period": "2026-10-01T09:00:00",
+			"Active": true,
+			"LineNumber": 7,
+			"RecordType": "Receipt",
+			"Номенклатура_Key": "00000306-1c4a-11ef-80c4-00155d0a0b00",
+			"Склад_Key": "00000502-1c4a-11ef-80c4-00155d0a0b00",
+			"ВНаличии": 6
+		},
+		{
+			"Recorder": "00000a01-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_ПриобретениеТоваровУслуг",
+			"Period": "2026-10-01T09:00:00",
+			"Active": true,
+			"LineNumber": 8,
+			"RecordType": "Receipt",
+			"Номенклатура_Key": "00000307-1c4a-11ef-80c4-00155d0a0b00",
+			"Склад_Key": "00000501-1c4a-11ef-80c4-00155d0a0b00",
+			"ВНаличии": 7
+		},
+		{
+			"Recorder": "00000a01-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_ПриобретениеТоваровУслуг",
+			"Period": "2026-10-01T09:00:00",
+			"Active": true,
+			"LineNumber": 9,
+			"RecordType": "Receipt",
+			"Номенклатура_Key": "00000308-1c4a-11ef-80c4-00155d0a0b00",
+			"Склад_Key": "00000501-1c4a-11ef-80c4-00155d0a0b00",
+			"ВНаличии": 1
+		},
+		{
+			"Recorder": "00000a01-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_ПриобретениеТоваровУслуг",
+			"Period": "2026-10-01T09:00:00",
+			"Active": true,
+			"LineNumber": 10,
+			"RecordType": "Receipt",
+			"Номенклатура_Key": "0000030a-1c4a-11ef-80c4-00155d0a0b00",
+			"Склад_Key": "00000501-1c4a-11ef-80c4-00155d0a0b00",
+			"ВНаличии": 16
+		},
+		{
+			"Recorder": "00000a02-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_РеализацияТоваровУслуг",
+			"Period": "2026-11-10T12:00:00",
+			"Active": true,
+			"LineNumber": 1,
+			"RecordType": "Expense",
+			"Номенклатура_Key": "00000301-1c4a-11ef-80c4-00155d0a0b00",
+			"Склад_Key": "00000501-1c4a-11ef-80c4-00155d0a0b00",
+			"ВНаличии": 3
+		},
+		{
+			"Recorder": "00000a02-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_РеализацияТоваровУслуг",
+			"Period": "2026-11-10T12:00:00",
+			"Active": true,
+			"LineNumber": 2,
+			"RecordType": "Expense",
+			"Номенклатура_Key": "00000302-1c4a-11ef-80c4-00155d0a0b00",
+			"Склад_Key": "00000501-1c4a-11ef-80c4-00155d0a0b00",
+			"ВНаличии": 5
+		}
+	],
+	"AccumulationRegister_Продажи_RecordType": [
+		{
+			"Recorder": "00000a03-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_РеализацияТоваровУслуг",
+			"Period": "2026-10-15T16:00:00",
+			"Active": true,
+			"LineNumber": 1,
+			"Номенклатура_Key": "00000303-1c4a-11ef-80c4-00155d0a0b00",
+			"Контрагент_Key": "00000803-1c4a-11ef-80c4-00155d0a0b00",
+			"Количество": 1,
+			"Сумма": 7499
+		},
+		{
+			"Recorder": "00000a02-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_РеализацияТоваровУслуг",
+			"Period": "2026-11-10T12:00:00",
+			"Active": true,
+			"LineNumber": 1,
+			"Номенклатура_Key": "00000301-1c4a-11ef-80c4-00155d0a0b00",
+			"Контрагент_Key": "00000801-1c4a-11ef-80c4-00155d0a0b00",
+			"Количество": 3,
+			"Сумма": 8997
+		},
+		{
+			"Recorder": "00000a02-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_РеализацияТоваровУслуг",
+			"Period": "2026-11-10T12:00:00",
+			"Active": true,
+			"LineNumber": 2,
+			"Номенклатура_Key": "00000302-1c4a-11ef-80c4-00155d0a0b00",
+			"Контрагент_Key": "00000802-1c4a-11ef-80c4-00155d0a0b00",
+			"Количество": 5,
+			"Сумма": 9495
+		}
+	],
+	"InformationRegister_ЦеныНоменклатуры_RecordType": [
+		{
+			"Recorder": "00000a04-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_УстановкаЦенНоменклатуры",
+			"Period": "2026-09-01T00:00:00",
+			"Active": true,
+			"LineNumber": 1,
+			"Номенклатура_Key": "00000301-1c4a-11ef-80c4-00155d0a0b00",
+			"ВидЦены_Key": "00000601-1c4a-11ef-80c4-00155d0a0b00",
+			"Цена": 3199
+		},
+		{
+			"Recorder": "00000a05-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_УстановкаЦенНоменклатуры",
+			"Period": "2026-11-01T00:00:00",
+			"Active": true,
+			"LineNumber": 1,
+			"Номенклатура_Key": "00000301-1c4a-11ef-80c4-00155d0a0b00",
+			"ВидЦены_Key": "00000601-1c4a-11ef-80c4-00155d0a0b00",
+			"Цена": 2999
+		},
+		{
+			"Recorder": "00000a05-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_УстановкаЦенНоменклатуры",
+			"Period": "2026-11-01T00:00:00",
+			"Active": true,
+			"LineNumber": 2,
+			"Номенклатура_Key": "00000301-1c4a-11ef-80c4-00155d0a0b00",
+			"ВидЦены_Key": "00000602-1c4a-11ef-80c4-00155d0a0b00",
+			"Цена": 2700
+		},
+		{
+			"Recorder": "00000a05-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_УстановкаЦенНоменклатуры",
+			"Period": "2026-11-01T00:00:00",
+			"Active": true,
+			"LineNumber": 3,
+			"Номенклатура_Key": "00000302-1c4a-11ef-80c4-00155d0a0b00",
+			"ВидЦены_Key": "00000601-1c4a-11ef-80c4-00155d0a0b00",
+			"Цена": 1899
+		},
+		{
+			"Recorder": "00000a05-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_УстановкаЦенНоменклатуры",
+			"Period": "2026-11-01T00:00:00",
+			"Active": true,
+			"LineNumber": 4,
+			"Номенклатура_Key": "00000303-1c4a-11ef-80c4-00155d0a0b00",
+			"ВидЦены_Key": "00000601-1c4a-11ef-80c4-00155d0a0b00",
+			"Цена": 7499
+		},
+		{
+			"Recorder": "00000a05-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_УстановкаЦенНоменклатуры",
+			"Period": "2026-11-01T00:00:00",
+			"Active": true,
+			"LineNumber": 5,
+			"Номенклатура_Key": "00000304-1c4a-11ef-80c4-00155d0a0b00",
+			"ВидЦены_Key": "00000601-1c4a-11ef-80c4-00155d0a0b00",
+			"Цена": 3299
+		},
+		{
+			"Recorder": "00000a05-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_УстановкаЦенНоменклатуры",
+			"Period": "2026-11-01T00:00:00",
+			"Active": true,
+			"LineNumber": 6,
+			"Номенклатура_Key": "00000305-1c4a-11ef-80c4-00155d0a0b00",
+			"ВидЦены_Key": "00000601-1c4a-11ef-80c4-00155d0a0b00",
+			"Цена": 1299
+		},
+		{
+			"Recorder": "00000a05-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_УстановкаЦенНоменклатуры",
+			"Period": "2026-11-01T00:00:00",
+			"Active": true,
+			"LineNumber": 7,
+			"Номенклатура_Key": "00000306-1c4a-11ef-80c4-00155d0a0b00",
+			"ВидЦены_Key": "00000601-1c4a-11ef-80c4-00155d0a0b00",
+			"Цена": 1899
+		},
+		{
+			"Recorder": "00000a05-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_УстановкаЦенНоменклатуры",
+			"Period": "2026-11-01T00:00:00",
+			"Active": true,
+			"LineNumber": 8,
+			"Номенклатура_Key": "00000307-1c4a-11ef-80c4-00155d0a0b00",
+			"ВидЦены_Key": "00000601-1c4a-11ef-80c4-00155d0a0b00",
+			"Цена": 2499
+		},
+		{
+			"Recorder": "00000a05-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_УстановкаЦенНоменклатуры",
+			"Period": "2026-11-01T00:00:00",
+			"Active": true,
+			"LineNumber": 9,
+			"Номенклатура_Key": "00000308-1c4a-11ef-80c4-00155d0a0b00",
+			"ВидЦены_Key": "00000601-1c4a-11ef-80c4-00155d0a0b00",
+			"Цена": 5999
+		},
+		{
+			"Recorder": "00000a05-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_УстановкаЦенНоменклатуры",
+			"Period": "2026-11-01T00:00:00",
+			"Active": true,
+			"LineNumber": 10,
+			"Номенклатура_Key": "0000030a-1c4a-11ef-80c4-00155d0a0b00",
+			"ВидЦены_Key": "00000601-1c4a-11ef-80c4-00155d0a0b00",
+			"Характеристика_Key": "00000401-1c4a-11ef-80c4-00155d0a0b00",
+			"Цена": 149
+		},
+		{
+			"Recorder": "00000a05-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_УстановкаЦенНоменклатуры",
+			"Period": "2026-11-01T00:00:00",
+			"Active": true,
+			"LineNumber": 11,
+			"Номенклатура_Key": "0000030a-1c4a-11ef-80c4-00155d0a0b00",
+			"ВидЦены_Key": "00000601-1c4a-11ef-80c4-00155d0a0b00",
+			"Характеристика_Key": "00000402-1c4a-11ef-80c4-00155d0a0b00",
+			"Цена": 169
+		},
+		{
+			"Recorder": "00000a05-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_УстановкаЦенНоменклатуры",
+			"Period": "2026-11-01T00:00:00",
+			"Active": true,
+			"LineNumber": 12,
+			"Номенклатура_Key": "0000030b-1c4a-11ef-80c4-00155d0a0b00",
+			"ВидЦены_Key": "00000601-1c4a-11ef-80c4-00155d0a0b00",
+			"Цена": 50
+		},
+		{
+			"Recorder": "00000a05-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_УстановкаЦенНоменклатуры",
+			"Period": "2026-11-01T00:00:00",
+			"Active": true,
+			"LineNumber": 13,
+			"Номенклатура_Key": "00000309-1c4a-11ef-80c4-00155d0a0b00",
+			"ВидЦены_Key": "00000601-1c4a-11ef-80c4-00155d0a0b00",
+			"Цена": 599
+		}
+	],
+	"InformationRegister_Штрихкоды": [
+		{
+			"Штрихкод": "4840000000017",
+			"Номенклатура_Key": "00000301-1c4a-11ef-80c4-00155d0a0b00"
+		},
+		{
+			"Штрихкод": "4840000000024",
+			"Номенклатура_Key": "00000303-1c4a-11ef-80c4-00155d0a0b00"
+		},
+		{
+			"Штрихкод": "2000000000015",
+			"Номенклатура_Key": "0000030a-1c4a-11ef-80c4-00155d0a0b00"
+		}
+	],
+	"InformationRegister_КурсыВалют": [
+		{
+			"Period": "2026-11-01T00:00:00",
+			"Валюта_Key": "00000702-1c4a-11ef-80c4-00155d0a0b00",
+			"Курс": 19.35,
+			"Кратность": 1
+		},
+		{
+			"Period": "2026-11-01T00:00:00",
+			"Валюта_Key": "00000703-1c4a-11ef-80c4-00155d0a0b00",
+			"Курс": 17.8,
+			"Кратность": 1
+		},
+		{
+			"Period": "2026-11-20T00:00:00",
+			"Валюта_Key": "00000702-1c4a-11ef-80c4-00155d0a0b00",
+			"Курс": 19.4,
+			"Кратность": 1
+		},
+		{
+			"Period": "2026-11-20T00:00:00",
+			"Валюта_Key": "00000703-1c4a-11ef-80c4-00155d0a0b00",
+			"Курс": 17.95,
+			"Кратность": 1
+		}
+	],
+	"InformationRegister_пр_Очередь_11_0": [
+		{
+			"Идентификатор": "job-1",
+			"Состояние": "Новое",
+			"Попытки": 0
+		},
+		{
+			"Идентификатор": "job-2",
+			"Состояние": "Ошибка",
+			"Попытки": 3
+		}
+	],
+	"AccountingRegister_Хозрасчетный_RecordType": [
+		{
+			"Recorder": "00000a06-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_ВводОстатков",
+			"Period": "2026-01-01T00:00:00",
+			"Active": true,
+			"LineNumber": 1,
+			"AccountDr_Key": "00000b0b-1c4a-11ef-80c4-00155d0a0b00",
+			"ExtDimensionDr1": "00000301-1c4a-11ef-80c4-00155d0a0b00",
+			"ExtDimensionDr1_Type": "StandardODATA.Catalog_Номенклатура",
+			"ExtDimensionDr2": "00000501-1c4a-11ef-80c4-00155d0a0b00",
+			"ExtDimensionDr2_Type": "StandardODATA.Catalog_Склады",
+			"КоличествоDr": 15,
+			"Сумма": 37500
+		},
+		{
+			"Recorder": "00000a06-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_ВводОстатков",
+			"Period": "2026-01-01T00:00:00",
+			"Active": true,
+			"LineNumber": 2,
+			"AccountDr_Key": "00000b0d-1c4a-11ef-80c4-00155d0a0b00",
+			"ExtDimensionDr1": "00000301-1c4a-11ef-80c4-00155d0a0b00",
+			"ExtDimensionDr1_Type": "StandardODATA.Catalog_Номенклатура",
+			"ExtDimensionDr2": "00000502-1c4a-11ef-80c4-00155d0a0b00",
+			"ExtDimensionDr2_Type": "StandardODATA.Catalog_Склады",
+			"КоличествоDr": 3,
+			"Сумма": 7500
+		},
+		{
+			"Recorder": "00000a06-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_ВводОстатков",
+			"Period": "2026-01-01T00:00:00",
+			"Active": true,
+			"LineNumber": 3,
+			"AccountCr_Key": "00000b0b-1c4a-11ef-80c4-00155d0a0b00",
+			"ExtDimensionCr1": "00000301-1c4a-11ef-80c4-00155d0a0b00",
+			"ExtDimensionCr1_Type": "StandardODATA.Catalog_Номенклатура",
+			"ExtDimensionCr2": "00000501-1c4a-11ef-80c4-00155d0a0b00",
+			"ExtDimensionCr2_Type": "StandardODATA.Catalog_Склады",
+			"КоличествоCr": 3,
+			"Сумма": 7500
+		},
+		{
+			"Recorder": "00000a06-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_ВводОстатков",
+			"Period": "2026-01-01T00:00:00",
+			"Active": true,
+			"LineNumber": 4,
+			"AccountDr_Key": "00000b0b-1c4a-11ef-80c4-00155d0a0b00",
+			"ExtDimensionDr1": "00000303-1c4a-11ef-80c4-00155d0a0b00",
+			"ExtDimensionDr1_Type": "StandardODATA.Catalog_Номенклатура",
+			"ExtDimensionDr2": "00000501-1c4a-11ef-80c4-00155d0a0b00",
+			"ExtDimensionDr2_Type": "StandardODATA.Catalog_Склады",
+			"КоличествоDr": 4,
+			"Сумма": 22000
+		},
+		{
+			"Recorder": "00000a06-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_ВводОстатков",
+			"Period": "2026-01-01T00:00:00",
+			"Active": true,
+			"LineNumber": 5,
+			"AccountDr_Key": "00000b0d-1c4a-11ef-80c4-00155d0a0b00",
+			"ExtDimensionDr1": "00000304-1c4a-11ef-80c4-00155d0a0b00",
+			"ExtDimensionDr1_Type": "StandardODATA.Catalog_Номенклатура",
+			"ExtDimensionDr2": "00000502-1c4a-11ef-80c4-00155d0a0b00",
+			"ExtDimensionDr2_Type": "StandardODATA.Catalog_Склады",
+			"КоличествоDr": 2,
+			"Сумма": 5000
+		},
+		{
+			"Recorder": "00000a06-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_ВводОстатков",
+			"Period": "2026-01-01T00:00:00",
+			"Active": true,
+			"LineNumber": 6,
+			"AccountDr_Key": "00000b0b-1c4a-11ef-80c4-00155d0a0b00",
+			"ExtDimensionDr1": "00000308-1c4a-11ef-80c4-00155d0a0b00",
+			"ExtDimensionDr1_Type": "StandardODATA.Catalog_Номенклатура",
+			"ExtDimensionDr2": "00000501-1c4a-11ef-80c4-00155d0a0b00",
+			"ExtDimensionDr2_Type": "StandardODATA.Catalog_Склады",
+			"КоличествоDr": 1,
+			"Сумма": 4500
+		},
+		{
+			"Recorder": "00000a06-1c4a-11ef-80c4-00155d0a0b00",
+			"Recorder_Type": "StandardODATA.Document_ВводОстатков",
+			"Period": "2026-01-01T00:00:00",
+			"Active": true,
+			"LineNumber": 7,
+			"AccountDr_Key": "00000b0f-1c4a-11ef-80c4-00155d0a0b00",
+			"ExtDimensionDr1": "00000801-1c4a-11ef-80c4-00155d0a0b00",
+			"ExtDimensionDr1_Type": "StandardODATA.Catalog_Контрагенты",
+			"Сумма": 5998
+		}
+	]
+}

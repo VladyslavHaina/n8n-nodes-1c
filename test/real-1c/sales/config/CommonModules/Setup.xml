@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" version="2.20">
+	<CommonModule uuid="e548eacb-f0a0-47b3-8c9a-866ca5ef74c1">
+		<Properties>
+			<Name>Setup</Name>
+			<Server>true</Server>
+		</Properties>
+	</CommonModule>
+</MetaDataObject>

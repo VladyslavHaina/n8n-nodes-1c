@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" version="2.20">
+	<HTTPService uuid="f97376a7-d832-4c99-8978-dbd7a0f9e8f1">
+		<Properties>
+			<Name>setup</Name>
+			<RootURL>setup</RootURL>
+			<ReuseSessions>DontUse</ReuseSessions>
+		</Properties>
+		<ChildObjects>
+			<URLTemplate uuid="d15a4330-caca-470f-9e0f-08455683ff15">
+				<Properties>
+					<Name>run</Name>
+					<Template>/run</Template>
+				</Properties>
+				<ChildObjects>
+					<Method uuid="5e97a6d8-f97c-4c7c-a2e3-f1f5c2379235">
+						<Properties>
+							<Name>POST</Name>
+							<HTTPMethod>POST</HTTPMethod>
+							<Handler>runPOST</Handler>
+						</Properties>
+					</Method>
+				</ChildObjects>
+			</URLTemplate>
+		</ChildObjects>
+	</HTTPService>
+</MetaDataObject>

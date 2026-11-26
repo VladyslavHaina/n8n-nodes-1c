@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" version="2.20">
+	<InformationRegister uuid="c5e0e3f3-82c0-4c02-9edb-0b3dcba87306">
+		<InternalInfo>
+			<xr:GeneratedType name="InformationRegisterRecord.Prices" category="Record">
+				<xr:TypeId>b58a27f2-9523-4d60-8bb6-2d74025265c1</xr:TypeId>
+				<xr:ValueId>a123edaa-75ae-49cf-868b-36be136b4dfc</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="InformationRegisterManager.Prices" category="Manager">
+				<xr:TypeId>7b5346fe-e9b5-4092-8308-bfaa0eea4ae7</xr:TypeId>
+				<xr:ValueId>219a6949-897f-4891-bdf8-36c552b7187b</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="InformationRegisterSelection.Prices" category="Selection">
+				<xr:TypeId>5c730442-d424-425a-bc17-63de1fd2ffab</xr:TypeId>
+				<xr:ValueId>9fa32b54-c1b9-40ee-bff2-c7f23394d780</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="InformationRegisterList.Prices" category="List">
+				<xr:TypeId>b1ddb87c-879b-4848-b42d-355e57fac91a</xr:TypeId>
+				<xr:ValueId>e5a55a63-81ae-4359-a193-9a860bce366b</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="InformationRegisterRecordSet.Prices" category="RecordSet">
+				<xr:TypeId>6b1ea4d9-15eb-4961-9c40-b48e2b68ac64</xr:TypeId>
+				<xr:ValueId>8edd1a55-b564-48d9-9e06-36a3600e52f6</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="InformationRegisterRecordKey.Prices" category="RecordKey">
+				<xr:TypeId>6af6956e-fe1b-480d-9a6d-705d4002a80c</xr:TypeId>
+				<xr:ValueId>7881dd85-ac34-4c73-95e0-5e8c424fa857</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="InformationRegisterRecordManager.Prices" category="RecordManager">
+				<xr:TypeId>64fc7ce5-0089-49d5-a574-e1f3009fd98a</xr:TypeId>
+				<xr:ValueId>e27e7167-2174-43ae-90a2-144817f71606</xr:ValueId>
+			</xr:GeneratedType>
+		</InternalInfo>
+		<Properties>
+			<Name>Prices</Name>
+			<InformationRegisterPeriodicity>Day</InformationRegisterPeriodicity>
+		</Properties>
+		<ChildObjects>
+			<Resource uuid="e8031e29-67b5-4b8b-bf12-f65b154fa99b">
+				<Properties>
+					<Name>Price</Name>
+					<Type>
+						<v8:Type>xs:decimal</v8:Type>
+						<v8:NumberQualifiers>
+							<v8:Digits>15</v8:Digits>
+							<v8:FractionDigits>2</v8:FractionDigits>
+							<v8:AllowedSign>Nonnegative</v8:AllowedSign>
+						</v8:NumberQualifiers>
+					</Type>
+				</Properties>
+			</Resource>
+			<Dimension uuid="bb91ae63-c05b-4fa5-a845-a6816bffa1cd">
+				<Properties>
+					<Name>Product</Name>
+					<Type>
+						<v8:Type>cfg:CatalogRef.Products</v8:Type>
+					</Type>
+				</Properties>
+			</Dimension>
+		</ChildObjects>
+	</InformationRegister>
+</MetaDataObject>

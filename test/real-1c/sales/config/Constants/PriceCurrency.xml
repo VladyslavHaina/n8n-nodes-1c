@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" version="2.20">
+	<Constant uuid="271880e9-792c-4a3c-a58a-931165042809">
+		<InternalInfo>
+			<xr:GeneratedType name="ConstantManager.PriceCurrency" category="Manager">
+				<xr:TypeId>2f2040e3-f28e-4714-8dde-6ef1eea7bcdf</xr:TypeId>
+				<xr:ValueId>91278baf-50d6-4519-b87b-f581dbd160b3</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="ConstantValueManager.PriceCurrency" category="ValueManager">
+				<xr:TypeId>cb1c4002-9225-43b3-ab90-69b2bfddeced</xr:TypeId>
+				<xr:ValueId>7e0153a0-9ae7-41ed-ad0d-089dba5e0cb2</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="ConstantValueKey.PriceCurrency" category="ValueKey">
+				<xr:TypeId>889de1cb-a011-47e6-bff9-b7a90990a305</xr:TypeId>
+				<xr:ValueId>665fc37b-3a35-43a8-aeee-c1b7c444e8d0</xr:ValueId>
+			</xr:GeneratedType>
+		</InternalInfo>
+		<Properties>
+			<Name>PriceCurrency</Name>
+			<Type>
+				<v8:Type>xs:string</v8:Type>
+				<v8:StringQualifiers>
+					<v8:Length>3</v8:Length>
+					<v8:AllowedLength>Variable</v8:AllowedLength>
+				</v8:StringQualifiers>
+			</Type>
+		</Properties>
+	</Constant>
+</MetaDataObject>

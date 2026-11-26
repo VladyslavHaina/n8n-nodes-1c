@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" version="2.20">
+	<Enum uuid="2ecf2904-6a05-4add-9697-7947846960f1">
+		<InternalInfo>
+			<xr:GeneratedType name="EnumRef.ProductKinds" category="Ref">
+				<xr:TypeId>a8b3f109-ec09-4169-becf-1f4b35bf1aa6</xr:TypeId>
+				<xr:ValueId>1d524e01-7c2d-4b3c-b4cb-c01483f60242</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="EnumManager.ProductKinds" category="Manager">
+				<xr:TypeId>97318924-3e2d-417c-8ab4-da0d67b21204</xr:TypeId>
+				<xr:ValueId>2ae99052-c96e-44ad-a860-6773728449d8</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="EnumList.ProductKinds" category="List">
+				<xr:TypeId>26700e61-c94d-4fc7-8ddf-9fdacf9730bc</xr:TypeId>
+				<xr:ValueId>0982c1ab-3a6f-4694-b1fe-8cf0e84d41e9</xr:ValueId>
+			</xr:GeneratedType>
+		</InternalInfo>
+		<Properties>
+			<Name>ProductKinds</Name>
+		</Properties>
+		<ChildObjects>
+			<EnumValue uuid="6b4c2a6a-5435-4b06-951e-63a5bfc1aeb8">
+				<Properties>
+					<Name>Goods</Name>
+				</Properties>
+			</EnumValue>
+			<EnumValue uuid="c93e65c1-89ba-43e6-855e-237fbfac55be">
+				<Properties>
+					<Name>Service</Name>
+				</Properties>
+			</EnumValue>
+		</ChildObjects>
+	</Enum>
+</MetaDataObject>
