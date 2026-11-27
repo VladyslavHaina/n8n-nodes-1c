@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { llmMock, readBody } from '../mock/llm-server';
 import { startMockOData } from '../mock/odata-server';
 
-// Starts the mock 1C OData server over HTTPS on 18443 and the LLM mock on 18444 for test/e2e/run.sh.
+// Starts the mock 1C OData server over HTTPS on 18445 and the LLM mock on 18444 for test/e2e/run.sh.
 // The LLM port also serves the Telegram Bot API at /bot<token>/<method>, and /_e2e/* so the script can read
 // the request logs, reset them and make 1C drip.
 // Usage: node .test-dist/test/e2e/mocks.js <cert dir with server.pem and server-key.pem>
@@ -17,7 +17,7 @@ async function main(): Promise<void> {
 			key: readFileSync(join(certs, 'server-key.pem')),
 			cert: readFileSync(join(certs, 'server.pem')),
 		},
-		port: 18443,
+		port: 18445,
 	});
 	const llm = llmMock();
 	const telegram: Array<{ method: string; body: Record<string, unknown> }> = [];

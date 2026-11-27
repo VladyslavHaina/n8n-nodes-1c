@@ -638,7 +638,7 @@ npm test
 npm run test:e2e
 ```
 
-The end-to-end test needs Docker, the local image `n8nio/n8n:2.48.4` and the free host ports 15678, 18443 and
+The end-to-end test needs Docker, the local image `n8nio/n8n:2.48.4` and the free host ports 15678, 18445 and
 18444.
 
 ### The tests against a real 1C

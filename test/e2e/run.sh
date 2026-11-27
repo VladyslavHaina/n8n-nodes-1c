@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end test of the package in n8n 2.48.4 in Docker (design section 15).
 # Needs the local image n8nio/n8n:2.48.4 (never pulled), Node.js, openssl, curl and the host ports 15678,
-# 18443 and 18444. Creates only containers named n8n-1c-e2e*. Temp files go under $TMPDIR and are deleted.
+# 18445 and 18444. Creates only containers named n8n-1c-e2e*. Temp files go under $TMPDIR and are deleted.
 set -uo pipefail
 umask 077
 
@@ -10,7 +10,7 @@ IMAGE=n8nio/n8n:2.48.4
 NAME=n8n-1c-e2e
 BASE=http://localhost:15678
 CTL=http://127.0.0.1:18444/_e2e
-MOCK_HOST=https://host.docker.internal:18443
+MOCK_HOST=https://host.docker.internal:18445
 LLM_HOST=http://host.docker.internal:18444
 RUN=$(mktemp -d "${TMPDIR:-/tmp}/n8n-1c-e2e.XXXXXX")
 HOME_DIR=$RUN/home
@@ -167,11 +167,11 @@ end
 abort_unless_ok
 
 # ---------------------------------------------------------------------------------------------------------
-begin "3. Mock 1C OData (HTTPS 18443) and LLM mock (18444)"
+begin "3. Mock 1C OData (HTTPS 18445) and LLM mock (18444)"
 node "$ROOT/.test-dist/test/e2e/mocks.js" "$RUN/certs" >"$RUN/mocks.log" 2>&1 &
 MOCKS_PID=$!
 if wait_for 20 curl -sf "$CTL/sink"; then ok "mocks started"; else bad "mocks did not start"; cat "$RUN/mocks.log"; fi
-curl -s --cacert "$RUN/certs/ca.pem" -u n8n:secret "https://localhost:18443/trade/odata/standard.odata/?\$format=json" -o "$RUN/service.json"
+curl -s --cacert "$RUN/certs/ca.pem" -u n8n:secret "https://localhost:18445/trade/odata/standard.odata/?\$format=json" -o "$RUN/service.json"
 assert_js "OData service document over HTTPS lists the sets" "$RUN/service.json" '[d.value.length > 10, d.value.length + " sets"]'
 curl -s -H 'Content-Type: application/json' -d '{"model":"m","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"t","parameters":{"type":"object","properties":{"q":{"type":"string"}}}}}]}' \
 	http://127.0.0.1:18444/v1/chat/completions -o "$RUN/llm-self.json"
@@ -430,7 +430,7 @@ NOW_LOCAL=$(TZ=Europe/Chisinau date +%Y-%m-%dT%H:%M:%S)
 ORDERS=$(node -p 'encodeURIComponent("Document_ЗаказКлиента")')
 printf '{"Date":"%s","Контрагент_Key":"00000802-1c4a-11ef-80c4-00155d0a0b00","Склад_Key":"00000501-1c4a-11ef-80c4-00155d0a0b00","СуммаДокумента":1299,"Комментарий":"Comanda e2e poll"}' "$NOW_LOCAL" >"$RUN/new-order.json"
 curl -s --cacert "$RUN/certs/ca.pem" -u n8n:secret -H 'Content-Type: application/json' -H 'Accept: application/json' \
-	--data-binary @"$RUN/new-order.json" "https://localhost:18443/trade/odata/standard.odata/$ORDERS?\$format=json" -o "$RUN/new-order-answer.json"
+	--data-binary @"$RUN/new-order.json" "https://localhost:18445/trade/odata/standard.odata/$ORDERS?\$format=json" -o "$RUN/new-order-answer.json"
 NEW_REF=$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).Ref_Key||"")' "$RUN/new-order-answer.json" 2>/dev/null)
 if [ -n "$NEW_REF" ]; then ok "created $NEW_REF dated $NOW_LOCAL through the mock's OData POST"; else bad "the mock did not create the document"; fi
 poll_sink() { curl -s "$CTL/sink" | node -e 'process.exit(JSON.parse(require("fs").readFileSync(0,"utf8")).some((e)=>e.path==="/sink/poll")?0:1)'; }
