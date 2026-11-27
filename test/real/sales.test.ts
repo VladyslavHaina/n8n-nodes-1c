@@ -310,7 +310,7 @@ test('T7: search finds diacritics, quotes, &, % and a name 1C cut', T, async () 
 	}
 });
 
-test('G5: a service shows as not tracked, with its price', todo('G5'), async () => {
+test('G5: a service shows as not tracked, with its price', T, async () => {
 	for (const [search, price] of [
 		['delivery', 75],
 		['tool sharpening', 40],
@@ -320,7 +320,7 @@ test('G5: a service shows as not tracked, with its price', todo('G5'), async () 
 	}
 });
 
-test('RS1: text with _ or % inside is found by search and by contains', todo('RS1'), async () => {
+test('RS1: text with _ or % inside is found by search and by contains', T, async () => {
 	assert.deepEqual(column((await check('Product_1', NAMES_ONLY)).items, 'name'), ['Product_1']);
 	const filters = { conditions: [{ field: 'Description', operator: 'contains', value: '5% 1' }] };
 	const rows = await run({ ...PRODUCTS, operation: 'getMany', filters, fields: ['Description'] });
@@ -523,11 +523,11 @@ test('a cut name gets a warning; a dangling key and a negative number do not', T
 		data: { Date: '2026-11-20', Warehouse_Key: NO_SUCH_KEY, Products: [row] },
 	});
 	assert.equal(invoice.Warehouse_Key, NO_SUCH_KEY);
-	assert.deepEqual(invoice.Products, [{ LineNumber: 1, ...row }]);
+	assert.deepEqual(invoice.Products, [{ Ref_Key: invoice.Ref_Key, LineNumber: 1, ...row }]);
 	assert.equal(invoice._warnings, undefined);
 });
 
-test('1C refuses an unknown enumeration value and a document with no date', T, async () => {
+test('1C refuses an unknown enumeration value; the node a document with no date', T, async () => {
 	const kind = await failure({
 		...PRODUCTS,
 		operation: 'create',
@@ -542,11 +542,13 @@ test('1C refuses an unknown enumeration value and a document with no date', T, a
 		idempotencyKey: 'real:undated',
 		data: { Warehouse_Key: CENTRAL },
 	});
-	assert.equal(undated.code, 'REFUSED_BY_1C');
-	assert.match(undated.description, /^1C error code -1: .*Дата/);
+	// 1C would answer 500 with code -1 and 'Значение поля "Дата" не может быть пустой датой'.
+	assert.equal(undated.code, 'INVALID_INPUT');
+	assert.match(undated.message, /^Data needs a Date for a new document/);
+	assert.ok(undated.sent.every((request) => request === 'GET $metadata'));
 });
 
-test('G11: a number 1C cuts in a table row gets a warning', todo('G11'), async () => {
+test('G11: a number 1C cuts in a table row gets a warning', T, async () => {
 	const row = { Product_Key: HAMMER, Quantity: 1, Price: 12345678901, Amount: 1 };
 	const [invoice] = await run({
 		...SUPPLIES,
@@ -767,7 +769,7 @@ test('T16: Return All reads all 2,000 records of the Training limit, none twice'
 	assert.match(full.description, /Достигнуто ограничение учебной версии - 'Manufacturers'/);
 });
 
-test('RS4: as an AI tool Get Many says when it returns only a part', todo('RS4'), async () => {
+test('RS4: as an AI tool Get Many says when it returns only a part', T, async () => {
 	const rows = await run({ ...MANUFACTURERS, operation: 'getMany', fields: ['Description'] }, TOOL);
 	assert.ok(rows.length <= 50);
 	assert.ok(rows.some((row) => row.truncated === true || row.more === true));
@@ -806,7 +808,7 @@ test('T15: with Only Posted the trigger emits a document when it is posted', T, 
 	);
 });
 
-test('RS5: the trigger returns the numbers of a table row as numbers', todo('RS5'), async () => {
+test('RS5: the trigger returns the numbers of a table row as numbers', T, async () => {
 	const state: IDataObject = {};
 	const withRows = { fields: ['Products'] };
 	await poll(state, withRows);

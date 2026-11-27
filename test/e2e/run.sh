@@ -353,7 +353,8 @@ curl -s -H @"$RUN/mcp.hdr" -o "$RUN/mcp-call.txt" "$MCP_URL" \
 	-d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_items","arguments":{"searchText":"samsung","limit":500}}}'
 ctl odata-log mcp-log.json
 assert_js "tools/call returns compact 1C rows" "$RUN/mcp-call.txt" '{ const res = (rpc(3) || {}).result || {}; const body = parse(((res.content || [])[0] || {}).text || ""); const rows = [].concat(body || []); [!res.isError && rows.some((r) => /Samsung Galaxy A15/.test(r.Description || "")) && rows.every((r) => !("DataVersion" in r) && !("Артикул" in r)), res.content || res] }'
-assert_js "limit 500 from the AI is capped at 50" "$RUN/mcp-log.json" '{ const e = d.find((x) => x.method === "GET" && x.path.endsWith("/Catalog_Номенклатура")); [!!e && e.params.some(([k, v]) => k === "$top" && v === "50"), e ? e.query : d.map((x) => x.path)] }'
+# The tool reads one row more than its limit, to see whether the list was cut.
+assert_js "limit 500 from the AI is capped at 50" "$RUN/mcp-log.json" '{ const e = d.find((x) => x.method === "GET" && x.path.endsWith("/Catalog_Номенклатура")); [!!e && e.params.some(([k, v]) => k === "$top" && v === "51"), e ? e.query : d.map((x) => x.path)] }'
 reset_mocks
 curl -s -H @"$RUN/mcp.hdr" -o "$RUN/mcp-refused.txt" "$MCP_URL" \
 	-d '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"search_any_object","arguments":{"entitySet":"Catalog_Контрагенты","searchText":"alfa"}}}'

@@ -258,7 +258,7 @@ test('Record > Get returns a catalog item, a folder and a document with its rows
 	);
 });
 
-test("Record > Get gives each row its document's Ref_Key", bug('TRADE-3'), async () => {
+test("Record > Get gives each row its document's Ref_Key", T, async () => {
 	const one = { tabularSections: ['Товары'], filters: where(['Number', 'eq', 'ЗК00-000001']) };
 	const [listed] = await read(record('getMany', ORDERS, one));
 	assert.equal(rowsOf(listed)[0].Ref_Key, IDS.orderDraft);
@@ -355,11 +355,12 @@ test('Record > Search matches ş and ș, ignores case, skips folders', T, async 
 	assert.deepEqual(await search('телефоны', { includeFolders: true }), ['Телефоны']);
 	assert.deepEqual(await search('tefal'), []);
 	assert.deepEqual(await search('tefal', { includeDeleted: true }), ['Чайник электрический Tefal']);
-	// % and _ are taken out of the text, so they never act as wildcards.
-	assert.deepEqual(await search('100%'), []);
+	// % and _ are searched as themselves and never act as wildcards.
+	assert.deepEqual(await search('sam%ng'), []);
+	assert.deepEqual(await search('sam_ung'), []);
 });
 
-test('Record > Search finds text in a field of unlimited length', bug('TRADE-9'), async () => {
+test('Record > Search finds text in a field of unlimited length', T, async () => {
 	const parameters = { searchText: 'site 1042', searchFields: ['Комментарий'], fields: ['Number'] };
 	const rows = await read(record('search', ORDERS, parameters));
 	assert.deepEqual(rows, [{ Ref_Key: IDS.orderDraft, Number: 'ЗК00-000001' }]);
@@ -500,7 +501,7 @@ test('Register > Get Latest and First Values apply Period and conditions', T, as
 	assert.deepEqual(sorted(await read(rates)), sorted([{ Курс: 17.8 }, { Курс: 19.35 }]));
 });
 
-test('Get Latest Values: a register without periods has none', bug('TRADE-10'), async () => {
+test('Get Latest Values: a register without periods has none', T, async () => {
 	const error = await failure(read(register('sliceLast', BARCODES)));
 	assert.match(error.message, /has no SliceLast table/);
 });
@@ -590,7 +591,7 @@ test('Register > the accounting register: account codes, subaccounts, turnovers'
 	assert.equal(none.message, 'No account in ChartOfAccounts_Хозрасчетный has the code 999.');
 });
 
-test('the Dimensions list of accounting turnovers is empty', bug('TRADE-14'), async () => {
+test('the Dimensions list of accounting turnovers is empty', T, async () => {
 	const oneCODataApi = { baseUrl: `${REAL}${TRADE_BASE}`, username: 'n8n', password: '' };
 	const rawParameters = { register: ACCOUNTING, operation: 'turnovers' };
 	const fn = createLoadOptionsContext({ credentials: { oneCODataApi }, rawParameters });
@@ -605,6 +606,11 @@ test('as an AI tool, a register read needs Fields and returns only them', T, asy
 	const rows = await read({ ...balance, fields: ['ВНаличииBalance'], returnAll: true }, TOOL);
 	assert.deepEqual(Object.keys(rows[0]).sort(), ['ВНаличииBalance', 'Номенклатура_Key']);
 	assert.deepEqual([rows.length, rows[1].truncated], [2, true]);
+	const records = register('getRecords', STOCK, { fields: ['ВНаличии'], limit: 2 });
+	assert.deepEqual(
+		(await read(records, TOOL)).map((row) => row.truncated),
+		[undefined, true],
+	);
 	const conditions = where(
 		['Номенклатура_Key', 'eq', IDS.samsung],
 		['ВидЦены_Key', 'eq', IDS.priceRetail],
@@ -663,6 +669,19 @@ test('Product > Check Availability: price types, a price per size, a service', T
 	assert.deepEqual(await check('000000019'), []);
 	assert.equal((await check('000000018'))[0].article, '43UR78006LK');
 	assert.equal((await check('WAN28263BY'))[0].code, '000000013');
+});
+
+test('the product check warns when its Item Type Field is not in the catalog', T, async () => {
+	// The default field is ТипНоменклатуры and this catalog has ВидНоменклатуры: the delivery looks sold out.
+	const [byDefault] = await read(product('livrare'));
+	const [delivery] = byDefault.items as IDataObject[];
+	assert.deepEqual([delivery.available, delivery.stock], [false, 'out of stock']);
+	assert.match(
+		String(byDefault._warnings),
+		/^Item Type Field: Catalog_Номенклатура has no field Тип/,
+	);
+	const [byType] = await read(product('livrare', { stockItemTypeField: 'ВидНоменклатуры' }));
+	assert.equal(byType._warnings, undefined);
 });
 
 test('Product > Check Availability: stock from the accounting register', T, async () => {
@@ -1023,19 +1042,14 @@ test('Record > Create stores a document with its rows, and 1C numbers it', T, as
 	);
 });
 
-test('1C refuses a document without Date, and nothing is stored', T, async () => {
+test('Record > Create says that a document needs a Date, and stores nothing', T, async () => {
 	const data = orderData({ Комментарий: 'fără dată' });
 	delete data.Date;
-	await failure(write(record('create', ORDERS, { idempotencyKey: 'trade-test:no-date', data })));
+	const create = record('create', ORDERS, { idempotencyKey: 'trade-test:no-date', data });
+	// 1C dates no document itself: it answers 500 with code -1 to one without a date.
+	assert.match((await failure(write(create))).message, /^Data needs a Date for a new document/);
 	const filters = where(['Комментарий', 'contains', 'fără dată']);
 	assert.deepEqual(await read(record('getMany', ORDERS, { filters })), []);
-});
-
-test('Record > Create says that a document needs a Date', bug('TRADE-6'), async () => {
-	const data = orderData();
-	delete data.Date;
-	const create = record('create', ORDERS, { idempotencyKey: 'trade-test:needs-date', data });
-	assert.match((await failure(write(create))).message, /Date/);
 });
 
 test('a name longer than the field is cut by 1C and reported in _warnings', T, async () => {
@@ -1046,7 +1060,7 @@ test('a name longer than the field is cut by 1C and reported in _warnings', T, a
 	assert.deepEqual(cut._warnings, [warning]);
 });
 
-test('a number that 1C rounds in a row is reported in _warnings too', bug('TRADE-11'), async () => {
+test('a number that 1C rounds in a row is reported in _warnings too', T, async () => {
 	const row = { Номенклатура_Key: IDS.adidas, Количество: 2.5555, Цена: 1299, Сумма: 3320 };
 	const order = await newOrder('rounded', { СуммаДокумента: 1.239, Товары: [row] });
 	assert.deepEqual([order['СуммаДокумента'], rowsOf(order)[0]['Количество']], [1.24, 2.556]);
@@ -1199,14 +1213,6 @@ test('simulator: a folder has no value in item-only fields', T, async (t) => {
 	const mock = await startSim(t);
 	const parameters = record('get', ITEMS, { key: IDS.folderPhones });
 	assert.deepEqual(sorted(await items(sim(mock, { parameters }))), sorted(await read(parameters)));
-});
-
-test('simulator: a document without Date is refused', T, async (t) => {
-	const mock = await startSim(t);
-	const data = orderData();
-	delete data.Date;
-	const parameters = record('create', ORDERS, { idempotencyKey: 'trade-test:sim-no-date', data });
-	await assert.rejects(items(sim(mock, { access: 'readWrite', parameters })));
 });
 
 test('simulator: a write without the right is HTTP 500 with code -1', T, async (t) => {
