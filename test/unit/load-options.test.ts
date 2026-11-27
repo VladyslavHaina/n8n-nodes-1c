@@ -306,7 +306,7 @@ test('a 1C failure is one error with our fixed message and no 1C text', T, async
 	const parameters = { stockRegister: STOCK, stockWarehouseDimension: 'Склад' };
 	await assert.rejects(list(mock, 'getWarehouses', parameters), (error: unknown) => {
 		assert.ok(error instanceof NodeApiError);
-		assert.equal(error.message, MESSAGES.REFUSED_BY_1C);
+		assert.equal(error.message, MESSAGES.BAD_QUERY);
 		assert.ok(!JSON.stringify([error.description, error.messages]).includes('Секретный'));
 		return true;
 	});

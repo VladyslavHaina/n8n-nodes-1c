@@ -120,28 +120,46 @@ function messageOf(value: unknown): string | undefined {
 
 const XML_ENTITIES: Record<string, string> = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
 
+// A tag ends before the next <, so a body full of unclosed tags is still read in linear time.
+const XML_TAGS = {
+	code: /<(?:[\w.-]+:)?code\b[^<>]*>([^<]*)</,
+	message: /<(?:[\w.-]+:)?message\b[^<>]*>([^<]*)</,
+	descr: /<(?:[\w.-]+:)?descr\b[^<>]*>([^<]*)</,
+};
+
+function xmlText(xml: string, tag: keyof typeof XML_TAGS): string | undefined {
+	const text = XML_TAGS[tag].exec(xml)?.[1];
+	return text?.replace(/&(lt|gt|amp|quot|apos);/g, (_entity, name: string) => XML_ENTITIES[name]);
+}
+
+/** `isPlatform`: the 1C platform refused the request before OData ran, with its own `exception` body. */
 export function parseODataError(text: string | undefined): {
 	oneCCode?: string;
 	oneCMessage?: string;
 	isOData: boolean;
+	isPlatform?: true;
 } {
 	if (!text) return { isOData: false };
-	const error = asRecord(asRecord(parseJson(text))?.['odata.error']);
+	const json = asRecord(parseJson(text));
+	const error = asRecord(json?.['odata.error']);
 	if (error) {
 		const message = asRecord(error.message)?.value ?? error.message;
 		return { oneCCode: codeOf(error.code), oneCMessage: messageOf(message), isOData: true };
 	}
-	const start = text.search(/<(?:[\w.-]+:)?error[\s/>]/);
-	if (start < 0) return { isOData: false };
-	const xml = text.slice(start);
-	// A tag ends before the next <, so a body full of unclosed tags is still read in linear time.
-	const code = /<(?:[\w.-]+:)?code\b[^<>]*>([^<]*)</.exec(xml)?.[1];
-	const message = /<(?:[\w.-]+:)?message\b[^<>]*>([^<]*)</.exec(xml)?.[1];
+	if (json?.['#exception'] !== undefined) {
+		const descr = asRecord(json.exception)?.descr;
+		return { oneCMessage: messageOf(descr), isOData: false, isPlatform: true };
+	}
+	const root = /<(?:[\w.-]+:)?(error|exception)[\s/>]/.exec(text);
+	if (!root) return { isOData: false };
+	const xml = text.slice(root.index);
+	// 1C sends this form when the request has no Accept header.
+	if (root[1] === 'exception') {
+		return { oneCMessage: messageOf(xmlText(xml, 'descr')), isOData: false, isPlatform: true };
+	}
 	return {
-		oneCCode: codeOf(code),
-		oneCMessage: messageOf(
-			message?.replace(/&(lt|gt|amp|quot|apos);/g, (_entity, name: string) => XML_ENTITIES[name]),
-		),
+		oneCCode: codeOf(xmlText(xml, 'code')),
+		oneCMessage: messageOf(xmlText(xml, 'message')),
 		isOData: true,
 	};
 }
@@ -175,14 +193,42 @@ function isCloudflareAccess(location: string | undefined): boolean {
 	);
 }
 
+export function isHtmlPage(text: string): boolean {
+	return /^\s*<(?:!doctype|html)/i.test(text);
+}
+
+// The Russian platform texts; an English platform's wording has not been seen.
+const NO_RIGHT = /Нарушение прав доступа/;
+const DUPLICATE_KEY = /неуникальным значением ссылки/;
+const SESSION_LIMIT = /предельное количество подключений/;
+const EMPTY_PASSWORDS_ONLY = /^При используемой лицензии допустимы только пустые пароли/;
+const CANNOT_COMPARE = /Нельзя сравнивать поля неограниченной длины/;
+const CANNOT_SORT = /Недопустимое поле для упорядочивания/;
+
+const EMPTY_PASSWORDS_ONLY_MESSAGE =
+	'1C refused the sign-in: this 1C licence allows only an empty password.';
+const CANNOT_COMPARE_MESSAGE =
+	'1C cannot compare this field that way. For a text of unlimited length use Contains or Starts With. For a field that holds several types use cast() in a raw filter.';
+const CANNOT_SORT_MESSAGE =
+	'1C cannot sort by this field: it is a text of unlimited length. Sort by another field.';
+const ERROR_PAGE_MESSAGE =
+	'The web server in front of 1C answered with an error page of its own, not 1C. Check the publication address and the web server.';
+
 function httpErrorCode(
 	status: number,
-	oneCCode: string | undefined,
-	isOData: boolean,
+	parsed: ReturnType<typeof parseODataError>,
+	text: string,
 	location: string | undefined,
+	kind: RequestKind,
+	method: string,
 ): OneCErrorCode {
+	const { oneCCode, oneCMessage = '', isOData } = parsed;
 	if (status >= 300 && status < 400) {
 		return isCloudflareAccess(location) ? 'ACCESS_TOKEN_REJECTED' : 'REDIRECT_BLOCKED';
+	}
+	// An HTTP service may answer with a page of its own; elsewhere such a page is the web server's.
+	if (kind !== 'hs' && [400, 403, 500].includes(status) && isHtmlPage(text)) {
+		return 'UNEXPECTED_HTML';
 	}
 	switch (status) {
 		case 400:
@@ -193,7 +239,8 @@ function httpErrorCode(
 			return 'ACCESS_DENIED';
 		case 404:
 			if (oneCCode === '6' || oneCCode === '8') return 'NAME_NOT_FOUND';
-			return isOData ? 'NOT_FOUND' : 'NOT_PUBLISHED';
+			// 1C answers an action on a key that is not there with an empty 404.
+			return isOData || (kind === 'action' && text.trim() === '') ? 'NOT_FOUND' : 'NOT_PUBLISHED';
 		case 405:
 		case 501:
 			return 'NOT_SUPPORTED';
@@ -209,7 +256,11 @@ function httpErrorCode(
 		case 429:
 			return 'RATE_LIMITED';
 		case 500:
-			return oneCCode === '-1' ? 'REFUSED_BY_1C' : 'SERVER_ERROR';
+			if (oneCCode !== '-1') return 'SERVER_ERROR';
+			if (NO_RIGHT.test(oneCMessage)) return 'ACCESS_DENIED';
+			if (DUPLICATE_KEY.test(oneCMessage)) return 'ALREADY_EXISTS';
+			// A read changes nothing, so 1C could not run it; a write it refused.
+			return method === 'GET' ? 'BAD_QUERY' : 'REFUSED_BY_1C';
 		case 502:
 		case 503:
 		case 504:
@@ -227,29 +278,58 @@ function isLongComputation(kind: RequestKind): boolean {
 const HS_NOT_PUBLISHED =
 	'No HTTP service at this path. Check the path and that the service is published on the same 1C publication.';
 
+/** The node's own message where the general one of the code says too little. */
+function ownMessage(
+	code: OneCErrorCode,
+	status: number,
+	body: string,
+	said: string,
+	kind: RequestKind,
+): string | undefined {
+	if (kind === 'hs') {
+		// A handler's own 4xx is not about OData; its body stays in oneCMessage.
+		const ownStatus = status >= 400 && status < 500 && ![401, 403, 406, 429].includes(status);
+		if (!ownStatus) return undefined;
+		return status === 404 && !body.trim()
+			? HS_NOT_PUBLISHED
+			: `The HTTP service answered ${status}.`;
+	}
+	if (code === 'UNEXPECTED_HTML') return ERROR_PAGE_MESSAGE;
+	if (code !== 'BAD_QUERY') return undefined;
+	if (CANNOT_COMPARE.test(said)) return CANNOT_COMPARE_MESSAGE;
+	return CANNOT_SORT.test(said) ? CANNOT_SORT_MESSAGE : undefined;
+}
+
 /** Header names in `headers` are lower case, as the client returns them. */
 export function mapHttpError(
 	status: number,
 	text: string | undefined,
 	headers: Record<string, string>,
 	kind: RequestKind,
+	method: string,
 ): OneCError {
-	const parsed = parseODataError(text);
-	const code = httpErrorCode(status, parsed.oneCCode, parsed.isOData, headers.location);
+	const body = text ?? '';
+	const parsed = parseODataError(body);
+	// An HTTP service answers in the words of its handler, not in OData's.
+	const ownText = kind === 'hs' && !parsed.isOData && !parsed.isPlatform;
+	const oneCMessage = ownText ? messageOf(body) : parsed.oneCMessage;
+	const said = oneCMessage ?? '';
+	let code: OneCErrorCode;
+	let message: string | undefined;
+	if ((parsed.isPlatform || ownText) && EMPTY_PASSWORDS_ONLY.test(said)) {
+		code = 'AUTH_FAILED';
+		message = EMPTY_PASSWORDS_ONLY_MESSAGE;
+	} else if (parsed.isPlatform) {
+		// Whatever else the platform refuses with, 1C is not serving now, so a read tries again.
+		code = SESSION_LIMIT.test(said) ? 'BUSY' : 'UNAVAILABLE';
+	} else {
+		code = httpErrorCode(status, parsed, body, headers.location, kind, method);
+		message = ownMessage(code, status, body, said, kind);
+	}
 	const retryable =
 		code === 'BUSY' ||
 		code === 'RATE_LIMITED' ||
 		(code === 'UNAVAILABLE' && !(status === 504 && isLongComputation(kind)));
-	const oneCMessage =
-		kind === 'hs' && !parsed.isOData && text ? messageOf(text) : parsed.oneCMessage;
-	// A handler's own 4xx is not about OData; its body stays in oneCMessage.
-	const ownStatus = status >= 400 && status < 500 && ![401, 403, 406, 429].includes(status);
-	const message =
-		kind !== 'hs' || !ownStatus
-			? undefined
-			: status === 404 && !text?.trim()
-				? HS_NOT_PUBLISHED
-				: `The HTTP service answered ${status}.`;
 	return oneCError(code, {
 		message,
 		httpStatus: status,

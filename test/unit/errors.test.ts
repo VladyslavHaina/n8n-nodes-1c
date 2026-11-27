@@ -35,6 +35,21 @@ function odataBody(code: string | number, value = 'Текст ошибки 1С')
 	return JSON.stringify({ 'odata.error': { code, message: { lang: 'ru', value } } });
 }
 
+// What 1C 8.3.27 answers to a create with a key that exists.
+const DUPLICATE_KEY =
+	'Ошибка при попытке вставки записи с неуникальным значением ссылки.\nтаблица Reference57.';
+
+// The Training version of 1C 8.3.27 refuses a second session and a password in this body, under HTTP 400.
+const SESSION_LIMIT =
+	'Достигнуто ограничение учебной версии\nДостигнуто предельное количество подключений к ИБ';
+const EMPTY_PASSWORDS =
+	'При используемой лицензии допустимы только пустые пароли и аутентификация 1С:Предприятия.';
+
+function platformBody(descr: string): string {
+	const exception = { clsid: 'a01f465c-ed70-442e-ada5-847668d7a41c', descr, data: '77u/ew0K' };
+	return JSON.stringify({ '#exception': '{http://v8.1c.ru/8.1/data/core}Exception', exception });
+}
+
 test('parseODataError reads the JSON and XML error bodies of 1C', () => {
 	assert.deepEqual(parseODataError(odataBody('9', 'Объект не найден')), {
 		oneCCode: '9',
@@ -65,6 +80,87 @@ test('parseODataError reads the JSON and XML error bodies of 1C', () => {
 	}
 });
 
+test('parseODataError reads the exception body of the 1C platform, in JSON and in XML', () => {
+	assert.deepEqual(parseODataError(platformBody(SESSION_LIMIT)), {
+		oneCMessage: SESSION_LIMIT.replace('\n', ' '),
+		isOData: false,
+		isPlatform: true,
+	});
+	// The form 1C sends when the request has no Accept header.
+	const xml =
+		'<?xml version="1.0" encoding="UTF-8"?><?xml-stylesheet type="text/xsl" href="http://127.0.0.1:18080/sales/e1csys/vrscore/exception.xslt?sysver=8.3.27.1688"?>' +
+		'<exception xmlns="http://v8.1c.ru/8.2/virtual-resource-system" xmlns:d1p1="http://v8.1c.ru/8.1/data/core" xsi:type="d1p1:Exception" clsid="be9c2204-e2a3-4ece-b334-7022e56e7876">' +
+		`<d1p1:descr>${EMPTY_PASSWORDS}</d1p1:descr><d1p1:data>77u/ew0K</d1p1:data></exception>`;
+	assert.deepEqual(parseODataError(xml), {
+		oneCMessage: EMPTY_PASSWORDS,
+		isOData: false,
+		isPlatform: true,
+	});
+	// A service's own JSON with an "exception" key is not the platform's.
+	assert.deepEqual(parseODataError('{"exception":{"descr":"x"}}'), { isOData: false });
+});
+
+test('a refusal by the 1C platform is busy, a refused sign-in or unavailable, with its text', () => {
+	const busy = mapHttpError(400, platformBody(SESSION_LIMIT), {}, 'data', 'GET');
+	assert.deepEqual(
+		[busy.code, busy.retryable, busy.message, busy.oneCMessage],
+		['BUSY', true, MESSAGES.BUSY, SESSION_LIMIT.replace('\n', ' ')],
+	);
+
+	const signIn = mapHttpError(400, platformBody(EMPTY_PASSWORDS), {}, 'data', 'GET');
+	assert.deepEqual([signIn.code, signIn.retryable], ['AUTH_FAILED', false]);
+	assert.equal(
+		signIn.message,
+		'1C refused the sign-in: this 1C licence allows only an empty password.',
+	);
+	assert.equal(toNodeError(fn, signIn, 0, false).description, EMPTY_PASSWORDS);
+	assert.deepEqual(toToolResult(signIn), { error: 'AUTH_FAILED', message: MESSAGES.UNAVAILABLE });
+	// An HTTP service gets the same sentence as plain text under 500.
+	const service = mapHttpError(500, EMPTY_PASSWORDS, {}, 'hs', 'POST');
+	assert.deepEqual([service.code, service.message], ['AUTH_FAILED', signIn.message]);
+
+	// Any other text of the platform.
+	const locked = 'Другая причина';
+	for (const [status, kind] of [[400, 'data'] as const, [500, 'hs'] as const]) {
+		const other = mapHttpError(status, platformBody(locked), {}, kind, 'GET');
+		assert.deepEqual(
+			[other.code, other.retryable, other.message, other.oneCMessage],
+			['UNAVAILABLE', true, MESSAGES.UNAVAILABLE, locked],
+		);
+	}
+});
+
+test('a comparison or a sort that 1C cannot run on a field gets an explanation', () => {
+	const compare =
+		'{(3, 31)}: Неверные параметры в операции сравнения. Нельзя сравнивать поля\n неограниченной длины и поля несовместимых типов.\n( sourceAlias.Комментарий )  <<?>>=  ( &fc_param0 )';
+	const sort =
+		'{(1, 97)}: Недопустимое поле для упорядочивания "Комментарий"\nSELECT sourceAlias.Number FROM Document.ЗаказКлиента AS sourceAlias ORDER BY <<?>>sourceAlias.Комментарий asc AUTOORDER';
+	const compared = mapHttpError(500, odataBody('-1', compare), {}, 'data', 'GET');
+	assert.equal(compared.code, 'BAD_QUERY');
+	assert.match(
+		compared.message,
+		/^1C cannot compare this field that way\. .*Contains or Starts With/,
+	);
+	assert.match(compared.message, /cast\(\)/);
+	const sorted = mapHttpError(500, odataBody('-1', sort), {}, 'data', 'GET');
+	assert.equal(sorted.code, 'BAD_QUERY');
+	assert.match(sorted.message, /^1C cannot sort by this field: it is a text of unlimited length\./);
+	// The model gets the explanation, never the query text of 1C.
+	assert.doesNotMatch(JSON.stringify(toToolResult(compared)), /sourceAlias|Комментарий/);
+});
+
+test('an error page of the web server is not taken for an answer of 1C', () => {
+	for (const status of [400, 403, 500]) {
+		const page = `<!DOCTYPE html><html><head><title>${status}</title></head><body>nginx</body></html>`;
+		const error = mapHttpError(status, page, {}, 'data', 'POST');
+		assert.equal(error.code, 'UNEXPECTED_HTML', String(status));
+		assert.match(error.message, /^The web server in front of 1C answered with an error page/);
+		assert.equal(toToolResult(error).message, MESSAGES.UNAVAILABLE);
+		// A handler of an HTTP service may answer with a page of its own.
+		assert.notEqual(mapHttpError(status, page, {}, 'hs', 'POST').code, 'UNEXPECTED_HTML');
+	}
+});
+
 test('parseODataError reads 1 MB of unclosed <code and <message tags in well under a second', () => {
 	const text = '<error>' + '<code<message'.repeat(80_000);
 	const started = process.hrtime.bigint();
@@ -87,7 +183,15 @@ test('oneCMessage is sanitised: control characters out, whitespace collapsed, at
 test('mapHttpError follows the 4.3 table row by row', () => {
 	const cf = 'https://team.cloudflareaccess.com/cdn-cgi/access/login/1c.example.md?kid=1';
 	const rows: Array<
-		[number, string | undefined, OneCErrorCode, boolean, Record<string, string>?, RequestKind?]
+		[
+			number,
+			string | undefined,
+			OneCErrorCode,
+			boolean,
+			Record<string, string>?,
+			RequestKind?,
+			string?,
+		]
 	> = [
 		[302, undefined, 'ACCESS_TOKEN_REJECTED', false, { location: cf }],
 		[302, undefined, 'ACCESS_TOKEN_REJECTED', false, { location: '/cdn-cgi/access/login/x' }],
@@ -115,7 +219,7 @@ test('mapHttpError follows the 4.3 table row by row', () => {
 			false,
 		]),
 		[400, odataBody('99'), 'BAD_QUERY', false],
-		[400, '<html>Bad Request</html>', 'BAD_QUERY', false],
+		[400, 'Bad Request', 'BAD_QUERY', false],
 		[401, odataBody('20'), 'ACCESS_DENIED', false],
 		[401, '', 'AUTH_FAILED', false],
 		[403, '', 'ACCESS_DENIED', false],
@@ -124,6 +228,9 @@ test('mapHttpError follows the 4.3 table row by row', () => {
 		[404, odataBody('8'), 'NAME_NOT_FOUND', false],
 		[404, '<html>Not Found</html>', 'NOT_PUBLISHED', false],
 		[404, undefined, 'NOT_PUBLISHED', false],
+		// 1C answers an action on a key that is not there with an empty 404.
+		[404, '', 'NOT_FOUND', false, {}, 'action', 'POST'],
+		[404, '<html>Not Found</html>', 'NOT_PUBLISHED', false, {}, 'action', 'POST'],
 		[405, '', 'NOT_SUPPORTED', false],
 		[406, '', 'BUSY', true],
 		[409, '', 'CONFLICT', false],
@@ -132,7 +239,15 @@ test('mapHttpError follows the 4.3 table row by row', () => {
 		[414, '', 'REQUEST_TOO_LARGE', false],
 		[431, '', 'REQUEST_TOO_LARGE', false],
 		[429, '', 'RATE_LIMITED', true],
-		[500, odataBody('-1'), 'REFUSED_BY_1C', false],
+		[500, odataBody('-1'), 'REFUSED_BY_1C', false, {}, 'data', 'POST'],
+		[500, odataBody('-1'), 'REFUSED_BY_1C', false, {}, 'action', 'POST'],
+		[500, odataBody('-1'), 'REFUSED_BY_1C', false, {}, 'data', 'PATCH'],
+		// Nothing can have been written by a read, so it is the query that failed.
+		[500, odataBody('-1'), 'BAD_QUERY', false],
+		[500, odataBody('-1'), 'BAD_QUERY', false, {}, 'virtualTable'],
+		[500, odataBody('-1', 'Нарушение прав доступа!'), 'ACCESS_DENIED', false],
+		[500, odataBody('-1', 'Нарушение прав доступа!'), 'ACCESS_DENIED', false, {}, 'data', 'POST'],
+		[500, odataBody('-1', DUPLICATE_KEY), 'ALREADY_EXISTS', false, {}, 'data', 'POST'],
 		[500, odataBody('3'), 'SERVER_ERROR', false],
 		[500, '', 'SERVER_ERROR', false],
 		[501, '', 'NOT_SUPPORTED', false],
@@ -142,9 +257,9 @@ test('mapHttpError follows the 4.3 table row by row', () => {
 		[504, '', 'UNAVAILABLE', false, {}, 'virtualTable'],
 		[504, '', 'UNAVAILABLE', false, {}, 'metadata'],
 	];
-	for (const [status, body, code, retryable, headers, kind] of rows) {
-		const label = `${status} ${body ?? ''} ${kind ?? ''}`;
-		const error = mapHttpError(status, body, headers ?? {}, kind ?? 'data');
+	for (const [status, body, code, retryable, headers, kind, method] of rows) {
+		const label = `${status} ${body ?? ''} ${kind ?? ''} ${method ?? ''}`;
+		const error = mapHttpError(status, body, headers ?? {}, kind ?? 'data', method ?? 'GET');
 		assert.ok(error instanceof OneCError, label);
 		assert.equal(error.code, code, label);
 		assert.equal(error.retryable, retryable, label);
@@ -152,10 +267,10 @@ test('mapHttpError follows the 4.3 table row by row', () => {
 		assert.equal(error.message, MESSAGES[code], label);
 	}
 
-	const detailed = mapHttpError(400, odataBody('14', 'Ошибка синтаксиса'), {}, 'data');
+	const detailed = mapHttpError(400, odataBody('14', 'Ошибка синтаксиса'), {}, 'data', 'GET');
 	assert.equal(detailed.oneCCode, '14');
 	assert.equal(detailed.oneCMessage, 'Ошибка синтаксиса');
-	const service = mapHttpError(500, 'Ошибка в модуле\r\nстрока 5', {}, 'hs');
+	const service = mapHttpError(500, 'Ошибка в модуле\r\nстрока 5', {}, 'hs', 'POST');
 	assert.equal(
 		service.oneCMessage,
 		'Ошибка в модуле строка 5',
@@ -234,7 +349,13 @@ test('toNodeError: NodeApiError with httpCode for HTTP and network codes, NodeOp
 });
 
 test('1C code and text reach the description in normal mode only, never in tool mode', () => {
-	const error = mapHttpError(400, odataBody('14', 'Синтаксическая ошибка в запросе'), {}, 'data');
+	const error = mapHttpError(
+		400,
+		odataBody('14', 'Синтаксическая ошибка в запросе'),
+		{},
+		'data',
+		'GET',
+	);
 
 	const normal = toNodeError(fn, error, 0, false);
 	assert.match(normal.description ?? '', /14/);
@@ -267,6 +388,7 @@ test('a tool result keeps the code but not the operator hints of connection erro
 		'',
 		{ location: 'https://team.cloudflareaccess.com/cdn-cgi/access/login/x' },
 		'data',
+		'GET',
 	);
 	assert.deepEqual(toToolResult(access), {
 		error: 'ACCESS_TOKEN_REJECTED',

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type { TestContext } from 'node:test';
 import { test } from 'node:test';
 import type { IDataObject } from 'n8n-workflow';
-import { NodeOperationError } from 'n8n-workflow';
+import { NodeApiError, NodeOperationError } from 'n8n-workflow';
 import * as record from '../../nodes/OneC/actions/record';
 import { OneC } from '../../nodes/OneC/OneC.node';
 import { TOOL_MAX_OUTPUT_CHARS } from '../../nodes/shared/constants';
@@ -11,7 +11,7 @@ import type { ActionContext } from '../../nodes/shared/types';
 import type { ExecuteContextOptions, FakeExecuteContext } from '../helpers/fake-context';
 import { createExecuteContext } from '../helpers/fake-context';
 import type { MockOData } from '../mock/odata-server';
-import { startMockOData, TRADE_BASE } from '../mock/odata-server';
+import { IDS, startMockOData, TRADE_BASE } from '../mock/odata-server';
 
 const T = { timeout: 15_000 };
 
@@ -20,6 +20,7 @@ const CREATE = { resource: 'record', operation: 'create', entitySet: 'Catalog_Н
 const HTTP_CALL = { resource: 'httpService', operation: 'call', method: 'GET', path: 'test/echo' };
 const LIST_SETS = { resource: 'metadata', operation: 'listEntitySets', kinds: [] };
 const REFUSED = { error: 'TOOL_REFUSED', message: MESSAGES.TOOL_REFUSED };
+const ORDERS = 'Document_ЗаказКлиента';
 
 async function start(t: TestContext): Promise<MockOData> {
 	const mock = await startMockOData();
@@ -29,11 +30,15 @@ async function start(t: TestContext): Promise<MockOData> {
 
 function context(
 	mock: MockOData,
-	{ access = 'read', ...opts }: ExecuteContextOptions & { access?: string } = {},
+	{
+		access = 'read',
+		username = 'n8n',
+		...opts
+	}: ExecuteContextOptions & { access?: string; username?: string } = {},
 ): FakeExecuteContext {
 	const oneCODataApi = {
 		baseUrl: `${mock.url}${TRADE_BASE}`,
-		username: 'n8n',
+		username,
 		password: 'secret',
 		access,
 	};
@@ -122,6 +127,80 @@ test(
 		assert.deepEqual(described.pairedItem, { item: 1 });
 	},
 );
+
+test("with continueOnFail the item keeps 1C's reason beside the node's message", T, async (t) => {
+	const mock = await start(t);
+	const line = { LineNumber: 1, Номенклатура_Key: IDS.xiaomi, Количество: 1 };
+	const order = mock.addRow(ORDERS, { Склад_Key: IDS.warehouseCentral, Товары: [line] });
+	const key = String(order.Ref_Key);
+	const parameters = { resource: 'record', operation: 'post', entitySet: ORDERS, key };
+	const fn = context(mock, { access: 'readWrite', continueOnFail: true, parameters });
+	const [item] = await run(fn);
+	assert.deepEqual(item.json, {
+		error: MESSAGES.REFUSED_BY_1C,
+		description:
+			"1C error code -1: Ошибка при выполнении обработчика - 'ОбработкаПроведения' {Документ.ЗаказКлиента.МодульОбъекта(5)}: " +
+			'Не хватает товара "Смартфон Xiaomi Redmi 13C" на складе: в наличии 0, нужно 1',
+	});
+});
+
+test(
+	'a read that 1C cannot run is a query error that says why; an AI agent gets no 1C text',
+	T,
+	async (t) => {
+		const mock = await start(t);
+		const fields = ['Number'];
+		const filters = { conditions: [{ field: 'Комментарий', operator: 'eq', value: 'x' }] };
+		const orderBy = { rules: [{ field: 'Комментарий', direction: 'asc' }] };
+		const cases: Array<[IDataObject, RegExp, RegExp]> = [
+			[
+				{ filters },
+				/^1C cannot compare this field that way\./,
+				/Нельзя сравнивать поля неограниченной длины/,
+			],
+			[
+				{ orderBy },
+				/^1C cannot sort by this field/,
+				/Недопустимое поле для упорядочивания "Комментарий"/,
+			],
+		];
+		for (const [extra, message, reason] of cases) {
+			const parameters = { ...GET_MANY, entitySet: ORDERS, fields, ...extra };
+			const [item] = await run(context(mock, { continueOnFail: true, parameters }));
+			assert.match(String(item.json.error), message);
+			assert.match(String(item.json.description), reason);
+			const [told] = await run(context(mock, { nodeType: 'oneCTool', parameters }));
+			assert.deepEqual(told.json, { error: 'BAD_QUERY', message: item.json.error });
+		}
+	},
+);
+
+test('a write the 1C user has no right to is ACCESS_DENIED, as a read is', T, async (t) => {
+	const mock = await start(t);
+	const parameters = { ...CREATE, idempotencyKey: 'no-right', data: { Description: 'x' } };
+	const fn = context(mock, { username: 'reader', access: 'readWrite', parameters });
+	await assert.rejects(run(fn), (error: unknown) => {
+		assert.ok(error instanceof NodeApiError);
+		assert.equal(error.message, MESSAGES.ACCESS_DENIED);
+		assert.equal(error.description, '1C error code -1: Нарушение прав доступа!');
+		return true;
+	});
+});
+
+test('two executions at the same moment on a one-session 1C both get their rows', T, async (t) => {
+	const mock = await startMockOData({ poolSize: 1, slowMs: 50 });
+	t.after(() => mock.close());
+	t.mock.method(Math, 'random', () => 0);
+	const read = () => run(context(mock, { parameters: { ...GET_MANY, limit: 2 } }));
+	// The first run loads the object list, so the two that follow meet on their data request.
+	await read();
+	const [first, second] = await Promise.all([read(), read()]);
+	assert.deepEqual([first.length, second.length], [2, 2]);
+	assert.deepEqual(
+		mock.log.map((entry) => entry.status),
+		[200, 200, 200, 400, 200],
+	);
+});
 
 test('in tool mode a failure is { error, message } with our text only', T, async (t) => {
 	const mock = await start(t);

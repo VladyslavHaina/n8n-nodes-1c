@@ -8,6 +8,8 @@ export interface MockProperty {
 	nullable: boolean;
 	/** The entity type a `<X>_Key` field refers to; it gives the navigation property `<X>`. */
 	target?: string;
+	/** A text of unlimited length: 1C cannot compare it or sort by it, and $metadata does not say so. */
+	unlimited?: boolean;
 }
 
 export interface MockType {
@@ -69,7 +71,7 @@ export interface MockModel {
 export const EMPTY_GUID = '00000000-0000-0000-0000-000000000000';
 export const EMPTY_DATE = '0001-01-01T00:00:00';
 
-/** [name, type]: an Edm type, 'composite' (`X` + `X_Type`), or the target type of a reference (`X_Key`). */
+/** [name, type]: an Edm type, 'composite' (`X` + `X_Type`), 'unlimited' text, or the target type of a reference (`X_Key`). */
 type Spec = [string, string];
 
 const REFERENCE = /^(Catalog|Document|ChartOfAccounts)_/;
@@ -93,6 +95,8 @@ function properties(specs: Spec[]): MockProperty[] {
 			// Real metadata lists the `_Type` companions after all other fields.
 			list.push({ name, type: STRING, nullable: true });
 			typeFields.push({ name: `${name}_Type`, type: STRING, nullable: true });
+		} else if (type === 'unlimited') {
+			list.push({ name, type: STRING, nullable: true, unlimited: true });
 		} else {
 			list.push({ name, type, nullable: true });
 		}
@@ -150,6 +154,10 @@ const OBJECT: Spec[] = [
 	['Predefined', BOOL],
 	['PredefinedDataName', STRING],
 ];
+
+// A catalog folder has a value in these standard attributes only.
+const CATALOG_STANDARD = new Set(['Parent_Key', 'IsFolder', 'Code', 'Description']);
+for (const [name] of OBJECT) CATALOG_STANDARD.add(name);
 
 function catalogSpecs(name: string, hierarchical: boolean, fields: Spec[]): Spec[] {
 	const tree: Spec[] = hierarchical
@@ -354,7 +362,7 @@ function buildModel(): MockModel {
 			['Контрагент', 'Catalog_Контрагенты'],
 			['Склад', 'Catalog_Склады'],
 			['СуммаДокумента', DOUBLE],
-			['Комментарий', STRING],
+			['Комментарий', 'unlimited'],
 			['ДокументОснование', 'composite'],
 		],
 		[
@@ -567,6 +575,9 @@ export function completeRow(model: MockModel, typeName: string, partial: Row): R
 					LineNumber: line.LineNumber ?? i + 1,
 				}),
 			);
+		} else if (partial.IsFolder === true && !CATALOG_STANDARD.has(prop.name)) {
+			// A folder has no value in the attributes that only items have.
+			row[prop.name] = null;
 		} else {
 			row[prop.name] = value ?? defaultValue(prop, type.properties);
 		}

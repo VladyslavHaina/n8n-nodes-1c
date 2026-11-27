@@ -228,15 +228,41 @@ test(
 		}
 		await assert.rejects(
 			runHttpService(context(mock, { path: 'test/missing' }), 'call'),
-			failsWith('NOT_PUBLISHED', /^The HTTP service answered 404\.$/),
-		);
-		mock.set({ failNext: { status: 404 } });
-		await assert.rejects(
-			runHttpService(context(mock), 'call'),
 			failsWith('NOT_PUBLISHED', /^No HTTP service at this path\./),
 		);
 		mock.set({ failNext: { status: 406, body: 'No free session' } });
 		await assert.rejects(runHttpService(context(mock), 'call'), failsWith('BUSY', /^1C is busy/));
+	},
+);
+
+test(
+	"1C's own text for a failed handler and for a missing right comes without the byte order mark",
+	T,
+	async (t) => {
+		const mock = await start(t);
+		const failed = runHttpService(context(mock, { method: 'POST', path: 'setup/run' }), 'call');
+		await assert.rejects(failed, (error: unknown) => {
+			failsWith('SERVER_ERROR', /^1C reported an internal error\.$/)(error);
+			const text =
+				'{ОбщийМодуль.НастройкаБазы.Модуль(35)}: Ошибка при вызове метода контекста (Записать)';
+			assert.equal((error as OneCError).oneCMessage, text);
+			return true;
+		});
+		const oneCODataApi = {
+			baseUrl: `${mock.url}${TRADE_BASE}`,
+			username: 'reader',
+			password: 'secret',
+		};
+		const reader = createActionContext({
+			parameters: { ...CALL, method: 'POST' },
+			credentials: { oneCODataApi },
+		});
+		await assert.rejects(runHttpService(reader.ctx, 'call'), (error: unknown) => {
+			failsWith('ACCESS_DENIED', /^The 1C user has no right to this data\.$/)(error);
+			const text = 'Недостаточно прав для использования ресурса с данным HTTP методом';
+			assert.equal((error as OneCError).oneCMessage, text);
+			return true;
+		});
 	},
 );
 

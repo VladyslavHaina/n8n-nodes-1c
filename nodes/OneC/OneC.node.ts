@@ -162,8 +162,10 @@ export class OneC implements INodeType {
 				if (toolMode) {
 					output.push({ json: toToolResult(error), pairedItem: { item: i } });
 				} else if (this.continueOnFail()) {
-					const message = toNodeError(this, error, i, false).message;
-					output.push({ json: { error: message }, pairedItem: { item: i } });
+					const { message, description } = toNodeError(this, error, i, false);
+					// 1C's own reason, so the workflow can show why 1C refused.
+					const json = description ? { error: message, description } : { error: message };
+					output.push({ json, pairedItem: { item: i } });
 				} else {
 					throw toNodeError(this, error, i, false);
 				}

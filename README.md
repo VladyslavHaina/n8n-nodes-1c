@@ -90,6 +90,9 @@ In queue mode, install the same version on the main process, every worker and ev
    Romanian words over the default search fields (Description, Артикул, Code) is already longer. Raise
    `requestLimits maxQueryString` in the publication's `web.config`, for example to 8192. Until then such a search
    fails with REQUEST_TOO_LARGE, and an AI agent is told "The search is too long. Search again with fewer words."
+   Apache takes a request line of up to 8,190 bytes (`LimitRequestLine`) and answers a longer one with 414: the same
+   error, and the same words to an agent. A four-word search is usually about 2,200 bytes; only very long words go
+   over.
 6. **Cloudflare Access (optional).** Create a service token and fill both Cloudflare Access fields of the credential.
 7. **n8n's SSRF protection.** It is off by default. With `N8N_SSRF_PROTECTION_ENABLED=true` and 1C on a private
    network, add the 1C address to `N8N_SSRF_ALLOWED_IP_RANGES`, or its name to `N8N_SSRF_ALLOWED_HOSTNAMES`.
@@ -111,6 +114,10 @@ The credential:
 - Objects newly published in 1C appear after up to an hour, or after an n8n restart: the node keeps the base's
   description for an hour.
 - At most 2 requests per credential run at once in each n8n process.
+- A 1C that allows one session, such as the Training version, refuses a request that meets another one. The node
+  shows that as BUSY, with 1C's text in the description. It repeats a read up to twice, after 1 to 2 and then 3 to 6
+  seconds (as an AI tool, once). A write is not repeated: turn on Retry On Fail for it. A create is safe to repeat,
+  because of its Idempotency Key.
 
 ## Security checklist
 
@@ -157,6 +164,9 @@ The credential:
   node's own message, never 1C's text. Set-up errors (sign-in, Cloudflare Access, the SSRF block, TLS, the
   publication, a web page instead of OData, a redirect, an unreachable server) reach it only as "1C is unavailable
   right now. Try again shortly."; the full message stays in the execution.
+- **On Error set to continue keeps 1C's reason.** The failed item has `error`, the node's own message, and
+  `description`, 1C's code and text when 1C gave a reason. As a tool the node never returns 1C's text. In a normal
+  workflow, treat `description` as untrusted text before you show it to a customer or pass it to a model.
 - **Limit the bot.** Turn on authentication for the MCP Server Trigger (its default is none). Rate-limit by chat ID
   before the agent, and keep the agent's Max Iterations low. Each tool read has 30 seconds in all, retries
   included: a read still waiting for one of its credential's 2 request slots then gets BUSY, and one still waiting
@@ -393,6 +403,9 @@ about 0.5 to 1 GB of RAM.
   zip exchange, pictures, EnterpriseData, e-Factura, physical deletion, writes to registers and constants, a
   stand-alone MCP server. n8n's MCP Server Trigger can expose the 1C tool.
 - Stock per characteristic (size, colour) is not available: the answer covers the item as a whole.
+- Equals, Not Equals, the greater and less comparisons and Sort do not work on a text of unlimited length, such as
+  the comment of a document in many configurations. 1C answers with an error, and the node then says so. Contains
+  and Starts With work. 1C's metadata does not show which texts are of unlimited length.
 - A request's timeout limits each wait for the next part of 1C's answer, not the total time; the size caps bound the
   rest. Only an AI tool's reads have a limit in all, 30 seconds, and its hourly load of 1C's object list does not.
 - **Set-up errors on the 1C side reach the agent in full.** CONFIGURATION, for example ignored virtual-table

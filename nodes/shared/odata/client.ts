@@ -17,7 +17,14 @@ import {
 	TOOL_RETRY_MAX_ATTEMPTS,
 } from '../constants';
 import type { ClientContext, ODataRequest, ODataResponse, RequestKind } from '../types';
-import { mapHttpError, mapNetworkError, OneCError, oneCError, parseJson } from './errors';
+import {
+	isHtmlPage,
+	mapHttpError,
+	mapNetworkError,
+	OneCError,
+	oneCError,
+	parseJson,
+} from './errors';
 
 const TIMEOUT_MS: Record<RequestKind, number> = {
 	data: TIMEOUT_DATA_MS,
@@ -177,8 +184,9 @@ async function attemptOnce(
 	}
 	const response = toRawResponse(raw);
 	if (response.status >= 200 && response.status < 300) return { response };
+	const text = utf8.decode(response.body);
 	return {
-		error: mapHttpError(response.status, utf8.decode(response.body), response.headers, kind),
+		error: mapHttpError(response.status, text, response.headers, kind, options.method ?? 'GET'),
 		retryAfterMs: retryAfterMs(response.headers['retry-after']),
 	};
 }
@@ -227,8 +235,10 @@ async function send(
 		const result = await attemptOnce(ctx, options, kind, signal, deadline);
 		if ('response' in result) return result.response;
 		if (!result.error.retryable || attempt >= maxAttempts) throw result.error;
+		// Two requests that 1C refused at the same moment must not come back at the same moment.
 		const delay =
-			result.retryAfterMs ?? RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length) - 1];
+			result.retryAfterMs ??
+			RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length) - 1] * (1 + Math.random());
 		// An abort ends the wait early: a cancel then gives CANCELLED, a passed deadline 1C's last error.
 		await sleep(delay, abortSignal).catch(() => undefined);
 		if (deadline?.aborted && !signal?.aborted) throw result.error;
@@ -251,9 +261,12 @@ export async function odataRequest(ctx: ClientContext, req: ODataRequest): Promi
 	const url = ctx.creds.odataRoot + req.path + qs;
 	const res = await send(ctx, req.method, url, req.kind, headers, req.body).catch(
 		(error: unknown) => {
+			if (!(error instanceof OneCError)) throw error;
 			// IIS counts the query as sent, and axios sends it as WHATWG URL writes it: each ' as %27.
 			const tooLong = new URL(url).search.length - 1 > IIS_MAX_QUERY_STRING;
-			if (error instanceof OneCError && error.code === 'NOT_PUBLISHED' && tooLong) {
+			const iis = error.code === 'NOT_PUBLISHED' && tooLong;
+			// Apache says 414 itself; the model only needs to know what to do.
+			if (iis || (error.httpStatus === 414 && ctx.toolMode)) {
 				throw oneCError('REQUEST_TOO_LARGE', {
 					message: ctx.toolMode ? TOOL_QUERY_TOO_LONG : QUERY_TOO_LONG,
 					httpStatus: error.httpStatus,
@@ -264,7 +277,7 @@ export async function odataRequest(ctx: ClientContext, req: ODataRequest): Promi
 	);
 
 	const text = utf8.decode(res.body);
-	if (/^\s*<(?:!doctype|html)/i.test(text)) {
+	if (isHtmlPage(text)) {
 		throw oneCError('UNEXPECTED_HTML', req.method === 'GET' ? {} : { message: HTML_AFTER_WRITE });
 	}
 	const isJson =

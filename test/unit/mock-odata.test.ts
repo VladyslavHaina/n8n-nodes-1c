@@ -490,12 +490,42 @@ test('a + anywhere in the query gives 500 code -1', T, async (t) => {
 	assert.equal(errorCode(JSON.parse(reply.text)), '-1');
 });
 
-test('allowedOnly is accepted with and without $', T, async (t) => {
+test(
+	'allowedOnly is accepted; an unknown parameter gives 501 code 0, with or without $',
+	T,
+	async (t) => {
+		const mock = await start(t);
+		assert.equal(
+			(await odata(mock, 'GET', 'Catalog_Склады', [['allowedOnly', 'true']])).status,
+			200,
+		);
+		const calls: Array<[string, string]> = [
+			['Catalog_Склады', '$allowedOnly'],
+			['Catalog_Склады', '$nope'],
+			['Catalog_Склады', 'nope'],
+			[`Catalog_Склады(guid'${IDS.warehouseBalti}')`, 'nope'],
+			[`${STOCK}/Balance`, 'Conditon'],
+			[`Document_ЗаказКлиента(guid'${IDS.orderDraft}')/Post`, 'nope'],
+		];
+		for (const [path, name] of calls) {
+			const reply = await odata(mock, path.endsWith('/Post') ? 'POST' : 'GET', path, [
+				[name, 'true'],
+			]);
+			assert.equal(reply.status, 501, `${path} ${name}`);
+			assert.equal(errorCode(reply.json), '0');
+			assert.equal(reply.json['odata.error'].message.value, `Параметр ${name} не поддерживается`);
+		}
+		assert.equal(
+			(await odata(mock, 'GET', `Document_ЗаказКлиента(guid'${IDS.orderDraft}')`)).json.Posted,
+			false,
+		);
+	},
+);
+
+test('of an option given twice the first is used', T, async (t) => {
 	const mock = await start(t);
-	for (const name of ['allowedOnly', '$allowedOnly']) {
-		const reply = await odata(mock, 'GET', 'Catalog_Склады', [[name, 'true']]);
-		assert.equal(reply.status, 200, name);
-	}
+	const path = `${target(`${ODATA}Catalog_Склады`)}?$format=json&$top=1&$top=2`;
+	assert.equal(JSON.parse((await request(mock, 'GET', path)).text).value.length, 1);
 });
 
 test(
@@ -537,7 +567,7 @@ test('$filter with diacritics, $orderby, $skip and $top', T, async (t) => {
 	);
 });
 
-test('$inlinecount gives odata.count as a string and ignores $top and $skip', T, async (t) => {
+test('$inlinecount gives odata.count as a string, and $top and $skip still apply', T, async (t) => {
 	const mock = await start(t);
 	const reply = await odata(mock, 'GET', 'Catalog_Склады', [
 		['$inlinecount', 'allpages'],
@@ -545,7 +575,7 @@ test('$inlinecount gives odata.count as a string and ignores $top and $skip', T,
 		['$skip', '1'],
 	]);
 	assert.equal(reply.json['odata.count'], '2');
-	assert.equal(reply.json.value.length, 2);
+	assert.equal(reply.json.value.length, 1);
 });
 
 test('Int64 values are strings in JSON', T, async (t) => {
@@ -582,6 +612,9 @@ test(
 				[IDS.saleDoc, 'StandardODATA.Document_РеализацияТоваровУслуг', 2],
 			],
 		);
+		// In a list the rows do not repeat the recorder of their set.
+		assert.equal('Recorder' in sets.json.value[0].RecordSet[0], false);
+		assert.equal(sets.json.value[0].RecordSet[0].Period, '2026-10-01T09:00:00');
 		const records = await odata(mock, 'GET', `${STOCK}_RecordType`, [
 			['$filter', `Recorder eq cast(guid'${IDS.saleDoc}', 'Document_РеализацияТоваровУслуг')`],
 		]);
@@ -595,22 +628,31 @@ test(
 	},
 );
 
-test('a missing key gives 404 code 9; $expand on one entity gives 501', T, async (t) => {
-	const mock = await start(t);
-	const missing = await odata(mock, 'GET', `Catalog_Склады(guid'${NEW_KEY}')`);
-	assert.equal(missing.status, 404);
-	assert.equal(errorCode(missing.json), '9');
-	const expand = await odata(mock, 'GET', `Document_ЗаказКлиента(guid'${IDS.orderDraft}')`, [
-		['$expand', 'Контрагент'],
-	]);
-	assert.equal(expand.status, 501);
-	const byNamedKey = await odata(
-		mock,
-		'GET',
-		`Catalog_Склады(Ref_Key=guid'${IDS.warehouseBalti}')`,
-	);
-	assert.equal(byNamedKey.json.Description, 'Magazinul Bălți');
-});
+test(
+	'a missing key gives 404 code 9, an action on it a bare 404; $expand on one entity gives 501',
+	T,
+	async (t) => {
+		const mock = await start(t);
+		const missing = await odata(mock, 'GET', `Catalog_Склады(guid'${NEW_KEY}')`);
+		assert.equal(missing.status, 404);
+		assert.equal(errorCode(missing.json), '9');
+		const action = target(`${ODATA}Document_ЗаказКлиента(guid'${NEW_KEY}')/Post`, [
+			['$format', 'json'],
+		]);
+		const post = await request(mock, 'POST', action);
+		assert.deepEqual([post.status, post.text, post.headers['content-type']], [404, '', undefined]);
+		const expand = await odata(mock, 'GET', `Document_ЗаказКлиента(guid'${IDS.orderDraft}')`, [
+			['$expand', 'Контрагент'],
+		]);
+		assert.equal(expand.status, 501);
+		const byNamedKey = await odata(
+			mock,
+			'GET',
+			`Catalog_Склады(Ref_Key=guid'${IDS.warehouseBalti}')`,
+		);
+		assert.equal(byNamedKey.json.Description, 'Magazinul Bălți');
+	},
+);
 
 test(
 	'unknown publication paths give 404 without an odata.error; IIS rules apply to the path',
@@ -634,6 +676,87 @@ test(
 		assert.equal(errorCode(unknownSet.json), '8');
 	},
 );
+
+test(
+	'table rows carry the Ref_Key of their object in a list, not when read or written by key',
+	T,
+	async (t) => {
+		const mock = await start(t);
+		const path = `Document_ЗаказКлиента(guid'${IDS.orderDraft}')`;
+		const listed = await odata(mock, 'GET', 'Document_ЗаказКлиента', [['$top', '1']]);
+		assert.equal(listed.json.value[0].Товары[0].Ref_Key, listed.json.value[0].Ref_Key);
+		const single = await odata(mock, 'GET', path);
+		assert.deepEqual(Object.keys(single.json.Товары[0])[0], 'LineNumber');
+		const patched = await odata(mock, 'PATCH', path, [], { body: { Товары: single.json.Товары } });
+		assert.equal('Ref_Key' in patched.json.Товары[0], false);
+		assert.equal(
+			(await odata(mock, 'GET', 'Document_ЗаказКлиента_Товары')).json.value[0].Ref_Key,
+			IDS.orderDraft,
+		);
+	},
+);
+
+test('a folder has null in the attributes of items, and ne leaves such a row out', T, async (t) => {
+	const mock = await start(t);
+	const folder = await odata(mock, 'GET', `Catalog_Номенклатура(guid'${IDS.folderPhones}')`);
+	const { Артикул, ЕдиницаИзмерения_Key, ВидНоменклатуры, Комментарий, Parent_Key } = folder.json;
+	assert.deepEqual(
+		[Артикул, ЕдиницаИзмерения_Key, ВидНоменклатуры, Комментарий, Parent_Key],
+		[null, null, null, null, '00000000-0000-0000-0000-000000000000'],
+	);
+	const count = async (filter: string) =>
+		(await odata(mock, 'GET', 'Catalog_Номенклатура', [['$filter', filter]])).json.value.length;
+	// 14 rows: 11 items, one of them the Samsung phone, and 3 folders.
+	assert.equal(await count("Артикул ne 'SM-A155F'"), 10);
+	assert.equal(await count("like(Артикул, '%')"), 11);
+});
+
+test(
+	'a text of unlimited length works with like; eq, ne and $orderby on it give 500 code -1',
+	T,
+	async (t) => {
+		const mock = await start(t);
+		const read = (option: string, value: string) =>
+			odata(mock, 'GET', 'Document_ЗаказКлиента', [
+				['$select', 'Number'],
+				[option, value],
+			]);
+		const found = await read('$filter', "like(Комментарий, '%site%')");
+		assert.deepEqual(found.json.value, [{ Number: 'ЗК00-000001' }]);
+		for (const filter of ["Комментарий eq 'x'", "Number eq 'x' or not (Комментарий ne 'x')"]) {
+			const reply = await read('$filter', filter);
+			assert.deepEqual([reply.status, errorCode(reply.json)], [500, '-1'], filter);
+			assert.match(
+				reply.json['odata.error'].message.value,
+				/Нельзя сравнивать поля\n неограниченной длины/,
+			);
+		}
+		const sorted = await read('$orderby', 'Комментарий asc');
+		assert.deepEqual([sorted.status, errorCode(sorted.json)], [500, '-1']);
+		assert.match(
+			sorted.json['odata.error'].message.value,
+			/Недопустимое поле для упорядочивания "Комментарий"/,
+		);
+		// The comment of a catalog item has a length, so 1C compares it.
+		const items = await odata(mock, 'GET', 'Catalog_Номенклатура', [
+			['$filter', "Комментарий eq 'x'"],
+		]);
+		assert.equal(items.status, 200);
+	},
+);
+
+test('a method that does not fit the address gives 405 code 19', T, async (t) => {
+	const mock = await start(t);
+	const calls: Array<[string, string]> = [
+		['PATCH', 'Catalog_Склады'],
+		['POST', `Catalog_Склады(guid'${IDS.warehouseBalti}')`],
+		['POST', `${STOCK}/Balance`],
+	];
+	for (const [method, path] of calls) {
+		const reply = await odata(mock, method, path, [], { body: { Description: 'x' } });
+		assert.deepEqual([reply.status, errorCode(reply.json)], [405, '19'], `${method} ${path}`);
+	}
+});
 
 // --- writes ---
 
@@ -676,7 +799,7 @@ test('Description is cut at 100 characters without an error', T, async (t) => {
 	assert.equal(created.json.Description, Array.from(description).slice(0, 100).join(''));
 });
 
-test('a client-set Ref_Key is kept; the same key again gives 400 code 15', T, async (t) => {
+test('a client-set Ref_Key is kept; the same key again gives 500 code -1', T, async (t) => {
 	const mock = await start(t);
 	const first = await odata(mock, 'POST', 'Catalog_Склады', [], {
 		body: { Ref_Key: NEW_KEY, Description: 'Depozit nou' },
@@ -686,8 +809,9 @@ test('a client-set Ref_Key is kept; the same key again gives 400 code 15', T, as
 	const again = await odata(mock, 'POST', 'Catalog_Склады', [], {
 		body: { Ref_Key: NEW_KEY, Description: 'Depozit nou' },
 	});
-	assert.equal(again.status, 400);
-	assert.equal(errorCode(again.json), '15');
+	assert.equal(again.status, 500);
+	assert.equal(errorCode(again.json), '-1');
+	assert.match(again.json['odata.error'].message.value, /неуникальным значением ссылки/);
 });
 
 test('write values are checked by Edm type', T, async (t) => {
@@ -738,29 +862,40 @@ test(
 	},
 );
 
-test('DataVersion changes on every write; POST /Post posts with an empty 200', T, async (t) => {
-	const mock = await start(t);
-	const line = {
-		LineNumber: 1,
-		Номенклатура_Key: IDS.adidas,
-		Количество: 1,
-		Цена: 1299,
-		Сумма: 1299,
-	};
-	const body = { Контрагент_Key: IDS.alfaTrade, Склад_Key: IDS.warehouseCentral, Товары: [line] };
-	const created = await odata(mock, 'POST', 'Document_ЗаказКлиента', [], { body });
-	assert.equal(created.json.Number, 'ЗК00-000004');
-	assert.match(created.json.Date, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/);
-	const path = `Document_ЗаказКлиента(guid'${created.json.Ref_Key}')`;
-	const patched = await odata(mock, 'PATCH', path, [], { body: { Комментарий: 'urgent' } });
-	assert.notEqual(patched.json.DataVersion, created.json.DataVersion);
-	const posted = await odata(mock, 'POST', `${path}/Post`, [['PostingModeOperational', 'false']]);
-	assert.equal(posted.status, 200);
-	assert.equal(posted.json, undefined);
-	const read = await odata(mock, 'GET', path);
-	assert.equal(read.json.Posted, true);
-	assert.notEqual(read.json.DataVersion, patched.json.DataVersion);
-});
+test(
+	'a document needs a Date; DataVersion changes on every write; POST /Post posts with an empty 200',
+	T,
+	async (t) => {
+		const mock = await start(t);
+		const line = {
+			LineNumber: 1,
+			Номенклатура_Key: IDS.adidas,
+			Количество: 1,
+			Цена: 1299,
+			Сумма: 1299,
+		};
+		const body = { Контрагент_Key: IDS.alfaTrade, Склад_Key: IDS.warehouseCentral, Товары: [line] };
+		const undated = await odata(mock, 'POST', 'Document_ЗаказКлиента', [], { body });
+		assert.equal(undated.status, 500);
+		assert.equal(
+			undated.json['odata.error'].message.value,
+			'Значение поля "Дата" не может быть пустой датой',
+		);
+		const dated = { Date: '2026-11-25T10:00:00', ...body };
+		const created = await odata(mock, 'POST', 'Document_ЗаказКлиента', [], { body: dated });
+		assert.equal(created.json.Number, 'ЗК00-000004');
+		assert.equal(created.json.Date, dated.Date);
+		const path = `Document_ЗаказКлиента(guid'${created.json.Ref_Key}')`;
+		const patched = await odata(mock, 'PATCH', path, [], { body: { Комментарий: 'urgent' } });
+		assert.notEqual(patched.json.DataVersion, created.json.DataVersion);
+		const posted = await odata(mock, 'POST', `${path}/Post`, [['PostingModeOperational', 'false']]);
+		assert.equal(posted.status, 200);
+		assert.equal(posted.json, undefined);
+		const read = await odata(mock, 'GET', path);
+		assert.equal(read.json.Posted, true);
+		assert.notEqual(read.json.DataVersion, patched.json.DataVersion);
+	},
+);
 
 test('GET on /Post also posts', T, async (t) => {
 	const mock = await start(t);
@@ -772,21 +907,19 @@ test('GET on /Post also posts', T, async (t) => {
 });
 
 test(
-	'PATCH or marking of a posted document and posting a marked one give 500 code -1',
+	'a posted document is changed by PATCH and stays posted; marking it or posting a marked one give 500 code -1',
 	T,
 	async (t) => {
 		const mock = await start(t);
-		for (const body of [{ Комментарий: 'x' }, { DeletionMark: true }]) {
-			const reply = await odata(
-				mock,
-				'PATCH',
-				`Document_ЗаказКлиента(guid'${IDS.orderPosted}')`,
-				[],
-				{ body },
-			);
-			assert.equal(reply.status, 500);
-			assert.equal(errorCode(reply.json), '-1');
-		}
+		const posted = `Document_ЗаказКлиента(guid'${IDS.orderPosted}')`;
+		const changed = await odata(mock, 'PATCH', posted, [], { body: { СуммаДокумента: 1 } });
+		assert.deepEqual(
+			[changed.status, changed.json.СуммаДокумента, changed.json.Posted],
+			[200, 1, true],
+		);
+		const mark = await odata(mock, 'PATCH', posted, [], { body: { DeletionMark: true } });
+		assert.equal(mark.status, 500);
+		assert.equal(errorCode(mark.json), '-1');
 		const marked = await odata(
 			mock,
 			'POST',
@@ -811,7 +944,7 @@ test('posting more than the warehouse holds gives 500 code -1', T, async (t) => 
 		Сумма: 1899,
 	};
 	const created = await odata(mock, 'POST', 'Document_ЗаказКлиента', [], {
-		body: { Склад_Key: IDS.warehouseCentral, Товары: [line] },
+		body: { Date: '2026-11-25T10:00:00', Склад_Key: IDS.warehouseCentral, Товары: [line] },
 	});
 	const reply = await odata(
 		mock,
@@ -820,7 +953,10 @@ test('posting more than the warehouse holds gives 500 code -1', T, async (t) => 
 	);
 	assert.equal(reply.status, 500);
 	assert.equal(errorCode(reply.json), '-1');
-	assert.match(reply.json['odata.error'].message.value, /Not enough/);
+	assert.match(
+		reply.json['odata.error'].message.value,
+		/^Ошибка при выполнении обработчика .*: Не хватает товара "Смартфон Xiaomi Redmi 13C" на складе: в наличии 0, нужно 1$/s,
+	);
 });
 
 test(
@@ -905,7 +1041,7 @@ test(
 		const badDimension = await odata(mock, 'GET', `${STOCK}/Balance`, [
 			['Dimensions', 'Номенклатура,Цвет'],
 		]);
-		assert.equal(errorCode(badDimension.json), '6');
+		assert.equal(errorCode(badDimension.json), '10');
 	},
 );
 
@@ -1052,14 +1188,22 @@ test(
 	},
 );
 
-test('unknown function parameters are ignored', T, async (t) => {
+test('$select on a virtual table groups the totals by the dimensions it names', T, async (t) => {
 	const mock = await start(t);
-	const reply = await odata(mock, 'GET', `${STOCK}/Balance`, [
-		['Condition', SAMSUNG],
-		['Dimensions', 'Номенклатура'],
-		['Periodicity', 'Month'],
+	const total = await odata(mock, 'GET', `${STOCK}/Balance`, [['$select', 'ВНаличииBalance']]);
+	assert.deepEqual(total.json.value, [{ ВНаличииBalance: 71 }]);
+	const perWarehouse = await odata(mock, 'GET', `${STOCK}/Balance`, [
+		['$select', 'Склад_Key,ВНаличииBalance'],
 	]);
-	assert.deepEqual(reply.json.value, [{ Номенклатура_Key: IDS.samsung, ВНаличииBalance: 15 }]);
+	assert.deepEqual(perWarehouse.json.value, [
+		{ Склад_Key: IDS.warehouseCentral, ВНаличииBalance: 60 },
+		{ Склад_Key: IDS.warehouseBalti, ВНаличииBalance: 11 },
+	]);
+	const byDimensions = await odata(mock, 'GET', `${STOCK}/Balance`, [
+		['$select', 'ВНаличииBalance'],
+		['Dimensions', 'Склад'],
+	]);
+	assert.deepEqual(byDimensions.json.value, [{ ВНаличииBalance: 60 }, { ВНаличииBalance: 11 }]);
 });
 
 // --- condition styles ---
@@ -1176,27 +1320,33 @@ test(
 	},
 );
 
-test('the read-only user gets 403 for POST, PATCH and any call of an action', T, async (t) => {
-	const mock = await start(t);
-	const auth = basic('reader', 'secret');
-	assert.equal((await odata(mock, 'GET', 'Catalog_Склады', [], { auth })).status, 200);
-	const writes: Array<[string, string]> = [
-		['POST', 'Catalog_Склады'],
-		['PATCH', `Catalog_Склады(guid'${IDS.warehouseBalti}')`],
-		['GET', `Document_ЗаказКлиента(guid'${IDS.orderDraft}')/Post`],
-	];
-	for (const [method, path] of writes) {
-		const reply = await odata(mock, method, path, [], {
-			auth,
-			body: method === 'GET' ? undefined : { Description: 'x' },
-		});
-		assert.equal(reply.status, 403, `${method} ${path}`);
-	}
-	assert.equal(
-		(await odata(mock, 'GET', `Document_ЗаказКлиента(guid'${IDS.orderDraft}')`)).json.Posted,
-		false,
-	);
-});
+test(
+	'the read-only user gets 500 code -1 for POST, PATCH and any call of an action',
+	T,
+	async (t) => {
+		const mock = await start(t);
+		const auth = basic('reader', 'secret');
+		assert.equal((await odata(mock, 'GET', 'Catalog_Склады', [], { auth })).status, 200);
+		const writes: Array<[string, string]> = [
+			['POST', 'Catalog_Склады'],
+			['PATCH', `Catalog_Склады(guid'${IDS.warehouseBalti}')`],
+			['GET', `Document_ЗаказКлиента(guid'${IDS.orderDraft}')/Post`],
+		];
+		for (const [method, path] of writes) {
+			const reply = await odata(mock, method, path, [], {
+				auth,
+				body: method === 'GET' ? undefined : { Description: 'x' },
+			});
+			assert.equal(reply.status, 500, `${method} ${path}`);
+			assert.equal(errorCode(reply.json), '-1');
+			assert.equal(reply.json['odata.error'].message.value, 'Нарушение прав доступа!');
+		}
+		assert.equal(
+			(await odata(mock, 'GET', `Document_ЗаказКлиента(guid'${IDS.orderDraft}')`)).json.Posted,
+			false,
+		);
+	},
+);
 
 test('the empty publication has an empty service document and container', T, async (t) => {
 	const mock = await start(t);
@@ -1290,13 +1440,24 @@ test('dripMs sends an answer a byte at a time; $metadata comes at once', T, asyn
 	assert.ok(Date.now() - metadataStarted < 2000);
 });
 
-test('poolSize: requests beyond it get 406; maxInFlight is recorded', T, async (t) => {
-	const mock = await start(t, { poolSize: 1, slowMs: 200 });
-	const path = target(`${ODATA}Catalog_Склады`, [['$format', 'json']]);
-	const replies = await Promise.all([request(mock, 'GET', path), request(mock, 'GET', path)]);
-	assert.deepEqual(replies.map((r) => r.status).sort(), [200, 406]);
-	assert.equal(mock.state.maxInFlight, 2);
-});
+test(
+	'poolSize: a request beyond it gets 400 with the exception body of the platform; maxInFlight is recorded',
+	T,
+	async (t) => {
+		const mock = await start(t, { poolSize: 1, slowMs: 200 });
+		const path = target(`${ODATA}Catalog_Склады`, [['$format', 'json']]);
+		const replies = await Promise.all([request(mock, 'GET', path), request(mock, 'GET', path)]);
+		assert.deepEqual(replies.map((r) => r.status).sort(), [200, 400]);
+		const refused = replies.find((r) => r.status === 400);
+		assert.equal(refused?.headers['content-type'], 'application/json; charset=utf-8');
+		// 1C starts this body with a byte order mark.
+		assert.deepEqual([...(refused?.body.subarray(0, 3) ?? [])], [0xef, 0xbb, 0xbf]);
+		const body = JSON.parse(String(refused?.text).slice(1));
+		assert.equal(body['#exception'], '{http://v8.1c.ru/8.1/data/core}Exception');
+		assert.match(body.exception.descr, /\nДостигнуто предельное количество подключений к ИБ$/);
+		assert.equal(mock.state.maxInFlight, 2);
+	},
+);
 
 test('redirect, cfAccessRedirect and htmlOk', T, async (t) => {
 	const other = await start(t);
@@ -1361,23 +1522,50 @@ test(
 
 // --- HTTP services and the sink ---
 
-test('HTTP services: echo, invoice.pdf, a 33 MiB answer and 404 for others', T, async (t) => {
-	const mock = await start(t);
-	const echo = await request(mock, 'POST', `${TRADE_BASE}/hs/test/echo?x=1`, { body: { a: 'ă' } });
-	assert.deepEqual(JSON.parse(echo.text), {
-		method: 'POST',
-		path: `${TRADE_BASE}/hs/test/echo`,
-		query: { x: '1' },
-		body: { a: 'ă' },
-	});
-	const pdf = await request(mock, 'GET', `${TRADE_BASE}/hs/test/invoice.pdf`);
-	assert.equal(pdf.headers['content-type'], 'application/pdf');
-	assert.match(String(pdf.headers['content-disposition']), /filename="invoice\.pdf"/);
-	assert.equal(pdf.body.subarray(0, 5).toString('latin1'), '%PDF-');
-	const big = await request(mock, 'GET', `${TRADE_BASE}/hs/test/big`);
-	assert.ok(big.body.length > 32 * 1024 * 1024);
-	assert.equal((await request(mock, 'GET', `${TRADE_BASE}/hs/test/none`)).status, 404);
-});
+test(
+	'HTTP services: echo, invoice.pdf, a 33 MiB answer and the bare answers of 1C itself',
+	T,
+	async (t) => {
+		const mock = await start(t);
+		const echo = await request(mock, 'POST', `${TRADE_BASE}/hs/test/echo?x=1`, {
+			body: { a: 'ă' },
+		});
+		assert.deepEqual(JSON.parse(echo.text), {
+			method: 'POST',
+			path: `${TRADE_BASE}/hs/test/echo`,
+			query: { x: '1' },
+			body: { a: 'ă' },
+		});
+		const pdf = await request(mock, 'GET', `${TRADE_BASE}/hs/test/invoice.pdf`);
+		assert.equal(pdf.headers['content-type'], 'application/pdf');
+		assert.match(String(pdf.headers['content-disposition']), /filename="invoice\.pdf"/);
+		assert.equal(pdf.body.subarray(0, 5).toString('latin1'), '%PDF-');
+		const big = await request(mock, 'GET', `${TRADE_BASE}/hs/test/big`);
+		assert.ok(big.body.length > 32 * 1024 * 1024);
+		const none = await request(mock, 'GET', `${TRADE_BASE}/hs/test/none`);
+		const noHandler = await request(mock, 'DELETE', `${TRADE_BASE}/hs/test/invoice.pdf`);
+		for (const [reply, status] of [[none, 404] as const, [noHandler, 405] as const]) {
+			assert.deepEqual(
+				[reply.status, reply.text, reply.headers['content-type']],
+				[status, '', undefined],
+			);
+		}
+		// A handler that fails, and a method the user has no right to: plain text after a byte order mark.
+		const failed = await request(mock, 'POST', `${TRADE_BASE}/hs/setup/run`);
+		assert.equal(failed.status, 500);
+		assert.match(failed.text, /^\uFEFF\{ОбщийМодуль\.НастройкаБазы\.Модуль\(35\)\}: Ошибка/);
+		const auth = basic('reader', 'secret');
+		const denied = await request(mock, 'POST', `${TRADE_BASE}/hs/test/echo`, { auth, body: {} });
+		assert.deepEqual(
+			[denied.status, denied.headers['content-type'], denied.text],
+			[
+				403,
+				'text/plain; charset=UTF-8',
+				'\uFEFFНедостаточно прав для использования ресурса с данным HTTP методом',
+			],
+		);
+	},
+);
 
 test('the sink stores POSTed JSON without auth and lists it on GET', T, async (t) => {
 	const mock = await start(t);

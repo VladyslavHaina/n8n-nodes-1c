@@ -35,6 +35,8 @@ export interface CompiledFilter {
 	test(row: Row): boolean;
 	/** Alternatives in the longest OR chain (1 when there is no OR). */
 	longestOr: number;
+	/** Fields that eq, ne, gt, ge, lt or le compare, also inside cast(). */
+	compared: Set<string>;
 }
 
 type Token =
@@ -439,7 +441,10 @@ function evaluate(expr: Expr, row: Row, fields: Map<string, string>): Value {
 			const left = evaluate(expr.left, row, fields);
 			const right = evaluate(expr.right, row, fields);
 			if (expr.op === 'eq') return bool(equals(left, right));
-			if (expr.op === 'ne') return bool(!equals(left, right));
+			// A field without a value, as on a catalog folder, is not "not equal" to anything.
+			const empty = (e: Expr) => e.op === 'field' && row[e.name] === null;
+			if (expr.op === 'ne')
+				return bool(!empty(expr.left) && !empty(expr.right) && !equals(left, right));
 			if (left.kind === 'null' || right.kind === 'null') return bool(false);
 			const sign = order(left, right);
 			const results: Record<string, boolean> = {
@@ -493,6 +498,27 @@ function longestOrChain(expr: Expr): number {
 	return Math.max(longestOrChain(expr.left), longestOrChain(expr.right));
 }
 
+function fieldsIn(expr: Expr): string[] {
+	if (expr.op === 'field') return [expr.name];
+	return expr.op === 'call' && expr.name === 'cast' ? expr.args.flatMap(fieldsIn) : [];
+}
+
+function comparedFields(expr: Expr): string[] {
+	switch (expr.op) {
+		case 'literal':
+		case 'field':
+		case 'call':
+			return [];
+		case 'not':
+			return comparedFields(expr.arg);
+		case 'and':
+		case 'or':
+			return [...comparedFields(expr.left), ...comparedFields(expr.right)];
+		default:
+			return [...fieldsIn(expr.left), ...fieldsIn(expr.right)];
+	}
+}
+
 /** Parses and type-checks a condition against the fields (name to Edm type) before any row is read. */
 export function compileFilter(text: string, fields: Map<string, string>): CompiledFilter {
 	const expr = parseFilter(text);
@@ -500,5 +526,6 @@ export function compileFilter(text: string, fields: Map<string, string>): Compil
 	return {
 		test: (row) => evaluate(expr, row, fields).value === true,
 		longestOr: longestOrChain(expr),
+		compared: new Set(comparedFields(expr)),
 	};
 }

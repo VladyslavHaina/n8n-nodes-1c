@@ -68,7 +68,7 @@ export interface MockSettings {
 	slowMs?: number;
 	/** Sends each answer one byte every dripMs ms after its headers, as a slow proxy can; $metadata comes at once. */
 	dripMs?: number;
-	/** Requests in flight beyond this number get 406, like an exhausted 1C session pool. */
+	/** Requests in flight beyond this number are refused as the Training version refuses a second session. */
 	poolSize?: number;
 	/** 302 for every request to the same path and query on the origin `to`. */
 	redirect?: { to: string } | null;
@@ -149,6 +149,23 @@ const JSON_TYPE = 'application/json;odata=minimalmetadata;charset=utf-8';
 const XML_TYPE = 'application/xml;charset=utf-8';
 const TEXT_TYPE = 'text/plain;charset=utf-8';
 const HTML_TYPE = 'text/html;charset=utf-8';
+// The 1C platform's own answers: JSON and plain text start with a byte order mark.
+const BOM = '\uFEFF';
+const PLATFORM_JSON_TYPE = 'application/json; charset=utf-8';
+const PLATFORM_TEXT_TYPE = 'text/plain; charset=UTF-8';
+const SESSION_LIMIT = {
+	'#exception': '{http://v8.1c.ru/8.1/data/core}Exception',
+	exception: {
+		clsid: 'a01f465c-ed70-442e-ada5-847668d7a41c',
+		descr:
+			'Достигнуто ограничение учебной версии\nДостигнуто предельное количество подключений к ИБ',
+	},
+};
+const NO_RIGHT = 'Нарушение прав доступа!';
+const NO_SERVICE_RIGHT = 'Недостаточно прав для использования ресурса с данным HTTP методом';
+const METHOD_NOT_ALLOWED = 'Использованный HTTP метод запрещен в данном контексте';
+const SETUP_FAILURE =
+	'{ОбщийМодуль.НастройкаБазы.Модуль(35)}: Ошибка при вызове метода контекста (Записать)';
 const NOT_FOUND_PAGE =
 	'<html><head><title>404 Not Found</title></head><body><h1>Not Found</h1></body></html>';
 const BAD_URL_PAGE =
@@ -194,6 +211,10 @@ class ODataError extends Error {
 
 function fail(status: number, code: string, message: string): ODataError {
 	return new ODataError(status, code, message);
+}
+
+function unknownParameter(name: string): ODataError {
+	return fail(501, '0', `Параметр ${name} не поддерживается`);
 }
 
 interface Ctx {
@@ -533,8 +554,8 @@ class MockServer {
 		if (settings.maxQueryString !== undefined && rawQuery.length > settings.maxQueryString)
 			return this.send(ctx, 404, NOT_FOUND_PAGE, { 'Content-Type': HTML_TYPE });
 		if (settings.poolSize !== undefined && state.inFlight > settings.poolSize) {
-			return this.send(ctx, 406, 'No free session in the infobase session pool', {
-				'Content-Type': TEXT_TYPE,
+			return this.send(ctx, 400, BOM + JSON.stringify(SESSION_LIMIT), {
+				'Content-Type': PLATFORM_JSON_TYPE,
 			});
 		}
 		if (settings.slowMs) await new Promise((resolve) => setTimeout(resolve, settings.slowMs));
@@ -612,14 +633,13 @@ class MockServer {
 	}
 
 	private odata(ctx: Ctx, model: MockModel, rest: string[]): void {
-		if (ctx.user?.readOnly && ctx.method !== 'GET')
-			throw fail(403, '20', 'Access denied: the user has no right to change data');
+		if (ctx.user?.readOnly && ctx.method !== 'GET') throw fail(500, '-1', NO_RIGHT);
 		if (ctx.rawQuery.includes('+'))
 			throw fail(500, '-1', "The operation is not allowed in the 'WHERE' clause");
 		const options = this.options(ctx.params);
 		const parts = rest.length > 0 && rest[rest.length - 1] === '' ? rest.slice(0, -1) : rest;
 		if (parts.length === 0) {
-			if (ctx.method !== 'GET') throw fail(400, '19', `${ctx.method} is not allowed here`);
+			if (ctx.method !== 'GET') throw fail(405, '19', METHOD_NOT_ALLOWED);
 			const names = [...model.sets.keys()];
 			if (ctx.json)
 				return this.json(ctx, 200, {
@@ -638,7 +658,7 @@ class MockServer {
 			});
 		}
 		if (parts.length === 1 && parts[0] === '$metadata') {
-			if (ctx.method !== 'GET') throw fail(400, '19', `${ctx.method} is not allowed here`);
+			if (ctx.method !== 'GET') throw fail(405, '19', METHOD_NOT_ALLOWED);
 			return this.send(ctx, 200, edmx(model, this.state.settings.oversizeBytes ?? 0), {
 				'Content-Type': XML_TYPE,
 			});
@@ -659,8 +679,9 @@ class MockServer {
 			return this.entity(ctx, set, type, key, options);
 		}
 		if (parts.length === 2) return this.virtualTable(ctx, set, parts[1], options);
+		this.known(options);
 		if (ctx.method === 'POST') return this.create(ctx, set, type);
-		if (ctx.method !== 'GET') throw fail(400, '19', `${ctx.method} is not allowed on a collection`);
+		if (ctx.method !== 'GET') throw fail(405, '19', METHOD_NOT_ALLOWED);
 		return this.sendRows(
 			ctx,
 			set.name,
@@ -671,19 +692,26 @@ class MockServer {
 		);
 	}
 
+	/** 1C refuses a parameter that the addressed resource does not declare. */
+	private known(options: Options, names: string[] = []): void {
+		const extra = [...options.args.keys()].find((name) => !names.includes(name));
+		if (extra !== undefined) throw unknownParameter(extra);
+	}
+
 	private options(params: Array<[string, string]>): Options {
 		const options: Options = { inlinecount: false, args: new Map() };
 		const seen = new Set<string>();
 		for (const [name, value] of params) {
-			if (seen.has(name)) throw fail(400, '14', `The option ${name} is given twice`);
+			// 1C uses the first of an option given twice.
+			if (seen.has(name)) continue;
 			seen.add(name);
-			if (name === 'allowedOnly' || name === '$allowedOnly') {
+			if (name === 'allowedOnly') {
 				if (value !== 'true' && value !== 'false')
 					throw fail(400, '14', `Bad ${name} value: ${value}`);
 			} else if (!name.startsWith('$')) {
 				options.args.set(name, value);
 			} else if (!KNOWN_OPTIONS.has(name)) {
-				throw fail(400, '14', `Unknown query option ${name}`);
+				throw unknownParameter(name);
 			} else if (name === '$top' || name === '$skip') {
 				if (!/^\d+$/.test(value)) throw fail(400, '14', `Bad ${name} value: ${value}`);
 				options[name === '$top' ? 'top' : 'skip'] = Number(value);
@@ -725,8 +753,19 @@ class MockServer {
 	): void {
 		const fields = fieldTypes(type.properties);
 		let list = rows;
+		const unlimited = (name: string) => type.properties.some((p) => p.name === name && p.unlimited);
 		if (options.filter !== undefined) {
 			const filter = this.compile(options.filter, fields);
+			const compared = [...filter.compared].find(unlimited);
+			if (compared !== undefined) {
+				const reason =
+					'Неверные параметры в операции сравнения. Нельзя сравнивать поля\n неограниченной длины и поля несовместимых типов.';
+				throw fail(
+					500,
+					'-1',
+					`{(3, 31)}: ${reason}\n( sourceAlias.${compared} )  <<?>>=  ( &fc_param0 )`,
+				);
+			}
 			list = list.filter((row) => filter.test(row));
 		}
 		if (options.orderby !== undefined) {
@@ -736,6 +775,13 @@ class MockServer {
 				const fieldType = fields.get(match[1]);
 				if (fieldType === undefined || fieldType.startsWith('Collection('))
 					throw fail(400, '6', `The property ${match[1]} is not found`);
+				if (unlimited(match[1])) {
+					throw fail(
+						500,
+						'-1',
+						`{(1, 97)}: Недопустимое поле для упорядочивания "${match[1]}"\nORDER BY <<?>>sourceAlias.${match[1]} AUTOORDER`,
+					);
+				}
 				return { name: match[1], desc: match[2] === 'desc' };
 			});
 			list = [...list].sort((a, b) => {
@@ -747,11 +793,8 @@ class MockServer {
 			});
 		}
 		const count = list.length;
-		// As the documentation says: $inlinecount makes 1C ignore $top and $skip.
-		if (!options.inlinecount) {
-			const skip = options.skip ?? 0;
-			list = list.slice(skip, options.top === undefined ? undefined : skip + options.top);
-		}
+		const skip = options.skip ?? 0;
+		list = list.slice(skip, options.top === undefined ? undefined : skip + options.top);
 		const props = this.selection(type, options.select);
 		if (ctx.json) {
 			const body: Row = { 'odata.metadata': context };
@@ -803,10 +846,12 @@ class MockServer {
 	): void {
 		const props = this.selection(type, options.select);
 		if (ctx.json) {
-			const body = {
-				'odata.metadata': `${ctx.root}$metadata#${set.name}/@Element`,
-				...toJson(row, props),
-			};
+			const fields = toJson(row, props);
+			// Only a list gives each table row the Ref_Key of its object.
+			for (const lines of Object.values(fields)) {
+				if (Array.isArray(lines)) for (const line of lines as Row[]) delete line.Ref_Key;
+			}
+			const body = { 'odata.metadata': `${ctx.root}$metadata#${set.name}/@Element`, ...fields };
 			return this.json(ctx, status, body, headers);
 		}
 		const entry = atomEntry(
@@ -844,7 +889,8 @@ class MockServer {
 				Recorder_Type: record.Recorder_Type,
 				RecordSet: [],
 			};
-			(group.RecordSet as Row[]).push(record);
+			// In a list the rows of a record set do not repeat its recorder.
+			(group.RecordSet as Row[]).push({ ...record, Recorder: undefined, Recorder_Type: undefined });
 			groups.set(key, group);
 		}
 		return [...groups.values()];
@@ -872,7 +918,7 @@ class MockServer {
 		if (set.kind === 'document') {
 			if (row.Number === '')
 				row.Number = `ЗК00-${String(this.nextNumber(rows, 'Number')).padStart(6, '0')}`;
-			// An unset document date becomes the server's current time, as live 1C does.
+			// For addRow only: 1C dates nothing itself, and create() refuses a POST without Date.
 			if (row.Date === EMPTY_DATE) row.Date = nowLocal();
 		} else if (row.Code === '') {
 			row.Code = String(this.nextNumber(rows, 'Code')).padStart(9, '0');
@@ -946,6 +992,8 @@ class MockServer {
 			throw fail(400, '0', 'Register writes are not implemented in the mock');
 		const body = this.jsonBody(ctx);
 		const fields = this.coerce(type, body, 'create');
+		if (set.kind === 'document' && (fields.Date ?? EMPTY_DATE) === EMPTY_DATE)
+			throw fail(500, '-1', 'Значение поля "Дата" не может быть пустой датой');
 		let key =
 			body.Ref_Key === undefined
 				? EMPTY_GUID
@@ -956,8 +1004,10 @@ class MockServer {
 		if (key === EMPTY_GUID) key = randomUUID();
 		if (this.state.settings.ownRefKey) key = randomUUID();
 		const rows = this.stored(set.name);
-		if (rows.some((r) => r.Ref_Key === key))
-			throw fail(400, '15', `An object with the key ${key} already exists`);
+		if (rows.some((r) => r.Ref_Key === key)) {
+			const text = 'Ошибка при попытке вставки записи с неуникальным значением ссылки.';
+			throw fail(500, '-1', `${text}\nтаблица Reference57.`);
+		}
 		const row = this.newObject(set, { ...fields, Ref_Key: key });
 		rows.push(row);
 		if (this.state.settings.commitThenDrop) return this.drop(ctx);
@@ -968,6 +1018,7 @@ class MockServer {
 	}
 
 	private entity(ctx: Ctx, set: MockSet, type: MockType, key: string, options: Options): void {
+		this.known(options);
 		if (options.expand !== undefined)
 			throw fail(501, '0', '$expand is not supported for a single entity');
 		const rows = this.stored(set.name);
@@ -975,7 +1026,7 @@ class MockServer {
 		if (index < 0) throw fail(404, '9', `The object ${set.name}(guid'${key}') is not found`);
 		const row = rows[index];
 		if (ctx.method === 'GET') return this.sendEntity(ctx, set, type, row, options);
-		if (ctx.method !== 'PATCH') throw fail(400, '19', `${ctx.method} is not allowed here`);
+		if (ctx.method !== 'PATCH') throw fail(405, '19', METHOD_NOT_ALLOWED);
 		const ifMatch = ctx.req.headers['if-match'];
 		if (
 			this.state.settings.ifMatch === 'enforce' &&
@@ -984,9 +1035,10 @@ class MockServer {
 		) {
 			throw fail(412, '-1', 'The object was changed by another session');
 		}
-		if (row.Posted === true)
-			throw fail(500, '-1', 'A posted document cannot be written in this mode. Unpost it first');
 		const fields = this.coerce(type, this.jsonBody(ctx), 'update');
+		// 1C writes other changes to a posted document and leaves its register records as they were.
+		if (row.Posted === true && fields.DeletionMark === true)
+			throw fail(500, '-1', 'Проведенный документ не может быть помечен на удаление!');
 		const updated = completeRow(MODEL, set.name, { ...row, ...fields });
 		updated.DataVersion = this.nextVersion();
 		rows[index] = updated;
@@ -1000,9 +1052,12 @@ class MockServer {
 			(f) => f.binding === set.name && f.name === name && f.sideEffecting,
 		);
 		if (!action) throw fail(400, '6', `The method ${name} is not found`);
+		this.known(
+			options,
+			action.params.map((p) => p.name),
+		);
 		// 1C runs actions on GET too, so a read-only user must not reach them by any method.
-		if (ctx.user?.readOnly)
-			throw fail(403, '20', 'Access denied: the user has no right to post documents');
+		if (ctx.user?.readOnly) throw fail(500, '-1', NO_RIGHT);
 		const operational =
 			(args === undefined ? undefined : splitArgs(args).get('PostingModeOperational')) ??
 			options.args.get('PostingModeOperational');
@@ -1010,7 +1065,8 @@ class MockServer {
 			throw fail(400, '1', `Cannot convert '${operational}' to Edm.Boolean`);
 		}
 		const row = this.stored(set.name).find((r) => r.Ref_Key === key);
-		if (!row) throw fail(404, '9', `The object ${set.name}(guid'${key}') is not found`);
+		// Unlike a read of a missing key, an action on one gets no error body.
+		if (!row) return this.send(ctx, 404, '', {});
 		if (name === 'Post') {
 			if (row.DeletionMark === true)
 				throw fail(500, '-1', 'A document marked for deletion cannot be posted');
@@ -1043,11 +1099,11 @@ class MockServer {
 				.reduce((sum, r) => sum + sign(r) * Number(r.ВНаличии), 0);
 			if (quantity > available) {
 				const item = this.stored('Catalog_Номенклатура').find((r) => r.Ref_Key === itemKey);
-				throw fail(
-					500,
-					'-1',
-					`Not enough "${String(item?.Description)}" in stock: ${available} available, ${quantity} needed`,
-				);
+				const handler =
+					"Ошибка при выполнении обработчика - 'ОбработкаПроведения'\n{Документ.ЗаказКлиента.МодульОбъекта(5)}";
+				const name = String(item?.Description);
+				const reason = `Не хватает товара "${name}" на складе: в наличии ${available}, нужно ${quantity}`;
+				throw fail(500, '-1', `${handler}: ${reason}`);
 			}
 		}
 	}
@@ -1112,8 +1168,11 @@ class MockServer {
 		const register = MODEL.registers.get(set.register ?? '');
 		if (!fn || fn.sideEffecting || !register)
 			throw fail(400, '6', `The method ${name} is not found`);
-		if (ctx.method !== 'GET')
-			throw fail(400, '19', `${ctx.method} is not allowed on a virtual table`);
+		if (ctx.method !== 'GET') throw fail(405, '19', METHOD_NOT_ALLOWED);
+		this.known(
+			options,
+			fn.params.map((p) => p.name),
+		);
 		const values = this.functionArgs(fn, args, options);
 		if (this.state.settings.ignoreParameters) values.clear();
 		const fields = this.conditionFields(register, fn);
@@ -1131,16 +1190,21 @@ class MockServer {
 			.filter((d) => d !== '')
 			.map((d) => {
 				const field = register.dimensions.find((f) => f === `${d}_Key` || f === d);
-				if (!field) throw fail(400, '6', `The dimension ${d} is not found`);
+				if (!field) throw fail(400, '10', `Недопустимое поле "${d}" в параметре 'Dimensions'`);
 				return field;
 			});
+		// Without Dimensions, $select groups the totals by the dimensions it names.
+		const selected = options.select?.split(',').map((name) => name.trim());
+		const grouped = selected
+			? register.dimensions.filter((d) => selected.includes(d))
+			: register.dimensions;
 		const rows = this.compute(
 			register,
 			fn,
 			values,
 			accept,
 			acceptAccount,
-			dims.length > 0 ? dims : register.dimensions,
+			dims.length > 0 ? dims : grouped,
 		);
 		const resultType = MODEL.types.get(fn.returnType ?? '');
 		if (!resultType) throw fail(500, '-1', `No result type for ${fn.name}`);
@@ -1276,7 +1340,10 @@ class MockServer {
 
 	private httpService(ctx: Ctx, route: string): void {
 		if (ctx.user?.readOnly && ctx.method !== 'GET')
-			return this.send(ctx, 403, 'Access denied', { 'Content-Type': TEXT_TYPE });
+			return this.send(ctx, 403, BOM + NO_SERVICE_RIGHT, { 'Content-Type': PLATFORM_TEXT_TYPE });
+		// The set-up handler of the real base fails on every call after its first.
+		if (route === 'setup/run' && ctx.method === 'POST')
+			return this.send(ctx, 500, BOM + SETUP_FAILURE, { 'Content-Type': PLATFORM_TEXT_TYPE });
 		if (route === 'test/echo') {
 			const text = ctx.body.toString('utf8');
 			let body: unknown = text === '' ? null : text;
@@ -1308,7 +1375,9 @@ class MockServer {
 				'Content-Type': 'application/octet-stream',
 			});
 		}
-		return this.send(ctx, 404, 'Not found', { 'Content-Type': TEXT_TYPE });
+		// 1C's own answers have no body: 405 for a path without a handler for the method, 404 for no such path.
+		const known = route === 'test/invoice.pdf' || route === 'test/big' || route === 'setup/run';
+		return this.send(ctx, known ? 405 : 404, '', {});
 	}
 
 	private sink(

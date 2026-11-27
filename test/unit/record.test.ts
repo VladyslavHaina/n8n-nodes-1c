@@ -10,6 +10,7 @@ import {
 	TOOL_DEFAULT_LIMIT,
 	TOOL_MAX_LIMIT,
 } from '../../nodes/shared/constants';
+import { odataRequest } from '../../nodes/shared/odata/client';
 import { OneCError } from '../../nodes/shared/odata/errors';
 import { uuidFromKey } from '../../nodes/shared/uuid';
 import { createActionContext } from '../helpers/action-context';
@@ -563,7 +564,7 @@ test(
 		};
 		const before = mock.state.rows.get(CLIENTS)?.length ?? 0;
 		const [first] = await run(mock, 'create', parameters);
-		// Two runs at once: the replay read misses the record, then 1C refuses the POST with code 15.
+		// Two runs at once: the replay read misses the record, then 1C refuses the POST: 500 with code -1.
 		const { ctx } = context(mock, parameters);
 		await ctx.model();
 		const notFound = { 'odata.error': { code: '9', message: { lang: 'ru', value: 'Не найден' } } };
@@ -573,7 +574,7 @@ test(
 		assert.equal(second.Ref_Key, first.Ref_Key);
 		assert.deepEqual(
 			writes(mock).map((entry) => entry.status),
-			[201, 400],
+			[201, 500],
 		);
 		assert.equal(mock.state.rows.get(CLIENTS)?.length, before + 1);
 	},
@@ -588,7 +589,7 @@ test(
 		const parameters = {
 			entitySet: ORDERS,
 			idempotencyKey: 'site-order-1042',
-			data: { Комментарий: 'site order 1042' },
+			data: { Date: '2026-11-25T10:00:00', Комментарий: 'site order 1042' },
 		};
 		const before = mock.state.rows.get(ORDERS)?.length ?? 0;
 		const [first] = await run(mock, 'create', parameters);
@@ -743,11 +744,26 @@ test('post of goods that are not in stock is REFUSED_BY_1C with the 1C message',
 		run(mock, 'post', { entitySet: ORDERS, key: String(order.Ref_Key) }),
 		(err: unknown) => {
 			assert.ok(fails('REFUSED_BY_1C')(err) && err instanceof OneCError);
-			assert.match(err.oneCMessage ?? '', /Not enough/);
+			assert.match(err.oneCMessage ?? '', /Не хватает товара .* в наличии 0, нужно 1$/);
 			return true;
 		},
 	);
 });
+
+test(
+	'an action on a key that is gone is NOT_FOUND: 1C answers it with an empty 404',
+	T,
+	async (t) => {
+		const mock = await start(t);
+		const { ctx } = context(mock, {});
+		const path = `${encodeURIComponent(ORDERS)}(guid'0b2d7a5e-1c4a-41ef-80c4-00155d0a0b99')/Post`;
+		await assert.rejects(
+			odataRequest(ctx.client, { method: 'POST', path, kind: 'action' }),
+			fails('NOT_FOUND', /^The record was not found in 1C\.$/),
+		);
+		assert.deepEqual([mock.log[0].status, mock.log[0].headers.accept], [404, 'application/json']);
+	},
+);
 
 test('post is REFUSED_BY_1C when 1C answers but the document stays unposted', T, async (t) => {
 	const mock = await start(t);

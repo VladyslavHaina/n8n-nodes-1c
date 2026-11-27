@@ -280,11 +280,13 @@ test(
 				'Retry-After: 0 replaces the default wait',
 			);
 		}
+		// Each wait is up to twice its delay, so that two refused requests do not come back together.
+		t.mock.method(Math, 'random', () => 0.5);
 		const started = Date.now();
 		await odataRequest(ctx, { method: 'GET', path: 'Catalog_503_none', kind: 'data' });
 		assert.ok(
-			Date.now() - started >= RETRY_DELAYS_MS[0] - 20,
-			'without Retry-After the first delay applies',
+			Date.now() - started >= RETRY_DELAYS_MS[0] * 1.5 - 20,
+			'without Retry-After the first delay applies, with its random part',
 		);
 	},
 );
@@ -635,6 +637,27 @@ test('a query over IIS maxQueryString answered by a plain 404 page is REQUEST_TO
 	assert.match(normal.message, /IIS accepts by default \(maxQueryString, 2048 bytes\)/);
 
 	const tool = await failure(get(clientFor(server.base, { toolMode: true }).ctx, 2049));
+	assert.deepEqual(toToolResult(tool), {
+		error: 'REQUEST_TOO_LARGE',
+		message: 'The search is too long. Search again with fewer words.',
+	});
+});
+
+test("Apache's 414 for a long request line tells an AI agent to search with fewer words", async (t) => {
+	const server = await startServer((_req, res) =>
+		reply(res, 414, '<html><head><title>414 Request-URI Too Long</title></head></html>', {
+			'Content-Type': 'text/html',
+		}),
+	);
+	t.after(server.close);
+	const get = (ctx: ClientContext) =>
+		odataRequest(ctx, { method: 'GET', path: 'Catalog_A', kind: 'data' });
+	const normal = await failure(get(clientFor(server.base).ctx));
+	assert.deepEqual(
+		[normal.code, normal.httpStatus, normal.message],
+		['REQUEST_TOO_LARGE', 414, MESSAGES.REQUEST_TOO_LARGE],
+	);
+	const tool = await failure(get(clientFor(server.base, { toolMode: true }).ctx));
 	assert.deepEqual(toToolResult(tool), {
 		error: 'REQUEST_TOO_LARGE',
 		message: 'The search is too long. Search again with fewer words.',
