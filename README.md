@@ -4,9 +4,9 @@ n8n nodes for 1C:Enterprise 8.3. Read catalogs, documents and registers. Answer 
 price?" from an AI chat bot. Create and post documents. Start a workflow when a new document appears. Receive the
 catalog, prices and stock that 1C sends to a website.
 
-Version 0.1.0. A private package: it is not published on npm. Tested against a simulated 1C, in n8n 2.48.4, and
-against one real 1C: the free Training version of platform 8.3.27. See How it was tested for what that covers and
-what it does not.
+Version 0.1.0, with the changes of 26 November 2026 that have no version number yet: see `CHANGELOG.md`. A private
+package: it is not published on npm. Tested against a simulated 1C, in n8n 2.48.4, and against one real 1C: the free
+Training version of platform 8.3.27. See How it was tested for what that covers and what it does not.
 
 ## Which path fits your base
 
@@ -76,16 +76,26 @@ In queue mode, install the same version on the main process, every worker and ev
    <standardOdata enable="true" reuseSessions="autouse" sessionMaxAge="20" poolSize="10" poolTimeout="5"/>
    ```
 
-   A publication made from the command line with `webinst` gets this line with `enable="false"`: OData stays off
-   until you change it and restart the web server. Never put a user and password into the publication's connection
-   string (`Usr=...;Pwd=...`): every caller would then get in as that user.
+   On a 1C that allows one session, such as the Training version, write `reuseSessions="dontuse"`: see Traps on the
+   1C side. A publication made from the command line with `webinst` gets this line with `enable="false"`: OData
+   stays off until you change it and restart the web server. Never put a user and password into the publication's
+   connection string (`Usr=...;Pwd=...`): every caller would then get in as that user.
 2. **Choose what OData shows.** Since compatibility mode 8.3.5 the list starts empty: a newly published base shows
    no objects until 1C code calls `SetStandardODataInterfaceContent()` with the list of objects. Configurations
    built on the standard library have a ready tool for it: Administration, Data synchronization, Standard OData
    interface settings (Настройки стандартного интерфейса OData); the library's English edition calls it the data
    processor `SetUpStandardODataInterface`. In any other configuration your 1C partner calls the function from an
-   external data processor or from the configuration's own code. The credential test tells you when nothing is
-   published. Check the list again after a configuration update.
+   external data processor or from the configuration's own code, as the test base of this package does:
+
+   ```bsl
+   Content = New Array;
+   For Each MetadataObject In Metadata.Catalogs Do
+       Content.Add(MetadataObject);
+   EndDo;
+   SetStandardODataInterfaceContent(Content);
+   ```
+
+   The credential test tells you when nothing is published. Check the list again after a configuration update.
 3. **Create an integration user.** Use a Latin login. Give it a role that allows only what n8n needs. Its role is
    the real limit on what n8n and any AI agent can read. Balances, turnovers and slices take no record-level
    filtering, so the user needs plain read rights on the registers it reads. Check four things:
@@ -99,12 +109,13 @@ In queue mode, install the same version on the main process, every worker and ev
    works only for `localhost`. A self-signed certificate: start n8n with `NODE_EXTRA_CA_CERTS=/path/to/ca.pem`. No
    setting skips the certificate check.
 5. **On IIS, raise the query limit.** IIS refuses query strings over 2048 bytes by default. A product search of four
-   Romanian words over the default search fields (Description, Артикул, Code) is already longer. Raise
-   `requestLimits maxQueryString` in the publication's `web.config`, for example to 8192. Until then such a search
-   fails with REQUEST_TOO_LARGE, and an AI agent is told "The search is too long. Search again with fewer words."
-   Apache takes a request line of up to 8,190 bytes (`LimitRequestLine`) and answers a longer one with 414: the same
-   error, and the same words to an agent. A four-word search is usually about 2,200 bytes; only very long words go
-   over.
+   words over the default search fields (Description, Артикул, Code) takes about 900 to 2,800 bytes. Each a, i, s
+   and t costs most, because the search also matches the letter with its diacritic: four short words fit, four long
+   Romanian words do not. Raise `requestLimits maxQueryString` in the publication's `web.config`, for example to
+   8192. Until then a longer search fails with REQUEST_TOO_LARGE, and an AI agent is told "The search is too long.
+   Search again with fewer words." Apache takes a request line of up to 8,190 bytes (`LimitRequestLine`) and answers
+   a longer one with 414: the same error, and the same words to an agent. Only a search of very long words gets
+   that far.
 6. **Cloudflare Access (optional).** Create a service token and fill both Cloudflare Access fields of the credential.
 7. **n8n's SSRF protection.** It is off by default. With `N8N_SSRF_PROTECTION_ENABLED=true` and 1C on a private
    network, add the 1C address to `N8N_SSRF_ALLOWED_IP_RANGES`, or its name to `N8N_SSRF_ALLOWED_HOSTNAMES`.
@@ -132,6 +143,13 @@ The credential:
   description for an hour.
 - At most 2 requests per credential run at once in each n8n process.
 
+A first read, once Test passes:
+
+1. Add the **1C:Enterprise** node to a workflow and pick the credential.
+2. Keep Resource on Record and choose the operation Get Many.
+3. Pick a catalog in the object list; its name starts with `Catalog_`. The list comes from 1C.
+4. Run the node. It returns up to 50 records of that catalog.
+
 Traps on the 1C side:
 
 - **A 1C that allows one session.** The Training version allows one session per base. 1C's Community License allows
@@ -140,7 +158,7 @@ Traps on the 1C side:
   the next request is refused. Two requests at the same moment are refused too, one or both. The node shows that as
   BUSY, with 1C's text in the description. It repeats a read up to twice, after 1 to 2 and then 3 to 6 seconds (as
   an AI tool, once). A write is not repeated: turn on Retry On Fail for it. A create is safe to repeat, because of
-  its Idempotency Key.
+  its Idempotency Key. For an HTTP Service call, turn it on only if the handler is safe to run twice.
 - **A file base serves one request at a time,** by 1C's administrator guide, and wants one web-server process for
   each publication: on Linux, Apache's worker module with `ServerLimit 1`. One slow register read holds up every
   other caller, so narrow register reads with Conditions.
@@ -148,8 +166,8 @@ Traps on the 1C side:
   On a test base an update failed with "Ошибка исключительной блокировки информационной базы" a minute after the
   last request, and went through only after Apache was restarted.
 - **After a restore, restart the web server again.** Apache went on answering from a base that had been deleted
-  and created again. A bot left running through such a rebuild answered from the old base, then failed to sign in,
-  then found nothing. Check OData's object list afterwards.
+  and created again. Reads sent through such a rebuild were answered from the old base, and then failed to sign in
+  or found nothing. Check OData's object list afterwards.
 - **A proxy in front of 1C must pass the address as n8n sends it.** 1C does not read `+` as a space: with `+` in
   place of `%20` a filter fails and a sort loses its `desc` without an error. 1C 8.3.27 also answers 501 to a query
   parameter it does not know, so the proxy must add none.
@@ -161,7 +179,9 @@ Traps on the 1C side:
   only the objects n8n should change.
 - **Attach the 1C node itself to the AI Agent or the MCP Server Trigger.** The AI rules below apply only then. A 1C
   node inside a sub-workflow that another tool calls (Call n8n Workflow Tool, an MCP `execute_workflow`) runs in
-  normal mode, without them. Never build its Raw Filter from the model's input.
+  normal mode, without them. Never build its Raw Filter from the model's input. In normal mode every text,
+  the product check's `name` included, is as 1C stores it: escape it before a page or an HTML message, and clean it
+  before a model.
 - **AI agents only read.** As a tool, the node refuses writes, Metadata and HTTP Service.
 - **The AI fills values, never structure.** Type the object, fields, register, accounts, account codes, filters and
   product settings in the node: as a tool, the node refuses an expression in any of them. The model can supply only
@@ -175,8 +195,9 @@ Traps on the 1C side:
   holds a common Russian, Romanian or English word for one: phone, e-mail, address, contact, passport, birth, fiscal
   code (in either word order, such as `КодФискальный`), tax number (`ИНН`, TIN), IDNP, bank account, IBAN, people
   (`ФизическиеЛица`, Individuals, People), surname, patronymic, cost, purchase, margin, markup, supplier, vendor.
-  The check goes by name only, so a field with another name passes. For such data, call a sub-workflow with a 1C
-  node (Call n8n Workflow Tool): there the node runs in normal mode, and you decide what the agent gets.
+  Two words written as one, such as `Lastname` or `CODFISCAL`, are refused too. The check goes by name only, so a
+  field with another name passes. For such data, call a sub-workflow with a 1C node (Call n8n Workflow Tool): there
+  the node runs in normal mode, and you decide what the agent gets.
 - **Treat 1C text as untrusted.** The node removes HTML markup, links and invisible characters from what the model
   sees. Links are any `scheme://`; `mailto:`, `tg:`, `tel:`, `sms:`, `viber:`, `whatsapp:` and `javascript:`; `data:`
   URIs; `www.`; a host with a path, also with a port, such as `t.me:443/bot`; Telegram @names, an @ and five or more
@@ -243,12 +264,14 @@ real model: try it with a test bot before you hand it to a client.
    a stray `_` or `*` in its default Markdown.
 8. The agent stops after 5 steps (Max Iterations), and its On Error is set to continue. When it fails, or the
    model returns nothing, Answer sends a short sentence instead: Telegram refuses an empty message. Write that
-   sentence in your customers' language.
+   sentence in your customers' language. n8n shows such an execution as successful, so an expired model key or a
+   spent quota looks like normal work: add an IF on `$json.error` after the AI Agent that alerts you.
 9. A photo's caption counts as its text. A message without text, such as a sticker, still gets a short answer.
 10. Set `WEBHOOK_URL` to n8n's public HTTPS address, then publish the workflow: that registers the bot's webhook
-    with Telegram, with a secret token. The file carries the trigger's webhook ID, so it can be published right
-    after `n8n import:workflow`. To run two copies in one n8n, delete and re-add the Telegram Trigger in the second
-    one, so that it gets an ID of its own.
+    with Telegram, with a secret token. n8n makes the token from the workflow's ID and the trigger node's ID. The
+    file has no node IDs, so each import gets its own. It does carry the trigger's webhook ID, so it can be
+    published right after `n8n import:workflow`; the webhook address is then the same on every n8n. To run two
+    copies in one n8n, or for an address of your own, delete and re-add the Telegram Trigger.
 
 ## What the product check answers
 
@@ -271,8 +294,8 @@ real model: try it with a test bot before you hand it to a client.
   answering from them.
 - **Search** takes the first four words. An item matches when each of them is in its name, article or code. Romanian
   letters with and without diacritics match, and so do е and ё. Letter case follows the base's database: test it on
-  the client's base. As a tool, a search needs at least 3 characters, so `LG` alone is refused. `%` and `_` are
-  searched as they are, so `LP_25` and `2,5%` are found; `[`, `]` and `^` are left out of the text.
+  the client's base. As a tool, a search needs at least 3 characters, so `LG` alone is refused. For `%`, `_` and
+  brackets in the text, see Search under Reading records.
 - **A word matches only as it is written in 1C.** `televizor LG` does not find `Телевизор LG`, and `telefon` does
   not find `Смартфон`. On a catalog with Romanian and Russian names, tell the agent in the tool description to
   search again in the other language, or with the brand or model alone. The example's tool description does.
@@ -288,7 +311,8 @@ real model: try it with a test bot before you hand it to a client.
 ## Reading records
 
 - **Table rows:** choose them under Tabular Sections on Get, Get Many or Search. Each row has the `Ref_Key` of its
-  record. A tabular section cannot be read as an object of its own, and an AI tool gets no rows.
+  record. A tabular section cannot be read as an object of its own, and an AI tool gets no rows. The editor ends
+  the label of such a list with "Names or IDs": Tabular Section Names or IDs, Field Names or IDs.
 - **A reference comes as its key,** such as `Контрагент_Key`. For the name, read the referenced record with a
   second Get. 1C's `____Presentation` fields cannot be chosen.
 - **Order:** without a Sort, 1C returned a catalog by name with its folders first, and documents by date, on the
@@ -302,8 +326,8 @@ real model: try it with a test bot before you hand it to a client.
   Equals with `ș` does not find a name stored with the old `ş`. Search with Ignore Diacritics finds both. A text
   value has at most 1,000 characters, 200 as a tool.
 - **Search** takes 2 to 100 characters, 3 or more as a tool, and the first four words. A word of one character is
-  dropped. Every word must be in one of the search fields. `%` and `_` are searched as they are, also in Contains
-  and Starts With; `[`, `]` and `^` are left out.
+  dropped. Every word must be in one of the search fields. `%` and `_` are searched as they are, so `LP_25` and
+  `2,5%` are found, also in Contains and Starts With; `[`, `]` and `^` are left out.
 - **Nothing found means no item,** so the workflow stops at the node. When the next step must run anyway, turn on
   Always Output Data in the node's settings.
 
@@ -395,7 +419,7 @@ real model: try it with a test bot before you hand it to a client.
   both forms alike.
 - Each call is sent once and never retried, GET included: a 502, 503, 504, a timeout or a dropped connection fails
   the item. Turn on n8n's Retry On Fail only for handlers that are safe to run twice.
-- In Auto format, an attachment (`Content-Disposition: attachment`) becomes a file. Otherwise JSON becomes data,
+- In Autodetect, an attachment (`Content-Disposition: attachment`) becomes a file. Otherwise JSON becomes data,
   exactly as 1C sent it. A JSON object or list counts also when it comes as text or with no content type: 1C sends
   no content type unless the handler sets one. Other text, XML and an answer with no content type become text;
   anything else (PDF, Excel, ZIP, images) becomes a file. For a service that sends files without a content type,
@@ -471,7 +495,9 @@ about 0.5 to 1 GB of RAM.
 - n8n runs the trigger's first poll when the workflow is activated. That poll records what exists and emits nothing.
 - A manual run (Execute workflow) is different: it returns the five newest documents that already exist, as new.
 - An item has Ref_Key, DataVersion, Number, Date, Posted, DeletionMark and the Fields you choose, not the whole
-  document, and `_event`: new or changed. Read the rows of a document with Record > Get and Tabular Sections.
+  document, and `_event`: new or changed. Read the rows of a document with Record > Get and Tabular Sections. To
+  get rows from the trigger itself, set Fields by an expression that names the tabular section, such as
+  `{{ ['Товары'] }}`: the list offers header fields only.
 - The trigger finds documents by their Date. It looks back Look Back hours from the newest document date it has seen
   that has already passed, or from its first poll while it has seen none. So after n8n has been stopped, even for
   longer than Look Back, the next poll emits the documents created meanwhile. It never emits a document whose date is
@@ -553,23 +579,21 @@ about 0.5 to 1 GB of RAM.
   after n8n restarts, for 15 minutes. So can someone behind the same NAT address who knows the exchange URL, until
   that 1C has logged in once.
 - **Some of 1C's reasons are known by their Russian wording:** a missing right on a write or on a read by key, a
-  key that already exists, the session limit, a field 1C cannot compare or sort by. A 1C that words them
-  differently has not been seen. There a write would show as "1C refused the operation." and a read as "1C could
-  not run this query.", with 1C's text in the description. A create that loses a race for its key would fail
-  instead of returning the record. The session limit would show as "1C is unavailable right now.", and a read
-  would still be repeated.
+  key that already exists, the session limit, the Training version's refusal of a password, a field 1C cannot
+  compare or sort by. A 1C that words them differently has not been seen. There a write would show as "1C refused
+  the operation." and a read as "1C could not run this query.", with 1C's text in the description. A create that
+  loses a race for its key still returns the record: after a refusal the node reads the key back. The session
+  limit and the refused password would show as "1C is unavailable right now.", and a read would be repeated.
 - The Fields list of Get Turnovers also offers Period, Recorder, LineNumber and the fields that end in Period. 1C
   returns none of them in a turnover row, so a chosen one is simply missing from the result.
-- The real 1C in the tests is the Training version: a file base behind Apache, one session, empty passwords,
-  Russian messages. A licensed 1C, a client/server base and IIS have not been run. See How it was tested.
 
 ## How it was tested
 
-- **Unit tests:** 571 tests with Node's test runner against a simulated 1C OData server and a mock exchange
+- **Unit tests:** 575 tests with Node's test runner against a simulated 1C OData server and a mock exchange
   server. The simulator was built from 1C's documentation, then corrected where the real 1C answered differently
   and the node depends on the answer. Every fixed bug has a test that fails without the fix. CI runs them on every
   push.
-- **A real 1C:** 106 tests run the nodes against 1C:Enterprise 8.3.27.1688, the free Training version, on Linux in
+- **A real 1C:** 107 tests run the nodes against 1C:Enterprise 8.3.27.1688, the free Training version, on Linux in
   Docker: file bases behind Apache 2.4, with Russian messages. They use the fake n8n context of the unit tests,
   not n8n itself. There are two bases. `trade` is a twin of the simulator's base with Russian names: catalogs
   with folders, orders and sales that post, stock, prices, an accounting register, HTTP services, four users.
@@ -614,7 +638,8 @@ npm test
 npm run test:e2e
 ```
 
-The end-to-end test needs Docker and the local image `n8nio/n8n:2.48.4`.
+The end-to-end test needs Docker, the local image `n8nio/n8n:2.48.4` and the free host ports 15678, 18443 and
+18444.
 
 ### The tests against a real 1C
 
@@ -624,7 +649,8 @@ npm run test:real
 
 It runs the two files in `test/real/` one after another, because the Training version serves one request at a
 time. Each file rebuilds its base before and after, so the whole run takes about 2 minutes. It needs Docker, curl,
-python3 and the container `onec-real`. Nothing else may call the two bases meanwhile. To set the container up:
+python3 and the container `onec-real`. Nothing else may call the two bases meanwhile. A run that is interrupted,
+or whose rebuild fails, leaves a base changed or half built: run its `build.sh` again. To set the container up:
 
 1. Get the installer of the Training version, `setup-training-8.3.27.1688-x86_64.run`, from 1c-dn.com with your own
    account, and from the same site 1C's example "Sales Invoice Document", a `.dt` file. Keep both, and the image,
