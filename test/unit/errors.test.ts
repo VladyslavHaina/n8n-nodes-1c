@@ -130,6 +130,31 @@ test('a refusal by the 1C platform is busy, a refused sign-in or unavailable, wi
 	}
 });
 
+test('a plain 404, 405, 401 or 403 that 1C words as a platform exception keeps its meaning', () => {
+	// What 1C 8.3.27 answers to /trade/ru_RU/odata/standard.odata/, an address with one part too many.
+	const body = (reason: number, descr: string) => {
+		const type = '{http://v8.1c.ru/8.2/virtual-resource-system}Exception';
+		return JSON.stringify({ '#exception': type, exception: { reason, descr } });
+	};
+	const notFound =
+		'HTTP: Not found\nОшибка при выполнении запроса GET к ресурсу /ru_RU/odata/standard.odata:';
+	const wrongAddress = mapHttpError(404, body(404, notFound), {}, 'metadata', 'GET');
+	assert.deepEqual(
+		[wrongAddress.code, wrongAddress.retryable, wrongAddress.message, wrongAddress.oneCMessage],
+		['NOT_PUBLISHED', false, MESSAGES.NOT_PUBLISHED, notFound.replace('\n', ' ')],
+	);
+	const service = mapHttpError(404, body(404, notFound), {}, 'hs', 'GET');
+	assert.deepEqual([service.retryable, service.message], [false, 'The HTTP service answered 404.']);
+	for (const [status, code] of [
+		[405, 'NOT_SUPPORTED'],
+		[401, 'AUTH_FAILED'],
+		[403, 'ACCESS_DENIED'],
+	] as const) {
+		const error = mapHttpError(status, body(status, 'Другая причина'), {}, 'data', 'GET');
+		assert.deepEqual([error.code, error.retryable], [code, false], String(status));
+	}
+});
+
 test('a comparison or a sort that 1C cannot run on a field gets an explanation', () => {
 	const compare =
 		'{(3, 31)}: Неверные параметры в операции сравнения. Нельзя сравнивать поля\n неограниченной длины и поля несовместимых типов.\n( sourceAlias.Комментарий )  <<?>>=  ( &fc_param0 )';
@@ -149,12 +174,13 @@ test('a comparison or a sort that 1C cannot run on a field gets an explanation',
 	assert.doesNotMatch(JSON.stringify(toToolResult(compared)), /sourceAlias|Комментарий/);
 });
 
-test('an error page of the web server is not taken for an answer of 1C', () => {
+test('an error page is a web page, not data, from the web server or from 1C itself', () => {
 	for (const status of [400, 403, 500]) {
 		const page = `<!DOCTYPE html><html><head><title>${status}</title></head><body>nginx</body></html>`;
 		const error = mapHttpError(status, page, {}, 'data', 'POST');
 		assert.equal(error.code, 'UNEXPECTED_HTML', String(status));
-		assert.match(error.message, /^The web server in front of 1C answered with an error page/);
+		// 1C 8.3.27 sends such a page itself, for /ws/x under 500, so the message blames neither.
+		assert.match(error.message, /^A web page with an error came back instead of data\. It is from/);
 		assert.equal(toToolResult(error).message, MESSAGES.UNAVAILABLE);
 		// A handler of an HTTP service may answer with a page of its own.
 		assert.notEqual(mapHttpError(status, page, {}, 'hs', 'POST').code, 'UNEXPECTED_HTML');

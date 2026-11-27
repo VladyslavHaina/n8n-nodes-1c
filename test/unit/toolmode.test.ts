@@ -526,6 +526,27 @@ test('a fiscal code is refused in either word order; a fiscal receipt or cash re
 	assert.doesNotThrow(() => check({ ...GET_MANY, fields: receipts }));
 });
 
+test('a name of two words is refused also when it is written as one word', () => {
+	for (const name of [
+		'Lastname',
+		'CLIENT_LASTNAME',
+		'Middlename',
+		'fiscalcode',
+		'FISCALCODE',
+		'Кодфискальный',
+		'Codulfiscal',
+		'CODFISCAL',
+		'Bankaccount',
+		'Физическиелица',
+	]) {
+		assert.throws(
+			() => check({ ...GET_MANY, fields: [name] }),
+			new RegExp(`may not name "${name}"`),
+			name,
+		);
+	}
+});
+
 test('the English names for people, surnames, tax numbers and vendors are refused too', () => {
 	for (const name of [
 		'People',

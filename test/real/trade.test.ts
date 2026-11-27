@@ -208,6 +208,15 @@ test('Test on an address with no OData service says so', T, async () => {
 	assert.equal(await shown(`${REAL}${TRADE_BASE}/x`), MESSAGES.NOT_PUBLISHED);
 });
 
+test('an address with one part too many is "no OData service", told at once', T, async () => {
+	// The web client shows such an address, with its language part. 1C answers 404 in the body of an exception.
+	const fn = context(`${REAL}${TRADE_BASE}/ru_RU`, { parameters: record('getMany', WAREHOUSES) });
+	const error = await failure(items(fn));
+	assert.equal(error.message, MESSAGES.NOT_PUBLISHED);
+	assert.match(String(error.description), /^HTTP: Not found /);
+	assert.equal(fn.requests.length, 1);
+});
+
 test('Metadata > List Objects and Describe Object read the real $metadata', T, async () => {
 	const sets = await read({ resource: 'metadata', operation: 'listEntitySets', kinds: [] });
 	assert.equal(sets.length, 30);

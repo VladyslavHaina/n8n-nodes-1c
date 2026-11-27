@@ -80,7 +80,7 @@ const NOT_WRITABLE = new Set([
 	'DeletionMark',
 ]);
 const INTEGER_TYPES = new Set(['Edm.Int16', 'Edm.Int32', 'Edm.Int64', 'Edm.Byte', 'Edm.SByte']);
-// After these errors 1C may still have stored the record, so a read by its key decides.
+// After these errors the record may be in 1C, from this request or another run, so a read by its key decides.
 const MAYBE_WRITTEN = new Set<OneCErrorCode>([
 	'TIMEOUT',
 	'UNREACHABLE',
@@ -88,6 +88,7 @@ const MAYBE_WRITTEN = new Set<OneCErrorCode>([
 	'UNEXPECTED_HTML',
 	'BAD_RESPONSE',
 	'ALREADY_EXISTS',
+	'REFUSED_BY_1C',
 	'SERVER_ERROR',
 ]);
 const MAX_KEY_LENGTH = 200;

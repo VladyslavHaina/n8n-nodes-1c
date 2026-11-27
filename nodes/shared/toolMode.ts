@@ -95,7 +95,8 @@ const PRIVATE = [
 ]
 	.join(' ')
 	.split(' ')
-	.map(words);
+	// A stem of two words also counts written as one, such as Lastname or FISCALCODE.
+	.flatMap((stem) => [words(stem), words(stem.toLowerCase())]);
 
 const MARKER_CHARS = ',"truncated":true'.length;
 

@@ -45,3 +45,11 @@ test('the example answers also when the model returns nothing or the agent fails
 		assert.equal(answer(json), fallback, JSON.stringify(json));
 	}
 });
+
+test('the example carries no node IDs, so n8n gives each import its own', () => {
+	// n8n makes the Telegram webhook's secret token from the workflow's ID and the trigger node's ID.
+	assert.deepEqual(
+		example.nodes.filter((node) => node.id !== undefined).map((node) => node.name),
+		[],
+	);
+});

@@ -1,8 +1,8 @@
 import { configWithoutCloudSupport } from '@n8n/node-cli/eslint';
 
 export default [
-	// Tests are not shipped, and the node rules do not fit a mock server.
-	{ ignores: ['test/**'] },
+	// Tests are not shipped, and the node rules do not fit a mock server. .real-1c holds local working files.
+	{ ignores: ['test/**', '.real-1c/**'] },
 	...configWithoutCloudSupport,
 	{
 		// Private package until the owner picks a licence; these rules assume a public MIT package.

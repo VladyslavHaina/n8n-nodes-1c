@@ -655,6 +655,40 @@ test(
 	},
 );
 
+test('create reads the key back after a refusal by 1C, whatever its wording', T, async (t) => {
+	const mock = await start(t);
+	const parameters = {
+		entitySet: CLIENTS,
+		idempotencyKey: 'shop-1045',
+		data: { Description: 'Alt SRL' },
+	};
+	// A base that words the duplicate key as its database does, which the node does not know.
+	const text = 'Cannot insert duplicate key row in object dbo._Reference57';
+	const refusal = { 'odata.error': { code: '-1', message: { lang: 'en', value: text } } };
+	const refusing = () => {
+		const { ctx, fn } = context(mock, parameters);
+		const send = fn.helpers.httpRequestWithAuthentication;
+		fn.helpers.httpRequestWithAuthentication = (async (
+			name: string,
+			options: IHttpRequestOptions,
+		) => {
+			if (options.method !== 'POST') return (await send.call(fn, name, options)) as unknown;
+			return { statusCode: 500, headers: {}, body: Buffer.from(JSON.stringify(refusal)) };
+		}) as typeof send;
+		return ctx;
+	};
+	// No record at the key: the refusal stands.
+	await assert.rejects(runRecord(refusing(), 'create'), fails('REFUSED_BY_1C'));
+	// Another run stores the record between this run's check and its POST.
+	const [first] = await run(mock, 'create', parameters);
+	const ctx = refusing();
+	await ctx.model();
+	const notFound = { 'odata.error': { code: '9', message: { lang: 'ru', value: 'Не найден' } } };
+	mock.set({ failNext: { status: 404, body: notFound } });
+	const [second] = (await runRecord(ctx, 'create')).map((item) => item.json);
+	assert.deepEqual([second._replayed, second.Ref_Key], [true, first.Ref_Key]);
+});
+
 test(
 	'create warns when 1C stores the record under its own Ref_Key, since a re-run then duplicates it',
 	T,

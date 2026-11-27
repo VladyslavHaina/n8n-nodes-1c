@@ -212,7 +212,9 @@ const CANNOT_COMPARE_MESSAGE =
 const CANNOT_SORT_MESSAGE =
 	'1C cannot sort by this field: it is a text of unlimited length. Sort by another field.';
 const ERROR_PAGE_MESSAGE =
-	'The web server in front of 1C answered with an error page of its own, not 1C. Check the publication address and the web server.';
+	'A web page with an error came back instead of data. It is from the web server in front of 1C or from 1C itself. Check the publication address and the web server.';
+// 1C words a plain HTTP refusal in the body of a platform exception too; these statuses mean what they say.
+const PLAIN_STATUSES = [401, 403, 404, 405];
 
 function httpErrorCode(
 	status: number,
@@ -226,7 +228,7 @@ function httpErrorCode(
 	if (status >= 300 && status < 400) {
 		return isCloudflareAccess(location) ? 'ACCESS_TOKEN_REJECTED' : 'REDIRECT_BLOCKED';
 	}
-	// An HTTP service may answer with a page of its own; elsewhere such a page is the web server's.
+	// An HTTP service may answer with a page of its own; elsewhere such a page is no answer of OData.
 	if (kind !== 'hs' && [400, 403, 500].includes(status) && isHtmlPage(text)) {
 		return 'UNEXPECTED_HTML';
 	}
@@ -319,7 +321,7 @@ export function mapHttpError(
 	if ((parsed.isPlatform || ownText) && EMPTY_PASSWORDS_ONLY.test(said)) {
 		code = 'AUTH_FAILED';
 		message = EMPTY_PASSWORDS_ONLY_MESSAGE;
-	} else if (parsed.isPlatform) {
+	} else if (parsed.isPlatform && !PLAIN_STATUSES.includes(status)) {
 		// Whatever else the platform refuses with, 1C is not serving now, so a read tries again.
 		code = SESSION_LIMIT.test(said) ? 'BUSY' : 'UNAVAILABLE';
 	} else {

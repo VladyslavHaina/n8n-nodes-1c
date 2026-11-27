@@ -117,7 +117,7 @@ export const runHttpService: ActionRunner = async (ctx, operation) => {
 		return [{ json: {}, binary: { [property]: file } }];
 	}
 	const text = utf8.decode(response.body);
-	const parsed = parseJson(text);
+	const parsed = format === 'text' ? undefined : parseJson(text);
 	// 1C sends no content type unless the handler sets one, so Auto also reads JSON that comes as text.
 	const jsonAsText = format === 'auto' && typeof parsed === 'object' && parsed !== null;
 	if (kind === 'text' && !jsonAsText) return [{ json: { data: text } }];
