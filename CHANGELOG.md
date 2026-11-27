@@ -1,5 +1,46 @@
 # Changelog
 
+## Unreleased, 26 November 2026
+
+Fixes after the first runs against a real 1C: platform 8.3.27.1688, the Training version, file bases behind Apache.
+The package version is still 0.1.0.
+
+- **1C's own refusals are read.** The node understands the platform's exception body, as JSON and as XML. A
+  request that finds no free session is BUSY, with 1C's text in the description, and a read is repeated after a
+  wait that has a random part. A password that the Training version refuses is a sign-in error that says so. Any
+  other refusal of this kind is UNAVAILABLE.
+- **HTTP 500 with 1C's code -1** is no longer always "1C refused the operation." A missing right is ACCESS_DENIED.
+  A key that already exists is ALREADY_EXISTS, so a create that loses a race for its key returns the stored record.
+  Both are known by 1C's Russian wording. On a read the error is BAD_QUERY, with an explanation when 1C cannot
+  compare or sort by the field.
+- **Other errors.** An empty 404 from Post or Unpost is NOT_FOUND. An error page of the web server itself is no
+  longer taken for an answer of 1C. Apache's 414 tells an AI agent to search with fewer words. With On Error set
+  to continue, the item has `description`, 1C's code and text, beside `error`.
+- **Records.** Table rows carry their record's `Ref_Key` also from Get, Create and Update. Create refuses a
+  document without a Date. `_warnings` covers each cell of each table row. Search sorts by the key alone, so it
+  works on a text of unlimited length. `%` and `_` are searched as they are, in a search text and in Contains and
+  Starts With.
+- **Registers.** Get Latest Values and Get First Values say at once that a register without periods has no such
+  table. The Dimensions list of accounting turnovers no longer offers the corresponding account and its
+  analytics.
+- **Product check.** `Service` counts as an item type that keeps no stock. An Item Type Field that the catalog
+  lacks is reported in `_warnings`. A normal workflow gets product names as 1C stores them; only an AI agent gets
+  them cleaned and cut.
+- **AI tool.** Record > Get Many, Record > Search and Register > Get Records set `truncated: true` on the last row
+  when more rows match than the limit. The refused names now include the fiscal code in the other word order, and
+  English words for tax numbers, people, surnames and vendors.
+- **Polling trigger.** A tabular section named in Fields comes with the numbers of its rows as numbers.
+- **HTTP Service.** In Autodetect, a JSON object or list becomes data also when 1C sends it as text or with no
+  content type.
+- **Credential.** A user name with a colon is refused. Test says what a 400, a 401 and a 404 mean.
+- **Example.** The Telegram bot answers also when the model returns nothing or the agent fails. It stops after 5
+  steps, escapes the answer before it cuts it, tells the model that names may be in Romanian or in Russian, and
+  can be published right after an import.
+- **Tests.** 571 unit tests. The simulated 1C was corrected where the real one answered differently and the node
+  depends on the answer. New: 106 tests against the real 1C, run with `npm run test:real`. The README says how to
+  set that 1C up, and what those tests do not cover.
+- **README.** New: the traps on the 1C side, what 1C does on a write, what the reads return.
+
 ## 0.1.0, 25 November 2026
 
 First version. A private package: it is not published on npm.

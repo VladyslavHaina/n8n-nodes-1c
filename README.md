@@ -4,8 +4,9 @@ n8n nodes for 1C:Enterprise 8.3. Read catalogs, documents and registers. Answer 
 price?" from an AI chat bot. Create and post documents. Start a workflow when a new document appears. Receive the
 catalog, prices and stock that 1C sends to a website.
 
-Version 0.1.0. A private package: it is not published on npm. Tested against mock 1C servers and in n8n 2.48.4, not
-yet against a live 1C base.
+Version 0.1.0. A private package: it is not published on npm. Tested against a simulated 1C, in n8n 2.48.4, and
+against one real 1C: the free Training version of platform 8.3.27. See How it was tested for what that covers and
+what it does not.
 
 ## Which path fits your base
 
@@ -14,6 +15,7 @@ yet against a live 1C base.
 | Has a web publication with OData (any configuration) | The **1C:Enterprise** node with the **1C:Enterprise OData API** credential |
 | Trade Management, Small Business (UNF) or Retail, with no publication | The **1C:Enterprise Exchange Trigger**. 1C's built-in exchange with a website sends the catalog, prices and stock to n8n; keep them in an n8n Data Table |
 | Accounting only, with no publication | Ask your 1C partner to publish OData. Accounting configurations usually have no exchange with a website |
+| A basic version (1C's Basic licence) | Only the **1C:Enterprise Exchange Trigger**, where the configuration has an exchange with a website. By 1C's administrator guide the Basic licence allows no Internet services, which OData and HTTP services are, and no extensions |
 
 ## What is in the package
 
@@ -74,15 +76,25 @@ In queue mode, install the same version on the main process, every worker and ev
    <standardOdata enable="true" reuseSessions="autouse" sessionMaxAge="20" poolSize="10" poolTimeout="5"/>
    ```
 
-   Never put a user and password into the publication's connection string (`Usr=...;Pwd=...`): every caller would
-   then get in as that user.
-2. **Choose what OData shows.** Since compatibility mode 8.3.5 the list starts empty. In configurations built on the
-   standard library: Administration, Data synchronization, Standard OData interface settings (Настройки стандартного
-   интерфейса OData). The credential test tells you when nothing is published. Check the list again after a
-   configuration update.
+   A publication made from the command line with `webinst` gets this line with `enable="false"`: OData stays off
+   until you change it and restart the web server. Never put a user and password into the publication's connection
+   string (`Usr=...;Pwd=...`): every caller would then get in as that user.
+2. **Choose what OData shows.** Since compatibility mode 8.3.5 the list starts empty: a newly published base shows
+   no objects until 1C code calls `SetStandardODataInterfaceContent()` with the list of objects. Configurations
+   built on the standard library have a ready tool for it: Administration, Data synchronization, Standard OData
+   interface settings (Настройки стандартного интерфейса OData); the library's English edition calls it the data
+   processor `SetUpStandardODataInterface`. In any other configuration your 1C partner calls the function from an
+   external data processor or from the configuration's own code. The credential test tells you when nothing is
+   published. Check the list again after a configuration update.
 3. **Create an integration user.** Use a Latin login. Give it a role that allows only what n8n needs. Its role is
    the real limit on what n8n and any AI agent can read. Balances, turnovers and slices take no record-level
-   filtering, so the user needs plain read rights on the registers it reads.
+   filtering, so the user needs plain read rights on the registers it reads. Check four things:
+   - The Read right on an object is enough to read it over OData. The role needs no right to start a 1C client.
+   - No password expiry and no forced password change. By 1C's guide, a user who must change the password and may
+     not is refused at sign-in. Clear Show in list for the user.
+   - The role of a write user holds no right to delete. See "Nothing is deleted" under Creating records safely.
+   - 1C lists every published object to every user. So the credential test passes, and the node's object and field
+     lists fill, also for a user who may read none of the data.
 4. **Serve it over HTTPS.** Put a TLS reverse proxy in front of IIS or Apache, or use Cloudflare Tunnel. Plain `http`
    works only for `localhost`. A self-signed certificate: start n8n with `NODE_EXTRA_CA_CERTS=/path/to/ca.pem`. No
    setting skips the certificate check.
@@ -102,26 +114,45 @@ The credential:
 
 - **Publication URL** is the address of the publication, such as `https://1c.example.md/trade`, without
   `/odata/standard.odata` and without `?` or `#`. A publication may itself be named `odata`.
-- **Virtual-table parameters:** keep Query string. 1C's guide shows this style in only one example, so check it on
-  every new base: compare one item's stock and price from the node with a 1C report. When 1C ignores the parameters,
-  the product check, Get Latest Values and Get First Values stop with CONFIGURATION and name the other two styles to
-  try. A path style reads one item per call. IIS allows 260 characters in one URL segment, so long register
-  conditions fail in a path style. For accounting stock in a path style the node reads every account of the item and
-  keeps the stock accounts itself.
+- **Virtual-table parameters:** keep Query string. On 1C 8.3.27 all three styles gave the same stock and prices, and
+  a parameter 1C does not know was refused (501), not ignored. Still check every new base: compare one item's stock
+  and price from the node with a 1C report. When 1C ignores the parameters, the product check, Get Latest Values and
+  Get First Values stop with CONFIGURATION and name the other two styles to try. A path style reads one item per
+  call. IIS allows 260 characters in one URL segment, so long register conditions fail in a path style. For
+  accounting stock in a path style the node reads every account of the item and keeps the stock accounts itself.
 - **Username** takes no colon (`:`): the sign-in would cut the name there and send the rest as the password.
 - **Test** checks the address, the login and that OData publishes at least one object, and says which one failed:
   1C rejected the user name or password, the address has no OData service (a 404), or OData publishes no objects.
   A base that has no users yet rejects every user name. The Training version of 1C answers 400 to a password that
   is not empty and to a request that meets another one; the test names both causes. A wrong password counts as two
-  failed logins in 1C, because n8n sends it twice. A test against a server that never answers can take up to
-  5 minutes: that is n8n's own limit for credential tests.
+  failed logins in 1C, because n8n sends it twice; by 1C's guide only a client/server base locks a user after
+  failed logins. A test against a server that never answers can take up to 5 minutes: that is n8n's own limit for
+  credential tests.
 - Objects newly published in 1C appear after up to an hour, or after an n8n restart: the node keeps the base's
   description for an hour.
 - At most 2 requests per credential run at once in each n8n process.
-- A 1C that allows one session, such as the Training version, refuses a request that meets another one. The node
-  shows that as BUSY, with 1C's text in the description. It repeats a read up to twice, after 1 to 2 and then 3 to 6
-  seconds (as an AI tool, once). A write is not repeated: turn on Retry On Fail for it. A create is safe to repeat,
-  because of its Idempotency Key.
+
+Traps on the 1C side:
+
+- **A 1C that allows one session.** The Training version allows one session per base. 1C's Community License allows
+  one session through a web server; whether OData counts toward it is not tested. On such a base write
+  `reuseSessions="dontuse"` in the `<standardOdata>` line: with `autouse` the idle session keeps the only place, and
+  the next request is refused. Two requests at the same moment are refused too, one or both. The node shows that as
+  BUSY, with 1C's text in the description. It repeats a read up to twice, after 1 to 2 and then 3 to 6 seconds (as
+  an AI tool, once). A write is not repeated: turn on Retry On Fail for it. A create is safe to repeat, because of
+  its Idempotency Key.
+- **A file base serves one request at a time,** by 1C's administrator guide, and wants one web-server process for
+  each publication: on Linux, Apache's worker module with `ServerLimit 1`. One slow register read holds up every
+  other caller, so narrow register reads with Conditions.
+- **Before 1C is updated or restored, stop the workflows and restart the web server.** 1C needs the base to itself.
+  On a test base an update failed with "Ошибка исключительной блокировки информационной базы" a minute after the
+  last request, and went through only after Apache was restarted.
+- **After a restore, restart the web server again.** Apache went on answering from a base that had been deleted
+  and created again. A bot left running through such a rebuild answered from the old base, then failed to sign in,
+  then found nothing. Check OData's object list afterwards.
+- **A proxy in front of 1C must pass the address as n8n sends it.** 1C does not read `+` as a space: with `+` in
+  place of `%20` a filter fails and a sort loses its `desc` without an error. 1C 8.3.27 also answers 501 to a query
+  parameter it does not know, so the proxy must add none.
 
 ## Security checklist
 
@@ -231,7 +262,8 @@ real model: try it with a test bot before you hand it to a client.
   uses another field, or leave it empty to turn this off. If the catalog has no field of that name, a service
   shows as out of stock, and the result says so in `_warnings`.
 - **Prices** come from the price type you choose, as 1C stores them. A price set per package is a price per package.
-  Currency and Prices Include VAT are labels you type; they must match the price type.
+  Currency and Prices Include VAT are labels you type; they must match the price type. An item with several prices
+  as of now, such as one per size, gets `price: null` and `priceVaries: true`. A price of 0 counts as no price.
 - **Stock and prices are read as of now** in the workflow's time zone, so a price or a movement dated later is left
   out. Set the workflow time zone to the 1C server's: with n8n's default America/New_York, a base in Chisinau would
   lose the last 7 hours of prices and stock movements. When 1C answers rows the node did not ask for (a price dated
@@ -239,8 +271,12 @@ real model: try it with a test bot before you hand it to a client.
   answering from them.
 - **Search** takes the first four words. An item matches when each of them is in its name, article or code. Romanian
   letters with and without diacritics match, and so do е and ё. Letter case follows the base's database: test it on
-  the client's base. As a tool, a search needs at least 3 characters. `%` and `_` are searched as they are, so
-  `LP_25` and `2,5%` are found; `[`, `]` and `^` are left out of the text.
+  the client's base. As a tool, a search needs at least 3 characters, so `LG` alone is refused. `%` and `_` are
+  searched as they are, so `LP_25` and `2,5%` are found; `[`, `]` and `^` are left out of the text.
+- **A word matches only as it is written in 1C.** `televizor LG` does not find `Телевизор LG`, and `telefon` does
+  not find `Смартфон`. On a catalog with Romanian and Russian names, tell the agent in the tool description to
+  search again in the other language, or with the brand or model alone. The example's tool description does.
+- **Folders and items marked for deletion** are never found.
 - **Results** come in name order. `more: true` means more items match than the limit: ask for a narrower search.
   A normal workflow gets each name as 1C stores it. Only an AI agent gets it cleaned and cut.
 - On a catalog with numeric codes, the code is left out of the search, and choosing Code alone is an error.
@@ -249,10 +285,45 @@ real model: try it with a test bot before you hand it to a client.
   the price-type dimension `ВидЦен`, and its warehouse dimension may be `СтруктурнаяЕдиница`. Accounting stock uses
   one subconto number for every stock account (211, 216, 217): check the item sits in the same one.
 
+## Reading records
+
+- **Table rows:** choose them under Tabular Sections on Get, Get Many or Search. Each row has the `Ref_Key` of its
+  record. A tabular section cannot be read as an object of its own, and an AI tool gets no rows.
+- **A reference comes as its key,** such as `Контрагент_Key`. For the name, read the referenced record with a
+  second Get. 1C's `____Presentation` fields cannot be chosen.
+- **Order:** without a Sort, 1C returned a catalog by name with its folders first, and documents by date, on the
+  test bases. Search always has this order. Add a Sort when the order matters.
+- **Left out by default:** Get Many and Search leave out records marked for deletion, unless Include Marked for
+  Deletion is on. Search also leaves out catalog folders, unless Include Folders is on. Get returns the record
+  whatever its mark.
+- **Not Equals leaves out records where the field has no value.** A catalog folder has none in the fields that
+  only items have, so `Артикул` Not Equals `X` returns no folder.
+- **Filters compare text as 1C stores it.** On the test bases letter case was ignored and diacritics were not:
+  Equals with `ș` does not find a name stored with the old `ş`. Search with Ignore Diacritics finds both. A text
+  value has at most 1,000 characters, 200 as a tool.
+- **Search** takes 2 to 100 characters, 3 or more as a tool, and the first four words. A word of one character is
+  dropped. Every word must be in one of the search fields. `%` and `_` are searched as they are, also in Contains
+  and Starts With; `[`, `]` and `^` are left out.
+- **Nothing found means no item,** so the workflow stops at the node. When the next step must run anyway, turn on
+  Always Output Data in the node's settings.
+
 ## Registers
 
+- **Results carry keys, not names:** `Номенклатура_Key`, `Склад_Key`. Read the names from the catalog with Record >
+  Get Many and join them in a Code node. Turn on Include Marked for Deletion for that read: a register still has
+  rows for an item marked for deletion.
+- **Totals are named after the resource.** Get Balance returns `<resource>Balance`, such as `ВНаличииBalance`. Get
+  Turnovers returns `<resource>Turnover`, and for a register of balances also `<resource>Receipt` and
+  `<resource>Expense`. Get Balance and Turnovers adds `<resource>OpeningBalance` and `<resource>ClosingBalance`.
+  The node's Fields list shows the names for the chosen register and operation.
+- **Dimensions** group the totals; with none chosen, 1C groups by all of them. Fields only picks columns.
+- **A zero total gives no row.** Get Balance returns nothing for a sold-out item, and Get Latest Values nothing for
+  an item with no price. Get Balance and Turnovers still lists an item that moved in the period.
 - **Period:** for Get Latest Values and Get Balance, empty means now, in the workflow's time zone. For Get First
-  Values, empty means the first values ever recorded.
+  Values, empty means the first values ever recorded. A balance at a moment leaves out the movements of that very
+  second; latest values and turnovers include theirs. A date without a time means the whole day: Get Balance and
+  Get Latest Values answer as of its end, Get First Values from its start, Start Period begins at 00:00:00 and End
+  Period ends at 23:59:59.
 - **Balances, turnovers and slices** return at most Limit rows unless Return All is on. Return All keeps up to
   100,000 rows; above that, the node asks for a condition. When Limit cuts rows, the last item has
   `truncated: true`. 1C computes the whole table before the node cuts it, so narrow it with Conditions.
@@ -279,17 +350,32 @@ real model: try it with a test bot before you hand it to a client.
   If 1C stores the record under a key of its own, the node warns in `_warnings`: on that base the Idempotency Key
   cannot prevent duplicates.
 - After "Delete marked objects" in 1C, a re-run with the same key creates the record again.
-- **A new document needs a Date** in Data, such as `2026-11-24T10:15:00` in the 1C server's time. 1C does not date
-  a document itself, and the node refuses one without a date before it sends anything.
+- **A new document needs a Date** in Data, such as `2026-11-24T10:15:00`: the 1C server's time, with no time zone.
+  1C does not date a document itself, and the node refuses one without a date before it sends anything.
 - 1C may cut long text or round a number without an error. The node compares what 1C stored with what it sent, in
   the record and in each table row, and lists every difference in `_warnings`. A field name that 1C does not know
   is refused before sending, also in a table row: 1C itself would drop it without a word.
-- **Table rows:** read them with Tabular Sections on Get, Get Many or Search. Each row has the `Ref_Key` of its
-  record. In Data, a tabular section is a list of rows and replaces all rows of that section.
+- **1C runs no fill checks over OData.** Its access rights and its handlers do run. On the test bases a reference
+  to a record that does not exist and a negative quantity were stored as sent, with no warning. Check required
+  fields and references in the workflow.
+- **Table rows:** in Data, a tabular section is a list of rows and replaces all rows of that section. The node
+  numbers the rows itself.
 - **Posted documents:** Update refuses a posted document. Run Unpost, Update, then Post: nothing posts it again
-  for you. Posted and DeletionMark cannot be set in Data; use Post, Unpost and Set Deletion Mark.
-- **Search** on Record returns a catalog by name and documents by date, 1C's own order. `%` and `_` in the text are
-  searched as they are, in Search and in Contains and Starts With.
+  for you, and 1C itself would change the document and leave its register movements as they were. Posted and
+  DeletionMark cannot be set in Data; use Post, Unpost and Set Deletion Mark. 1C would take `Posted: true` and
+  mark the document as posted without posting it.
+- **A refused posting often has no reason.** Post fails with "1C refused the operation.", and the document stays
+  saved and unposted. The description holds what 1C sent. With the usual 1C code for a refusal that is only "Не
+  удалось провести" and the document's name. The reason arrives only when the 1C code raises an exception, after the
+  handler's name and line. Whether posting checks stock at all is up to the configuration: on a test base a sale
+  dated in the past was posted and left a negative balance.
+- **Post, Unpost and Set Deletion Mark can be repeated.** A record already in the wanted state comes back with
+  `_changed: false`, and nothing is written.
+- **Expected Data Version is checked by the node,** just before it writes. 1C 8.3.27 ignores the `If-Match` header
+  the node also sends, so two writers at the same moment can still overwrite each other.
+- **Nothing is deleted.** The node sends only GET, POST and PATCH to OData, never PUT or DELETE. 1C itself accepts
+  both from a user who has the right, and its DELETE removes a record at once, posted or not. Keep the right to
+  delete out of the integration user's role.
 - Numbers given as text, in filters or in Data, may have at most 15 significant digits. Longer ones are refused
   instead of rounded.
 - Operational posting needs a document dated now and a configuration that allows it. 1C refuses it for a document
@@ -301,8 +387,10 @@ real model: try it with a test bot before you hand it to a client.
 - Calls a custom service of the same publication, with a read-and-write credential, because custom 1C code may change
   data even on GET. It is never offered to an AI agent.
 - **Publish the services.** The publication's `default.vrd` needs `<httpServices publishByDefault="true"/>`; without
-  that element 1C publishes no HTTP service. On a 1C that allows one session, set Reuse Sessions to Don't use on
-  each service: a service that kept its session blocked OData for about 40 seconds on the Training version.
+  that element 1C publishes no HTTP service. By 1C's administrator guide, services from extensions also need
+  `publishExtensionsByDefault="true"`, and a `<service>` line of its own counts only with `enable="true"`. On a 1C
+  that allows one session, set Reuse Sessions to Don't use on each service: a service that kept its session blocked
+  OData for about 40 seconds on the Training version.
 - **The path** is case-sensitive: `Test/echo` is not `test/echo`. Type it without a slash at the end; 1C answers
   both forms alike.
 - Each call is sent once and never retried, GET included: a 502, 503, 504, a timeout or a dropped connection fails
@@ -383,7 +471,7 @@ about 0.5 to 1 GB of RAM.
 - n8n runs the trigger's first poll when the workflow is activated. That poll records what exists and emits nothing.
 - A manual run (Execute workflow) is different: it returns the five newest documents that already exist, as new.
 - An item has Ref_Key, DataVersion, Number, Date, Posted, DeletionMark and the Fields you choose, not the whole
-  document. Read the rows of a document with Record > Get and Tabular Sections.
+  document, and `_event`: new or changed. Read the rows of a document with Record > Get and Tabular Sections.
 - The trigger finds documents by their Date. It looks back Look Back hours from the newest document date it has seen
   that has already passed, or from its first poll while it has seen none. So after n8n has been stopped, even for
   longer than Look Back, the next poll emits the documents created meanwhile. It never emits a document whose date is
@@ -464,21 +552,49 @@ about 0.5 to 1 GB of RAM.
 - **Login floods.** Failed logins from many addresses, such as a whole IPv6 /48, can lock out a 1C's first login
   after n8n restarts, for 15 minutes. So can someone behind the same NAT address who knows the exchange URL, until
   that 1C has logged in once.
-- Tested against mock 1C servers and in n8n 2.48.4, not yet against a live 1C base.
+- **Some of 1C's reasons are known by their Russian wording:** a missing right on a write or on a read by key, a
+  key that already exists, the session limit, a field 1C cannot compare or sort by. A 1C that words them
+  differently has not been seen. There a write would show as "1C refused the operation." and a read as "1C could
+  not run this query.", with 1C's text in the description. A create that loses a race for its key would fail
+  instead of returning the record. The session limit would show as "1C is unavailable right now.", and a read
+  would still be repeated.
+- The Fields list of Get Turnovers also offers Period, Recorder, LineNumber and the fields that end in Period. 1C
+  returns none of them in a turnover row, so a chosen one is simply missing from the result.
+- The real 1C in the tests is the Training version: a file base behind Apache, one session, empty passwords,
+  Russian messages. A licensed 1C, a client/server base and IIS have not been run. See How it was tested.
 
 ## How it was tested
 
-- **Unit tests:** 535 tests with Node's test runner against mock 1C OData and exchange servers built from
-  1C's documentation. Every fixed bug has a test that fails without the fix. CI runs them on every push.
+- **Unit tests:** 571 tests with Node's test runner against a simulated 1C OData server and a mock exchange
+  server. The simulator was built from 1C's documentation, then corrected where the real 1C answered differently
+  and the node depends on the answer. Every fixed bug has a test that fails without the fix. CI runs them on every
+  push.
+- **A real 1C:** 106 tests run the nodes against 1C:Enterprise 8.3.27.1688, the free Training version, on Linux in
+  Docker: file bases behind Apache 2.4, with Russian messages. They use the fake n8n context of the unit tests,
+  not n8n itself. There are two bases. `trade` is a twin of the simulator's base with Russian names: catalogs
+  with folders, orders and sales that post, stock, prices, an accounting register, HTTP services, four users.
+  `sales` is 1C's own English example "Sales Invoice Document", with a price register, an enumeration and a
+  constant added. The tests cover the metadata and the editor's lists, every Record and Register operation, the
+  product check in all three parameter styles, AI tool mode, HTTP Service, the polling trigger, a read-only and a
+  restricted user, and two executions at the same moment. One test is marked todo: reading `____Presentation`
+  fields.
+- **What the Training version cannot show:** it has no passwords (every user's is empty, and any other gets HTTP
+  400), one session per base, at most 2,000 records in a catalog or a document type and 1,000 rows in a table, and
+  no client/server mode.
+- **Tested only without a real 1C:** a wrong password (401); a pool of sessions and its 406; Return All above 2,000
+  records; the trigger's batches of 10,000 and its limit of 20,000 documents; IIS and its limits; TLS, Cloudflare
+  Access, proxies and n8n's SSRF block; the 30-second limit of a tool read; and the whole Exchange Trigger, because
+  neither base has an exchange with a website.
 - **Mutation tests:** faults put into the code on purpose, one at a time. The tests catch every one in the last
   round, which covered the tool time limit, the exchange login lock, the upload read and the personal-data check.
-- **End-to-end:** in n8n 2.48.4 in Docker. The test installs the packed file, imports credentials and workflows,
-  tests the credentials over n8n's API, runs reads and a create, the MCP Server Trigger, an AI Agent on a mock model,
-  a CommerceML exchange, the polling trigger, a 1C that sends its answer a byte at a time (the tool read stops with
-  TIMEOUT after 30 seconds), and the Telegram example against mock Telegram, model and 1C servers, also when the
-  model returns nothing or fails.
-- **Not yet tested:** a live 1C base, a real exchange from 1C, the Telegram example with a real bot and model, and
-  n8n versions other than 2.48.4.
+- **End-to-end:** in n8n 2.48.4 in Docker, against the simulator. The test installs the packed file, imports
+  credentials and workflows, tests the credentials over n8n's API, runs reads and a create, the MCP Server Trigger,
+  an AI Agent on a mock model, a CommerceML exchange, the polling trigger, a 1C that sends its answer a byte at a
+  time (the tool read stops with TIMEOUT after 30 seconds), and the Telegram example against mock Telegram, model
+  and 1C servers, also when the model returns nothing or fails.
+- **Not yet tested:** a licensed 1C, a client/server base, 1C's lock after failed logins, record-level
+  restrictions, 1C messages in a language other than Russian, a real 1C called from n8n itself, a real exchange
+  from 1C, the Telegram example with a real bot and model, and n8n versions other than 2.48.4.
 
 ## Development
 
@@ -499,3 +615,43 @@ npm run test:e2e
 ```
 
 The end-to-end test needs Docker and the local image `n8nio/n8n:2.48.4`.
+
+### The tests against a real 1C
+
+```bash
+npm run test:real
+```
+
+It runs the two files in `test/real/` one after another, because the Training version serves one request at a
+time. Each file rebuilds its base before and after, so the whole run takes about 2 minutes. It needs Docker, curl,
+python3 and the container `onec-real`. Nothing else may call the two bases meanwhile. To set the container up:
+
+1. Get the installer of the Training version, `setup-training-8.3.27.1688-x86_64.run`, from 1c-dn.com with your own
+   account, and from the same site 1C's example "Sales Invoice Document", a `.dt` file. Keep both, and the image,
+   out of this repository: 1C's licence does not allow passing the platform on.
+2. Build the image. It is x86_64 only:
+
+   ```bash
+   docker build --platform linux/amd64 --build-context installer=/folder/with/the/installer -t onec-training:8.3.27.1688 test/real-1c
+   ```
+
+3. Put the helper and the example where the container finds them. `.real-1c/` is ignored by git:
+
+   ```bash
+   mkdir -p .real-1c/data/bin .real-1c/data/examples && cp test/real-1c/onec.sh .real-1c/data/bin/ && cp /path/to/the/example.dt .real-1c/data/examples/sales-invoice.dt
+   ```
+
+4. Start the container. Keep the port on 127.0.0.1: this 1C has no passwords.
+
+   ```bash
+   docker run -d --name onec-real --platform linux/amd64 -p 127.0.0.1:18080:80 -v onec-bases:/bases -v "$PWD/.real-1c/data:/data" onec-training:8.3.27.1688 bash -c "grep -q '^ServerName' /etc/apache2/apache2.conf || echo 'ServerName localhost' >> /etc/apache2/apache2.conf; apache2ctl start; exec sleep infinity"
+   ```
+
+5. Build the two bases, 13 and 20 seconds, then run the tests:
+
+   ```bash
+   test/real-1c/trade/build.sh && test/real-1c/sales/build.sh
+   ```
+
+With the full platform in place of the Training version, the program names and paths in `Dockerfile` and
+`onec.sh` differ (`1cv8`, `webinst`, `/opt/1cv8`) and 1C needs a licence. That set-up has not been tried.

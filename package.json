@@ -18,7 +18,8 @@
 		"lint:fix": "n8n-node lint --fix",
 		"dev": "n8n-node dev",
 		"test": "tsc -p tsconfig.test.json && node --test \".test-dist/test/unit/**/*.test.js\"",
-		"test:e2e": "bash test/e2e/run.sh"
+		"test:e2e": "bash test/e2e/run.sh",
+		"test:real": "tsc -p tsconfig.test.json && ONEC_REAL_URL=http://127.0.0.1:18080 node --test --test-concurrency=1 \".test-dist/test/real/*.test.js\""
 	},
 	"files": [
 		"dist",
