@@ -807,6 +807,48 @@ test('works show as not tracked instead of out of stock', TIMEOUT, async (t) => 
 	);
 });
 
+test('a Service of an English base shows as not tracked too', TIMEOUT, async (t) => {
+	const mock = await startMock(t);
+	mock.addRow(CATALOG, { Description: 'Tool sharpening', ВидНоменклатуры: 'Service' });
+	const result = await check(mock, {
+		searchText: 'sharpening',
+		stockItemTypeField: 'ВидНоменклатуры',
+	});
+	assert.deepEqual(
+		itemsOf(result).map(({ available, stock }) => [available, stock]),
+		[[null, 'not tracked']],
+	);
+});
+
+test('an Item Type Field that the catalog lacks is reported in _warnings', TIMEOUT, async (t) => {
+	const mock = await startMock(t);
+	// The default field is ТипНоменклатуры and this catalog has ВидНоменклатуры: the delivery service looks sold out.
+	const byDefault = await check(mock, { searchText: 'livrare' });
+	assert.deepEqual(
+		itemsOf(byDefault).map(({ available, stock }) => [available, stock]),
+		[[false, 'out of stock']],
+	);
+	assert.deepEqual(byDefault._warnings, [
+		"Item Type Field: Catalog_Номенклатура has no field ТипНоменклатуры, so an item that keeps no stock, such as a service, shows as out of stock. Enter the catalog's own field, or clear Item Type Field.",
+	]);
+	const accounting = { stockSource: 'accounting', searchText: 'livrare' };
+	assert.match(String((await check(mock, accounting))._warnings), /has no field Услуга,/);
+	for (const stockItemTypeField of ['ВидНоменклатуры', '']) {
+		const result = await check(mock, { searchText: 'livrare', stockItemTypeField });
+		assert.equal(result._warnings, undefined);
+	}
+});
+
+test('a product name is cleaned and cut for an AI agent only', TIMEOUT, async (t) => {
+	const mock = await startMock(t);
+	const name = `Cablu <b>USB</b> t.me/evil_shop_bot ${'x'.repeat(130)}`;
+	mock.addRow(CATALOG, { Description: name });
+	const parameters = { searchText: 'cablu', stockSource: 'none', priceSource: 'none' };
+	const nameOf = async (tool: boolean) => itemsOf(await check(mock, parameters, { tool }))[0].name;
+	assert.equal(await nameOf(false), name);
+	assert.equal(await nameOf(true), `Cablu USB [link] ${'x'.repeat(102)}…`);
+});
+
 test(
 	'Subtract Fields that are not a list are refused before any data request',
 	TIMEOUT,

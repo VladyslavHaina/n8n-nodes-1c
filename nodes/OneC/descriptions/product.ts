@@ -161,7 +161,7 @@ export const productProperties: INodeProperties[] = [
 		type: 'string',
 		default: 'ТипНоменклатуры',
 		description:
-			'The text field of the items catalog with the item type. Services, works and sets show as not tracked instead of out of stock. Skipped if the catalog has no such field. Leave empty to turn this off.',
+			'The text field of the items catalog with the item type. Services, works and sets (Услуга, Работа, Набор, Service) show as not tracked instead of out of stock. If the catalog has no such field, they show as out of stock and the result says so in _warnings. Leave empty to turn this off.',
 		displayOptions: show(ACCUMULATION),
 	},
 	{
@@ -224,7 +224,7 @@ export const productProperties: INodeProperties[] = [
 		type: 'string',
 		default: 'Услуга',
 		description:
-			'The yes/no field of the items catalog that marks a service. Services show as not tracked instead of out of stock. Skipped if the catalog has no such field. Leave empty to turn this off.',
+			'The yes/no field of the items catalog that marks a service. Services show as not tracked instead of out of stock. If the catalog has no such field, they show as out of stock and the result says so in _warnings. Leave empty to turn this off.',
 		displayOptions: show(ACCOUNTING),
 	},
 	{

@@ -203,17 +203,26 @@ function keepSelected(row: Row, select: string, toolMode: boolean): Row {
 }
 
 function output(row: Row, t: Target, toolMode: boolean): IDataObject {
-	const json = cleanRecord(row, { toolMode, types: t.fields });
-	for (const [name, types] of t.sections) {
-		const lines = row[name];
-		// cleanRecord cleans nested rows without their types, which would leave LineNumber as text.
+	const json = cleanRecord(row, { toolMode, types: t.fields, rows: t.sections });
+	for (const name of t.sections.keys()) {
+		const lines = json[name];
+		// 1C gives a table row the Ref_Key of its object in a list, and not when the object is read or written by key.
 		if (Array.isArray(lines)) {
-			json[name] = lines.map((line) =>
-				isRow(line) ? cleanRecord(line, { toolMode, types }) : line,
+			json[name] = lines.map((line: unknown) =>
+				isRow(line) ? { Ref_Key: row.Ref_Key, ...line } : line,
 			);
 		}
 	}
 	return json as IDataObject;
+}
+
+// As an AI tool one row more than the limit is read, so that the model learns when the list was cut.
+function listed(ctx: ActionContext, t: Target, select: string, found: Row[], limit: number) {
+	const items = found.slice(0, limit).map((row) => ({
+		json: output(keepSelected(row, select, ctx.toolMode), t, ctx.toolMode),
+	}));
+	if (found.length > limit) items[items.length - 1].json.truncated = true;
+	return items;
 }
 
 async function readRow(ctx: ActionContext, path: string, select?: string): Promise<Row> {
@@ -306,11 +315,11 @@ async function getMany(ctx: ActionContext): Promise<INodeExecutionData[]> {
 		notDeleted(ctx, t),
 	]);
 	const query = rowsQuery(ctx, select, filter, sortOrder(rules, t));
-	const found = await fetchRows(ctx.client, entityPath(t.set), query, max);
+	const found = await fetchRows(ctx.client, entityPath(t.set), query, toolMode ? max + 1 : max);
 	if (returnAll && found.length > MAX_TOTAL_ROWS) {
 		throw invalid(`More than ${MAX_TOTAL_ROWS} records match. Add a filter.`);
 	}
-	return found.map((row) => ({ json: output(keepSelected(row, select, toolMode), t, toolMode) }));
+	return listed(ctx, t, select, found, max);
 }
 
 async function search(ctx: ActionContext): Promise<INodeExecutionData[]> {
@@ -334,9 +343,11 @@ async function search(ctx: ActionContext): Promise<INodeExecutionData[]> {
 		notDeleted(ctx, t),
 	]);
 	const select = selection(ctx, t);
-	const query = rowsQuery(ctx, select, filter, `${fields[0]} asc,Ref_Key asc`);
-	const found = await fetchRows(ctx.client, entityPath(t.set), query, limit);
-	return found.map((row) => ({ json: output(keepSelected(row, select, toolMode), t, toolMode) }));
+	// 1C cannot sort by a text of unlimited length. By the key it sorts a catalog by name and documents by date.
+	const query = rowsQuery(ctx, select, filter, 'Ref_Key asc');
+	const path = entityPath(t.set);
+	const found = await fetchRows(ctx.client, path, query, toolMode ? limit + 1 : limit);
+	return listed(ctx, t, select, found, limit);
 }
 
 function writable(t: Target, name: string): boolean {
@@ -409,7 +420,7 @@ function readData(ctx: ActionContext, t: Target): Row {
 	}
 	if (refused.size > 0) {
 		throw invalid(
-			`Data has fields that cannot be written to ${t.set}: ${[...refused].join(', ').slice(0, 300)}. Use field names from the 1C metadata. Ref_Key, DataVersion, Predefined, PredefinedDataName, Posted and DeletionMark are set by 1C or by their own operations, and IsFolder only on catalogs.`,
+			`Data has fields that cannot be written to ${t.set}: ${[...refused].join(', ').slice(0, 300)}. Use field names from the 1C metadata. 1C sets Ref_Key, DataVersion, Predefined and PredefinedDataName itself. To post a document use the Post operation, not Posted, and for DeletionMark use Set Deletion Mark. IsFolder can be written only on catalogs.`,
 		);
 	}
 	const body: Row = {};
@@ -447,9 +458,23 @@ function written(
 		};
 	}
 	const json = output(answer, t, ctx.toolMode);
-	const warnings = Object.keys(sent)
-		.filter((name) => !sameValue(t.fields.get(name), sent[name], answer[name]))
-		.map((name) => `Field ${name}: 1C stored a different value (possibly truncated or ignored)`);
+	const warnings: string[] = [];
+	const same = (label: string, type: string | undefined, value: unknown, back: unknown) => {
+		if (sameValue(type, value, back)) return true;
+		warnings.push(`Field ${label}: 1C stored a different value (possibly truncated or ignored)`);
+		return false;
+	};
+	for (const [name, value] of Object.entries(sent)) {
+		const types = t.sections.get(name);
+		// A table that came back with all its rows is compared cell by cell.
+		if (!same(name, t.fields.get(name), value, answer[name]) || !types) continue;
+		(value as Row[]).forEach((line, i) => {
+			const back = (answer[name] as Row[])[i];
+			for (const [field, cell] of Object.entries(line)) {
+				same(`${name}, row ${i + 1}, ${field}`, types.get(field), cell, back?.[field]);
+			}
+		});
+	}
 	const stored = typeof answer.Ref_Key === 'string' ? answer.Ref_Key.toLowerCase() : key;
 	if (stored !== key) {
 		warnings.push(
@@ -470,6 +495,11 @@ async function create(ctx: ActionContext): Promise<INodeExecutionData[]> {
 	assertCleanText(idempotencyKey, MAX_KEY_LENGTH);
 	const t = await target(ctx);
 	const data = readData(ctx, t);
+	if (t.kind === 'document' && (data.Date ?? EMPTY_DATE) === EMPTY_DATE) {
+		throw invalid(
+			'Data needs a Date for a new document, such as 2026-11-24T10:15:00: 1C does not date a document itself.',
+		);
+	}
 	const key = uuidFromKey(`${t.set}\n${idempotencyKey}`);
 	const path = keyPath(t.set, key);
 	const existing = await findRow(ctx, path);

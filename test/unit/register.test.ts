@@ -523,11 +523,22 @@ test('a parameter the virtual table lacks is refused before any request', TIMEOU
 });
 
 test('a register without the virtual table is NOT_SUPPORTED', TIMEOUT, async (t) => {
-	const { ctx } = await setup(t, { register: 'InformationRegister_Штрихкоды' });
+	const { mock, ctx } = await setup(t, { register: 'InformationRegister_Штрихкоды' });
 	await assert.rejects(
-		runRegister(ctx, 'sliceLast'),
-		code('NOT_SUPPORTED', /This register has no SliceLast table/),
+		runRegister(ctx, 'balance'),
+		code('NOT_SUPPORTED', /This register has no Balance table/),
 	);
+	// 1C declares the slices on every information register, and has them only on one with periods.
+	for (const [operation, name] of [
+		['sliceLast', 'SliceLast'],
+		['sliceFirst', 'SliceFirst'],
+	]) {
+		await assert.rejects(
+			runRegister(ctx, operation),
+			code('NOT_SUPPORTED', new RegExp(`This register has no ${name} table`)),
+		);
+	}
+	assert.equal(dataRequests(mock).length, 0);
 });
 
 test('virtualTable sends only the arguments its function declares', TIMEOUT, async (t) => {
@@ -696,10 +707,21 @@ test(
 		);
 		await runRegister(ctx, 'getRecords');
 		const [request] = calls(mock, `${STOCK}_RecordType`);
-		assert.equal(param(request, '$top'), String(TOOL_MAX_LIMIT));
+		// One row more than the limit shows whether the list was cut.
+		assert.equal(param(request, '$top'), String(TOOL_MAX_LIMIT + 1));
 		assert.equal(param(request, 'allowedOnly'), 'true');
 	},
 );
+
+test('tool mode getRecords says when more records match than the limit', TIMEOUT, async (t) => {
+	const parameters = { register: STOCK, fields: ['ВНаличии'], limit: 2 };
+	const marks = async (tool: boolean) => {
+		const { ctx } = await setup(t, parameters, { tool });
+		return (await runRegister(ctx, 'getRecords')).map((item) => item.json.truncated);
+	};
+	assert.deepEqual(await marks(true), [undefined, true]);
+	assert.deepEqual(await marks(false), [undefined, undefined]);
+});
 
 test('the virtual-table Limit hides while Return All is on', () => {
 	const limit = registerProperties.find(

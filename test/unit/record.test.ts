@@ -120,6 +120,23 @@ test(
 	},
 );
 
+test("a table row has its record's Ref_Key, also where 1C leaves it out", T, async (t) => {
+	const mock = await start(t);
+	const lines = { entitySet: ORDERS, tabularSections: ['Товары'] };
+	// 1C sends the rows of a list with Ref_Key, and those of a record read or written by key without.
+	const keysOf = (orders: IDataObject[]) =>
+		orders.map((order) => [order.Ref_Key, (order.Товары as IDataObject[])[0].Ref_Key]);
+	const listed = await run(mock, 'getMany', { ...lines, limit: 1 });
+	assert.deepEqual(keysOf(listed), [[IDS.orderDraft, IDS.orderDraft]]);
+	const read = await run(mock, 'get', { ...lines, key: IDS.orderDraft });
+	assert.deepEqual(keysOf(read), [[IDS.orderDraft, IDS.orderDraft]]);
+	const row = { Номенклатура_Key: IDS.adidas, Количество: 1, Цена: 1299, Сумма: 1299 };
+	const data = { Date: '2026-11-24T10:00:00', Товары: [row] };
+	const created = await run(mock, 'create', { entitySet: ORDERS, idempotencyKey: 'rows-1', data });
+	const key = uuidFromKey(`${ORDERS}\nrows-1`);
+	assert.deepEqual(keysOf(created), [[key, key]]);
+});
+
 test(
 	'get refuses a key that is not a GUID before any request; a missing record is NOT_FOUND',
 	T,
@@ -298,7 +315,7 @@ test('search finds every word in any order', T, async (t) => {
 		rows.map((row) => row.Ref_Key),
 		[IDS.samsung],
 	);
-	assert.equal(param(dataLog(mock)[0], '$orderby'), 'Description asc,Ref_Key asc');
+	assert.equal(param(dataLog(mock)[0], '$orderby'), 'Ref_Key asc');
 });
 
 test('search fields must be text fields of the object', T, async (t) => {
@@ -311,6 +328,33 @@ test('search fields must be text fields of the object', T, async (t) => {
 		(await search(['Артикул', 'Description'])).map((row) => row.Code),
 		['000000011'],
 	);
+});
+
+test(
+	'search and Contains find a text with % or _ inside, and neither is a wildcard',
+	T,
+	async (t) => {
+		const mock = await start(t);
+		mock.addRow(ITEMS, { Description: 'Lapte 2,5% 1 L', Артикул: 'LP_25' });
+		const names = (rows: IDataObject[]) => rows.map((row) => row.Description);
+		const search = async (searchText: string) =>
+			names(await run(mock, 'search', { entitySet: ITEMS, searchText, searchFields: ['Артикул'] }));
+		assert.deepEqual(await search('LP_25'), ['Lapte 2,5% 1 L']);
+		assert.deepEqual(await search('LP_2_'), []);
+		const contains = async (value: string) => {
+			const filters = { conditions: [{ field: 'Description', operator: 'contains', value }] };
+			return names(await run(mock, 'getMany', { entitySet: ITEMS, filters }));
+		};
+		assert.deepEqual(await contains('5% 1'), ['Lapte 2,5% 1 L']);
+		assert.deepEqual(await contains('La%1 L'), []);
+	},
+);
+
+test('search finds text in a field of unlimited length, which 1C cannot sort by', T, async (t) => {
+	const mock = await start(t);
+	const parameters = { searchText: 'site 1042', searchFields: ['Комментарий'], fields: ['Number'] };
+	const rows = await run(mock, 'search', { entitySet: ORDERS, ...parameters });
+	assert.deepEqual(rows, [{ Ref_Key: IDS.orderDraft, Number: 'ЗК00-000001' }]);
 });
 
 test('search leaves out folders and records marked for deletion unless asked', T, async (t) => {
@@ -346,7 +390,8 @@ test(
 		assert.deepEqual(Object.keys(orders[0]), ['Ref_Key', 'Number', 'Date', 'Posted']);
 		const read = dataLog(mock)[0];
 		assert.equal(param(read, '$select'), 'Ref_Key,Number,Date,Posted');
-		assert.equal(param(read, '$top'), String(TOOL_MAX_LIMIT));
+		// One row more than the limit shows whether the list was cut.
+		assert.equal(param(read, '$top'), String(TOOL_MAX_LIMIT + 1));
 		assert.equal(param(read, 'allowedOnly'), 'true');
 
 		mock.log.length = 0;
@@ -360,10 +405,27 @@ test(
 			items.map((row) => Object.keys(row)),
 			[['Ref_Key', 'Description', 'Code']],
 		);
-		assert.equal(param(dataLog(mock)[0], '$top'), String(TOOL_DEFAULT_LIMIT));
+		assert.equal(param(dataLog(mock)[0], '$top'), String(TOOL_DEFAULT_LIMIT + 1));
 		assert.equal(param(dataLog(mock)[0], 'allowedOnly'), 'true');
 	},
 );
+
+test('as an AI tool, Get Many and Search say when more records match the limit', T, async (t) => {
+	const mock = await start(t);
+	const marks = async (operation: string, parameters: IDataObject, nodeType?: 'oneCTool') =>
+		(await run(mock, operation, { entitySet: ITEMS, ...parameters }, nodeType)).map(
+			(row) => row.truncated,
+		);
+	// The catalog has more than ten items and two that match "смартфон".
+	assert.deepEqual(await marks('getMany', { limit: 2 }, 'oneCTool'), [undefined, true]);
+	assert.deepEqual(await marks('search', { searchText: 'смартфон', limit: 1 }, 'oneCTool'), [true]);
+	assert.deepEqual(await marks('search', { searchText: 'смартфон', limit: 2 }, 'oneCTool'), [
+		undefined,
+		undefined,
+	]);
+	// A normal workflow has Return All for that, and gets the rows as they are.
+	assert.deepEqual(await marks('getMany', { limit: 2 }), [undefined, undefined]);
+});
 
 test(
 	'an AI tool gets only Ref_Key and the selected fields, even when 1C sends more',
@@ -393,7 +455,8 @@ test(
 			await widened('get', { entitySet: ITEMS, key: IDS.samsung, fields: ['Description'] }),
 			[['Ref_Key', 'Description']],
 		);
-		assert.deepEqual(await widened('getMany', { entitySet: ORDERS, limit: 1 }), [
+		assert.deepEqual(await widened('getMany', { entitySet: ORDERS, limit: 2 }), [
+			['Ref_Key', 'Number', 'Date', 'Posted'],
 			['Ref_Key', 'Number', 'Date', 'Posted'],
 		]);
 		assert.deepEqual(
@@ -461,7 +524,7 @@ test(
 		);
 		await assert.rejects(
 			create(ORDERS, { Posted: true, DeletionMark: false, DataVersion: 'x' }),
-			fails('INVALID_INPUT', /Posted, DeletionMark, DataVersion\./),
+			fails('INVALID_INPUT', /Posted, DeletionMark, DataVersion\..* use the Post operation/),
 		);
 		await assert.rejects(
 			create(ORDERS, { СуммаДокумента: '12,5' }),
@@ -501,6 +564,18 @@ test(
 		assert.equal(dataLog(mock).length, 0);
 	},
 );
+
+test('create refuses a document without a Date before any request', T, async (t) => {
+	const mock = await start(t);
+	// 1C dates nothing itself: it answers 500 with code -1 to a document without a date.
+	for (const data of [{ Комментарий: 'fără dată' }, { Date: '' }, { Date: null }]) {
+		await assert.rejects(
+			run(mock, 'create', { entitySet: ORDERS, idempotencyKey: 'no-date', data }),
+			fails('INVALID_INPUT', /^Data needs a Date for a new document, such as 2026-11-24T10:15:00/),
+		);
+	}
+	assert.equal(dataLog(mock).length, 0);
+});
 
 test('create without an idempotency key is refused before any request', T, async (t) => {
 	const mock = await start(t);
@@ -623,6 +698,21 @@ test('create and update warn when 1C cuts or ignores a value', T, async (t) => {
 	});
 	assert.equal(item.Комментарий, 'Nou');
 	assert.deepEqual(item._warnings, [`Field IsFolder: 1C ${CHANGED}`]);
+});
+
+test('a number that 1C rounds in a table row is reported in _warnings too', T, async (t) => {
+	const mock = await start(t);
+	const row = { Номенклатура_Key: IDS.adidas, Количество: 2.5556, Цена: 1299, Сумма: 3320 };
+	const data = { Date: '2026-11-24T10:00:00', СуммаДокумента: 1.239, Товары: [row, row] };
+	const [order] = await run(mock, 'create', { entitySet: ORDERS, idempotencyKey: 'round', data });
+	// 1C keeps two decimal places of the amount and three of a quantity.
+	assert.equal(order.СуммаДокумента, 1.24);
+	assert.equal((order.Товары as IDataObject[])[1].Количество, 2.556);
+	assert.deepEqual(order._warnings, [
+		`Field СуммаДокумента: 1C ${CHANGED}`,
+		`Field Товары, row 1, Количество: 1C ${CHANGED}`,
+		`Field Товары, row 2, Количество: 1C ${CHANGED}`,
+	]);
 });
 
 test(

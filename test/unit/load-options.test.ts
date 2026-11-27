@@ -178,6 +178,12 @@ test('getDimensions lists the dimensions with their types', T, async (t) => {
 	]);
 });
 
+test('getDimensions lists none for accounting turnovers', T, async (t) => {
+	// The turnover table names the account, the corresponding account and their analytics; none is a dimension.
+	const parameters = { register: 'AccountingRegister_Хозрасчетный', operation: 'turnovers' };
+	assert.deepEqual(await list(await start(t), 'getDimensions', parameters), []);
+});
+
 test(
 	'getBalanceFields and getAccountingBalanceFields list the Balance table fields',
 	T,

@@ -11,7 +11,13 @@ import { MANUAL_SAMPLE, PAGE_SIZE, POLL_MAX_ROWS, SEEN_MAX } from '../shared/con
 import { OneCError, oneCError, PUBLISH_HINT, toNodeError } from '../shared/odata/errors';
 import { andAll } from '../shared/odata/filter';
 import { dateTimeLiteral, nowLocal } from '../shared/odata/literals';
-import { entityTypeOf, getModel, isTabularSection, setKind } from '../shared/odata/metadata';
+import {
+	entityTypeOf,
+	getModel,
+	isTabularSection,
+	setKind,
+	tabularSections,
+} from '../shared/odata/metadata';
 import type { ODataModel } from '../shared/odata/metadata';
 import { fetchRows } from '../shared/odata/paging';
 import { entityPath, selectList } from '../shared/odata/url';
@@ -41,6 +47,8 @@ interface Settings {
 	path: string;
 	select: string;
 	types: Map<string, string>;
+	/** The field types of each tabular section's rows, for a section named in Fields. */
+	rows: Map<string, Map<string, string>>;
 	onlyPosted: boolean;
 	emitChanges: boolean;
 	lookBackHours: number;
@@ -89,6 +97,12 @@ function readSettings(fn: IPollFunctions, model: ODataModel): Settings | OneCErr
 		path,
 		select: selectList([...ALWAYS_FIELDS.filter((name) => types.has(name)), ...fields]),
 		types,
+		rows: new Map(
+			tabularSections(model, set).map((section) => [
+				section.name,
+				new Map(section.fields.map((field) => [field.name, field.type])),
+			]),
+		),
 		onlyPosted: fn.getNodeParameter('onlyPosted', false) === true,
 		emitChanges: fn.getNodeParameter('event', 'new') === 'newOrChanged',
 		lookBackHours,
@@ -157,10 +171,13 @@ async function pollDocuments(fn: IPollFunctions): Promise<INodeExecutionData[] |
 	const client: ClientContext = { fn, creds: await readCredentials(fn), toolMode: false };
 	const settings = readSettings(fn, await getModel(client));
 	if (settings instanceof OneCError) return settings;
-	const { path, select, types } = settings;
+	const { path, select, types, rows: rowTypes } = settings;
 	const posted = settings.onlyPosted ? 'Posted eq true' : undefined;
 	const toItem = (row: Record<string, unknown>, event: 'new' | 'changed'): INodeExecutionData => ({
-		json: { ...cleanRecord(row, { toolMode: false, types }), _event: event } as IDataObject,
+		json: {
+			...cleanRecord(row, { toolMode: false, types, rows: rowTypes }),
+			_event: event,
+		} as IDataObject,
 	});
 
 	if (fn.getMode() === 'manual') {
@@ -341,7 +358,7 @@ export class OneCTrigger implements INodeType {
 				typeOptions: { loadOptionsMethod: 'getFields', loadOptionsDependsOn: ['documentType'] },
 				default: [],
 				description:
-					'Fields to return. Ref_Key, DataVersion, Number, Date, Posted and DeletionMark are always included. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+					'Fields to return besides Ref_Key, DataVersion, Number, Date, Posted and DeletionMark, which always come. Empty returns those six only, not the whole document. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
 			},
 			{
 				displayName: 'Look Back (Hours)',

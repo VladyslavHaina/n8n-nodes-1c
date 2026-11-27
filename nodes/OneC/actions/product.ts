@@ -46,7 +46,7 @@ const KIND_NAMES: Partial<Record<SetKind, string>> = {
 	informationRegister: 'an information register',
 };
 // 1C keeps no stock of these item types, so a missing balance does not mean sold out.
-const UNTRACKED_TYPES = new Set(['Услуга', 'Работа', 'Набор']);
+const UNTRACKED_TYPES = new Set(['Услуга', 'Работа', 'Набор', 'Service']);
 const NOT_TRACKED = { available: null, stock: 'not tracked' };
 
 function missing(parameter: string, name: string) {
@@ -165,9 +165,10 @@ function itemTypeFieldOf(
 		: textOf(param('stockItemTypeField', 'ТипНоменклатуры'));
 	if (name === '') return undefined;
 	assertName(name);
-	if (!fields.has(name)) return undefined;
 	const [type, kind] = accounting ? ['Edm.Boolean', 'yes/no'] : ['Edm.String', 'text'];
-	if (fields.get(name) !== type) throw invalid(`Item Type Field: ${name} is not a ${kind} field.`);
+	if (fields.has(name) && fields.get(name) !== type) {
+		throw invalid(`Item Type Field: ${name} is not a ${kind} field.`);
+	}
 	return name;
 }
 
@@ -447,7 +448,8 @@ export const runProduct: ActionRunner = async (ctx) => {
 		throw invalid('Stock Source must be accumulation, accounting or none.');
 	}
 	const accounting = stockSource === 'accounting';
-	const typeField = stock ? itemTypeFieldOf(param, accounting, itemFields) : undefined;
+	const typeName = stock ? itemTypeFieldOf(param, accounting, itemFields) : undefined;
+	const typeField = typeName !== undefined && itemFields.has(typeName) ? typeName : undefined;
 	const priceSource = param('priceSource', 'sliceLast');
 	const prices = priceSource === 'sliceLast' ? latestPrices(ctx, model, param, catalog) : undefined;
 	if (prices === undefined && priceSource !== 'none') {
@@ -511,7 +513,9 @@ export const runProduct: ActionRunner = async (ctx) => {
 		const clean = cleanRecord(row, { toolMode: ctx.toolMode, types: itemFields });
 		const item: IDataObject = {
 			id: row.Ref_Key as string,
-			name: sanitizeText(textOf(clean.Description), TOOL_MAX_NAME_LENGTH),
+			name: ctx.toolMode
+				? sanitizeText(textOf(clean.Description), TOOL_MAX_NAME_LENGTH)
+				: textOf(clean.Description),
 		};
 		if (clean.Code !== undefined) item.code = clean.Code as string;
 		if (clean[ARTICLE] !== undefined) item.article = clean[ARTICLE] as string;
@@ -530,6 +534,14 @@ export const runProduct: ActionRunner = async (ctx) => {
 		items,
 		...(priceSets ? { currency } : {}),
 		asOf: new Date().toISOString(),
+		// Without the field a service cannot be told from goods that are sold out.
+		...(typeName !== typeField
+			? {
+					_warnings: [
+						`Item Type Field: ${catalog} has no field ${typeName}, so an item that keeps no stock, such as a service, shows as out of stock. Enter the catalog's own field, or clear Item Type Field.`,
+					],
+				}
+			: {}),
 	};
 	return [{ json: ctx.toolMode ? capProductOutput(result) : result }];
 };

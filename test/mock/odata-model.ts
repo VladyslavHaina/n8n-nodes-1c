@@ -10,6 +10,8 @@ export interface MockProperty {
 	target?: string;
 	/** A text of unlimited length: 1C cannot compare it or sort by it, and $metadata does not say so. */
 	unlimited?: boolean;
+	/** The decimal places 1C keeps: it rounds a longer number without an error, and $metadata does not say so. */
+	scale?: number;
 }
 
 export interface MockType {
@@ -71,7 +73,7 @@ export interface MockModel {
 export const EMPTY_GUID = '00000000-0000-0000-0000-000000000000';
 export const EMPTY_DATE = '0001-01-01T00:00:00';
 
-/** [name, type]: an Edm type, 'composite' (`X` + `X_Type`), 'unlimited' text, or the target type of a reference (`X_Key`). */
+/** [name, type]: an Edm type, 'composite' (`X` + `X_Type`), 'unlimited' text, 'number.N' (N decimal places), or the target type of a reference (`X_Key`). */
 type Spec = [string, string];
 
 const REFERENCE = /^(Catalog|Document|ChartOfAccounts)_/;
@@ -97,6 +99,8 @@ function properties(specs: Spec[]): MockProperty[] {
 			typeFields.push({ name: `${name}_Type`, type: STRING, nullable: true });
 		} else if (type === 'unlimited') {
 			list.push({ name, type: STRING, nullable: true, unlimited: true });
+		} else if (type.startsWith('number.')) {
+			list.push({ name, type: DOUBLE, nullable: true, scale: Number(type.slice(7)) });
 		} else {
 			list.push({ name, type, nullable: true });
 		}
@@ -112,7 +116,10 @@ function entity(name: string, keys: string[], specs: Spec[], openType = false): 
 }
 
 function complex(name: string, props: MockProperty[]): MockType {
-	const plain = props.map((p) => ({ name: p.name, type: p.type, nullable: true }));
+	const plain = props.map((p): MockProperty => {
+		const prop = { name: p.name, type: p.type, nullable: true };
+		return p.scale === undefined ? prop : { ...prop, scale: p.scale };
+	});
 	return { name, keys: [], properties: plain, openType: false, complex: true };
 }
 
@@ -290,7 +297,8 @@ function buildModel(): MockModel {
 			functions.push(
 				fn('Turnovers', set, turnoverParams, resultType('Turnover', outputs(['Turnover']), true)),
 			);
-		} else if (kind === 'information' && spec.periodic) {
+		} else if (kind === 'information') {
+			// Real 1C declares the slices on every information register, and answers them only on a periodic one.
 			functions.push(
 				fn('SliceLast', records, ['Condition', 'Period'], records),
 				fn('SliceFirst', records, ['Condition', 'Period'], records),
@@ -361,7 +369,7 @@ function buildModel(): MockModel {
 			['Posted', BOOL],
 			['Контрагент', 'Catalog_Контрагенты'],
 			['Склад', 'Catalog_Склады'],
-			['СуммаДокумента', DOUBLE],
+			['СуммаДокумента', 'number.2'],
 			['Комментарий', 'unlimited'],
 			['ДокументОснование', 'composite'],
 		],
@@ -370,9 +378,9 @@ function buildModel(): MockModel {
 				name: 'Товары',
 				fields: [
 					['Номенклатура', 'Catalog_Номенклатура'],
-					['Количество', DOUBLE],
-					['Цена', DOUBLE],
-					['Сумма', DOUBLE],
+					['Количество', 'number.3'],
+					['Цена', 'number.2'],
+					['Сумма', 'number.2'],
 				],
 			},
 		],
@@ -494,17 +502,42 @@ function buildModel(): MockModel {
 				),
 			]),
 		),
+		// The turnover table also names the corresponding account and its analytics, which are no dimensions.
+		complex(
+			`${accounting}_Turnover`,
+			properties([
+				...PERIODS,
+				['Recorder', 'composite'],
+				['LineNumber', INT64],
+				['Account', 'ChartOfAccounts_Хозрасчетный'],
+				['ExtDimension1', 'composite'],
+				['ExtDimension2', 'composite'],
+				['BalancedAccount', 'ChartOfAccounts_Хозрасчетный'],
+				['BalancedExtDimension1', 'composite'],
+				['BalancedExtDimension2', 'composite'],
+				...['Сумма', 'Количество'].flatMap((r) =>
+					['Turnover', 'TurnoverDr', 'TurnoverCr'].map((s): Spec => [r + s, DOUBLE]),
+				),
+			]),
+		),
 	);
 	sets.push(
 		{ name: accounting, kind: 'recordSet', register: accounting },
 		{ name: `${accounting}_RecordType`, kind: 'records', register: accounting },
 	);
+	const turnoverArgs = ['Condition', 'Dimensions', 'EndPeriod', 'ExtraDimensions', 'StartPeriod'];
 	functions.push(
 		fn(
 			'Balance',
 			accounting,
 			['AccountCondition', 'Condition', 'Dimensions', 'ExtraDimensions', 'Period'],
 			`${accounting}_Balance`,
+		),
+		fn(
+			'Turnovers',
+			accounting,
+			['AccountCondition', 'BalancedAccountCondition', 'BalancedExtraDimensions', ...turnoverArgs],
+			`${accounting}_Turnover`,
 		),
 	);
 	registers.push({

@@ -237,6 +237,27 @@ test(
 );
 
 test(
+	'a tabular section named in Fields comes with the numbers of its rows as numbers',
+	{ timeout: 20_000 },
+	async (t) => {
+		const odata = await startMockOData();
+		t.after(() => odata.close());
+		const staticData: IDataObject = {};
+		const parameters = { fields: ['Товары'] };
+		await poll(odata, { staticData, parameters });
+		const row = { Номенклатура_Key: IDS.adidas, Количество: 2, Цена: 1299, Сумма: 2598 };
+		const order = odata.addRow(SET, { Number: 'N-1', Date: '2026-11-22T12:05:00', Товары: [row] });
+
+		const result = emitted(
+			await poll(odata, { staticData, parameters, now: '2026-11-22T10:10:00Z' }),
+		);
+
+		// 1C sends LineNumber, an Int64, as text.
+		assert.deepEqual(result?.[0].Товары, [{ Ref_Key: order.Ref_Key, LineNumber: 1, ...row }]);
+	},
+);
+
+test(
 	'newOrChanged emits a document again when its DataVersion changes; new does not',
 	{ timeout: 20_000 },
 	async (t) => {

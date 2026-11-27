@@ -159,11 +159,12 @@ The credential:
   `<Nu folositi>`, is removed too. The node reads only the first 65,536 characters of each text, and the model gets
   at most 200 characters of it (120 for a product name). Tell the agent to quote prices and stock only from the tool,
   and never to repeat links, @names, e-mail addresses or phone numbers.
-- **What the model sees is trimmed:** at most 50 rows (10 products) and at most 16,000 characters. If one record alone
-  is larger, the tool returns RESPONSE_TOO_LARGE: choose fewer fields. Errors reach the model with their code and the
-  node's own message, never 1C's text. Set-up errors (sign-in, Cloudflare Access, the SSRF block, TLS, the
-  publication, a web page instead of OData, a redirect, an unreachable server) reach it only as "1C is unavailable
-  right now. Try again shortly."; the full message stays in the execution.
+- **What the model sees is trimmed:** at most 50 rows (10 products) and at most 16,000 characters. When more rows
+  match, the last row has `truncated: true` (the product check says `more: true`), so the model knows the list is not
+  whole. If one record alone is larger, the tool returns RESPONSE_TOO_LARGE: choose fewer fields. Errors reach the
+  model with their code and the node's own message, never 1C's text. Set-up errors (sign-in, Cloudflare Access, the
+  SSRF block, TLS, the publication, a web page instead of OData, a redirect, an unreachable server) reach it only as
+  "1C is unavailable right now. Try again shortly."; the full message stays in the execution.
 - **On Error set to continue keeps 1C's reason.** The failed item has `error`, the node's own message, and
   `description`, 1C's code and text when 1C gave a reason. As a tool the node never returns 1C's text. In a normal
   workflow, treat `description` as untrusted text before you show it to a customer or pass it to a model.
@@ -213,9 +214,10 @@ before you hand it to a client.
   of the item. A customer asking for one size gets the answer for the item as a whole. With Exact Quantity, the
   quantity can go below zero when more is reserved than is on hand; such an item shows as not available.
 - **Services, works and sets** show as "not tracked" (`available: null`) with their price. With an accumulation
-  register the node reads the catalog's text field `ТипНоменклатуры` (Услуга, Работа, Набор); with an accounting
-  register, the yes/no field `Услуга`. Change Item Type Field if your catalog uses another field, or leave it empty
-  to turn this off. A catalog without the field is not checked.
+  register the node reads the catalog's text field `ТипНоменклатуры` (Услуга, Работа, Набор, or Service on an
+  English base); with an accounting register, the yes/no field `Услуга`. Change Item Type Field if your catalog
+  uses another field, or leave it empty to turn this off. If the catalog has no field of that name, a service
+  shows as out of stock, and the result says so in `_warnings`.
 - **Prices** come from the price type you choose, as 1C stores them. A price set per package is a price per package.
   Currency and Prices Include VAT are labels you type; they must match the price type.
 - **Stock and prices are read as of now** in the workflow's time zone, so a price or a movement dated later is left
@@ -225,8 +227,10 @@ before you hand it to a client.
   answering from them.
 - **Search** takes the first four words. An item matches when each of them is in its name, article or code. Romanian
   letters with and without diacritics match, and so do е and ё. Letter case follows the base's database: test it on
-  the client's base. As a tool, a search needs at least 3 characters.
+  the client's base. As a tool, a search needs at least 3 characters. `%` and `_` are searched as they are, so
+  `LP_25` and `2,5%` are found; `[`, `]` and `^` are left out of the text.
 - **Results** come in name order. `more: true` means more items match than the limit: ask for a narrower search.
+  A normal workflow gets each name as 1C stores it. Only an AI agent gets it cleaned and cut.
 - On a catalog with numeric codes, the code is left out of the search, and choosing Code alone is an error.
 - The Warehouses and Price Type lists show items only, never catalog folders.
 - **Configurations differ.** Trade Management 11.5 with pricing 2.5 keeps prices in `ЦеныНоменклатуры25`. UNF calls
@@ -247,7 +251,11 @@ before you hand it to a client.
 - **Ignored parameters:** Get Latest Values stops with CONFIGURATION when 1C answers a row dated after the Period,
   and Get First Values when a row is dated before it. Get Balance, the turnovers and Get First Values with an empty
   Period cannot be checked this way: compare one result with a 1C report on every new base.
-- **Describe Object** on a register lists its virtual tables, such as SliceLast and Balance.
+- **Describe Object** on a register lists its virtual tables, such as SliceLast and Balance. A register that
+  documents write to keeps the fields of its records in `<register>_RecordType`: describe that set. The result
+  fields of a virtual table are in the node's Fields list.
+- **Get Latest Values and Get First Values** need a register with periods. 1C's metadata offers them on every
+  information register; for one without periods the node says "This register has no SliceLast table."
 
 ## Creating records safely
 
@@ -259,11 +267,21 @@ before you hand it to a client.
   If 1C stores the record under a key of its own, the node warns in `_warnings`: on that base the Idempotency Key
   cannot prevent duplicates.
 - After "Delete marked objects" in 1C, a re-run with the same key creates the record again.
-- 1C may drop unknown fields or cut long text without an error. The node reads the record back after each write and
-  lists every difference in `_warnings`.
+- **A new document needs a Date** in Data, such as `2026-11-24T10:15:00` in the 1C server's time. 1C does not date
+  a document itself, and the node refuses one without a date before it sends anything.
+- 1C may cut long text or round a number without an error. The node compares what 1C stored with what it sent, in
+  the record and in each table row, and lists every difference in `_warnings`. A field name that 1C does not know
+  is refused before sending, also in a table row: 1C itself would drop it without a word.
+- **Table rows:** read them with Tabular Sections on Get, Get Many or Search. Each row has the `Ref_Key` of its
+  record. In Data, a tabular section is a list of rows and replaces all rows of that section.
+- **Posted documents:** Update refuses a posted document. Run Unpost, Update, then Post: nothing posts it again
+  for you. Posted and DeletionMark cannot be set in Data; use Post, Unpost and Set Deletion Mark.
+- **Search** on Record returns a catalog by name and documents by date, 1C's own order. `%` and `_` in the text are
+  searched as they are, in Search and in Contains and Starts With.
 - Numbers given as text, in filters or in Data, may have at most 15 significant digits. Longer ones are refused
   instead of rounded.
-- Operational posting needs a document dated today and a configuration that allows it.
+- Operational posting needs a document dated now and a configuration that allows it. 1C refuses it for a document
+  dated days ago. Keep it off unless you need it.
 - Never build Raw Filter from untrusted input (webhooks, chat messages). Use filter rows, which quote values.
 
 ## HTTP Service
@@ -342,6 +360,9 @@ about 0.5 to 1 GB of RAM.
 
 - Set the workflow time zone to the 1C server's, usually Europe/Chisinau. n8n's default is America/New_York.
 - n8n runs the trigger's first poll when the workflow is activated. That poll records what exists and emits nothing.
+- A manual run (Execute workflow) is different: it returns the five newest documents that already exist, as new.
+- An item has Ref_Key, DataVersion, Number, Date, Posted, DeletionMark and the Fields you choose, not the whole
+  document. Read the rows of a document with Record > Get and Tabular Sections.
 - The trigger finds documents by their Date. It looks back Look Back hours from the newest document date it has seen
   that has already passed, or from its first poll while it has seen none. So after n8n has been stopped, even for
   longer than Look Back, the next poll emits the documents created meanwhile. It never emits a document whose date is
@@ -400,8 +421,8 @@ about 0.5 to 1 GB of RAM.
 ## Known limits
 
 - Not in 0.1.0: our own 1C extension with an HTTP service, print-form PDFs, orders from n8n to 1C over CommerceML,
-  zip exchange, pictures, EnterpriseData, e-Factura, physical deletion, writes to registers and constants, a
-  stand-alone MCP server. n8n's MCP Server Trigger can expose the 1C tool.
+  zip exchange, pictures, EnterpriseData, e-Factura, physical deletion, writes to registers, constants (they cannot
+  be read either), a stand-alone MCP server. n8n's MCP Server Trigger can expose the 1C tool.
 - Stock per characteristic (size, colour) is not available: the answer covers the item as a whole.
 - Equals, Not Equals, the greater and less comparisons and Sort do not work on a text of unlimited length, such as
   the comment of a document in many configurations. 1C answers with an error, and the node then says so. Contains

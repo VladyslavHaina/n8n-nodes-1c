@@ -56,13 +56,13 @@ function cleanSearchText(text: string, toolMode: boolean): string {
 	if (typeof text !== 'string') throw invalid('Enter the search text as text.');
 	const cleaned = text
 		.replace(/\s/g, ' ')
-		.replace(/[%_^[\]\p{Cc}]/gu, '')
+		.replace(/[\^[\]\p{Cc}]/gu, '')
 		.replace(/ {2,}/g, ' ')
 		.trim();
 	const min = toolMode ? TOOL_MIN_SEARCH_LENGTH : MIN_SEARCH_LENGTH;
 	if (cleaned.length < min) {
 		throw invalid(
-			`Enter at least ${min} characters to search (the characters % _ [ ] ^ do not count).`,
+			`Enter at least ${min} characters to search (the characters [ ] ^ do not count).`,
 		);
 	}
 	if (cleaned.length > MAX_SEARCH_LENGTH) {
@@ -76,7 +76,12 @@ function patternFor(
 	mode: 'contains' | 'startsWith',
 	ignoreDiacritics: boolean,
 ): string {
-	const body = ignoreDiacritics ? [...text].map((c) => DIACRITIC_CLASS.get(c) ?? c).join('') : text;
+	// In a class of their own, % and _ are plain characters to 1C's like, not wildcards.
+	const body = [...text]
+		.map((c) =>
+			c === '%' || c === '_' ? `[${c}]` : (ignoreDiacritics && DIACRITIC_CLASS.get(c)) || c,
+		)
+		.join('');
 	return mode === 'contains' ? `%${body}%` : `${body}%`;
 }
 

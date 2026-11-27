@@ -67,7 +67,7 @@ test('buildFilter writes the golden condition for each type and operator', () =>
 		[row('КоличествоПозиций', 'ge', 3), '(КоличествоПозиций ge 3)'],
 		[row('Комментарий', 'contains', 'срочно'), "(like(Комментарий, '%срочно%'))"],
 		[row('Number', 'startsWith', 'ЗК-'), "(like(Number, 'ЗК-%'))"],
-		[row('Комментарий', 'contains', "50% O'Neill"), "(like(Комментарий, '%50 O''Neill%'))"],
+		[row('Комментарий', 'contains', "50% O'Neill"), "(like(Комментарий, '%50[%] O''Neill%'))"],
 	];
 	for (const [filterRow, expected] of cases) {
 		assert.equal(buildFilter([filterRow], ORDER, 'and', normal), expected);

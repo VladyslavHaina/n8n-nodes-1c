@@ -831,6 +831,16 @@ test('write values are checked by Edm type', T, async (t) => {
 	});
 	assert.equal(numbers.json.СуммаДокумента, 0);
 	assert.equal(numbers.json.Комментарий, '5');
+	// A number is rounded to the decimal places of its field: two for an amount, three for a quantity.
+	const row = { LineNumber: 1, Номенклатура_Key: IDS.adidas, Количество: 2.5556, Сумма: '12.5' };
+	const rounded = await odata(mock, 'PATCH', path, [], {
+		body: { СуммаДокумента: 1.239, Товары: [row] },
+	});
+	const cells = rounded.json.Товары[0];
+	assert.deepEqual(
+		[rounded.json.СуммаДокумента, cells.Количество, cells.Сумма],
+		[1.24, 2.556, 12.5],
+	);
 	const structure = await odata(mock, 'PATCH', path, [], { body: { Комментарий: { a: 1 } } });
 	assert.equal(errorCode(structure.json), '-1');
 	const text = await odata(mock, 'PATCH', path, [], {
@@ -1129,6 +1139,22 @@ test(
 		assert.deepEqual(rates.json.value, [
 			{ Period: '2026-11-20T00:00:00', Валюта_Key: IDS.eur, Курс: 19.4, Кратность: '1' },
 		]);
+		// A register without periods declares the slices too, and fails when one is called.
+		const barcodes = 'InformationRegister_Штрихкоды';
+		const metadata = parseXml((await metadataXml(mock)).text);
+		const declared = all(metadata, 'FunctionImport').filter(
+			(f) => f.children[0].attrs.Type === `StandardODATA.${barcodes}`,
+		);
+		assert.deepEqual(
+			declared.map((f) => f.attrs.Name),
+			['SliceLast', 'SliceFirst'],
+		);
+		const none = await odata(mock, 'GET', `${barcodes}/SliceLast`);
+		assert.deepEqual([none.status, errorCode(none.json)], [500, '-1']);
+		assert.match(
+			none.json['odata.error'].message.value,
+			/^\{\(1, 30\)\}: Таблица не найдена "InformationRegister\.Штрихкоды\.SliceLast"/,
+		);
 	},
 );
 
@@ -1161,6 +1187,32 @@ test(
 		assert.equal(rows[0].ExtDimension2, IDS.warehouseCentral);
 	},
 );
+
+test('accounting Turnovers: both sides of a period, and no corresponding account', T, async (t) => {
+	const mock = await start(t);
+	const turnovers = async (start: string) => {
+		const reply = await odata(mock, 'GET', 'AccountingRegister_Хозрасчетный/Turnovers', [
+			['StartPeriod', `datetime'${start}'`],
+			['EndPeriod', "datetime'2026-12-31T23:59:59'"],
+			['AccountCondition', `Account_Key eq guid'${IDS.accounts['216']}'`],
+			['Condition', `ExtDimension1 eq cast(guid'${IDS.samsung}', 'Catalog_Номенклатура')`],
+		]);
+		return reply.json.value as Json[];
+	};
+	// The numbers of the real base: 15 phones came in and 3 went to the other warehouse.
+	const [row, ...others] = await turnovers('2026-01-01T00:00:00');
+	assert.deepEqual(others, []);
+	assert.deepEqual(
+		[row.СуммаTurnover, row.СуммаTurnoverDr, row.СуммаTurnoverCr],
+		[30000, 37500, 7500],
+	);
+	assert.deepEqual(
+		[row.КоличествоTurnover, row.КоличествоTurnoverDr, row.КоличествоTurnoverCr],
+		[12, 15, 3],
+	);
+	assert.equal(row.BalancedAccount_Key, '00000000-0000-0000-0000-000000000000');
+	assert.deepEqual(await turnovers('2026-12-01T00:00:00'), []);
+});
 
 test(
 	'an OR chain over 10 in $filter, Condition or AccountCondition gives 500 code -1',

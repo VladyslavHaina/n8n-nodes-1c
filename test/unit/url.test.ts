@@ -89,7 +89,7 @@ test('likePattern cleans the text and wraps it per mode', () => {
 	assert.equal(likePattern('Samsung', { mode: 'startsWith', ignoreDiacritics: false }), 'Samsung%');
 	assert.equal(
 		likePattern('  50%_[x]^  off\tnow\u0007 ', { mode: 'contains', ignoreDiacritics: false }),
-		'%50x off now%',
+		'%50[%][_]x off now%',
 	);
 	assert.equal(likePattern("O'Neill", { mode: 'contains', ignoreDiacritics: false }), "%O'Neill%");
 });
@@ -130,7 +130,7 @@ test('likePattern enforces the minimum and maximum length, stricter in tool mode
 		invalidInput,
 	);
 	assert.throws(
-		() => likePattern(' %_[] ', { mode: 'contains', ignoreDiacritics: false }),
+		() => likePattern(' x[^] ', { mode: 'contains', ignoreDiacritics: false }),
 		invalidInput,
 	);
 	assert.equal(likePattern('ab', { mode: 'contains', ignoreDiacritics: false }), '%ab%');

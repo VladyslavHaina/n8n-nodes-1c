@@ -54,7 +54,8 @@ export const recordProperties: INodeProperties[] = [
 			{
 				name: 'Update',
 				value: 'update',
-				description: 'Change fields of an existing record',
+				description:
+					'Change fields of an existing record. A posted document needs Unpost first and Post after: nothing posts it again.',
 				action: 'Write changes to a record',
 			},
 		],
@@ -104,7 +105,7 @@ export const recordProperties: INodeProperties[] = [
 		required: true,
 		default: '{}',
 		description:
-			'The fields to write as a JSON object with 1C field names, for example {"Description": "Chair"}. A tabular section is a list of rows and replaces all rows of that section.',
+			'The fields to write as a JSON object with 1C field names, for example {"Description": "Chair"}. A tabular section is a list of rows and replaces all rows of that section. A new document needs a Date, such as 2026-11-24T10:15:00 in the 1C server\'s time: 1C does not date a document itself, and the node does not fill it in.',
 		displayOptions: { show: { resource: ['record'], operation: ['create', 'update'] } },
 	},
 	{
@@ -129,7 +130,8 @@ export const recordProperties: INodeProperties[] = [
 		name: 'operational',
 		type: 'boolean',
 		default: false,
-		description: 'Whether to post in the operational (real-time) mode of 1C',
+		description:
+			'Whether to post in the operational (real-time) mode of 1C. 1C accepts it only for a document dated now, in a configuration that allows it. Keep it off for any other document.',
 		displayOptions: { show: { resource: ['record'], operation: ['post'] } },
 	},
 	{

@@ -1,17 +1,25 @@
 import { MAX_SANITIZE_CHARS, TOOL_MAX_TEXT_LENGTH } from './constants';
-import { UNSAFE_KEYS } from './odata/errors';
+import { isRow, UNSAFE_KEYS } from './odata/errors';
 import { EMPTY_DATE, EMPTY_GUID } from './odata/literals';
 
-// `types` maps the record's own property names to Edm types; nested rows are cleaned without it.
+// `types` maps the record's own property names to Edm types, and `rows` each tabular section to the types of its
+// rows; other nested rows are cleaned without types, which leaves their Int64 numbers as text.
 export function cleanRecord(
 	obj: Record<string, unknown>,
-	opts: { toolMode: boolean; types?: Map<string, string> },
+	opts: { toolMode: boolean; types?: Map<string, string>; rows?: Map<string, Map<string, string>> },
 ): Record<string, unknown> {
+	const { toolMode } = opts;
 	const result: Record<string, unknown> = {};
 	for (const [key, value] of Object.entries(obj)) {
 		if (UNSAFE_KEYS.has(key) || key.startsWith('odata.') || key.includes('@')) continue;
-		if (opts.toolMode && key === 'DataVersion') continue;
-		result[key] = cleanValue(value, opts.toolMode, opts.types?.get(key));
+		if (toolMode && key === 'DataVersion') continue;
+		const types = opts.rows?.get(key);
+		result[key] =
+			types && Array.isArray(value)
+				? value.map((line) =>
+						isRow(line) ? cleanRecord(line, { toolMode, types }) : cleanValue(line, toolMode),
+					)
+				: cleanValue(value, toolMode, opts.types?.get(key));
 	}
 	return result;
 }

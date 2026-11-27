@@ -340,11 +340,15 @@ function coerceValue(prop: MockProperty, value: unknown): unknown {
 			if (value === null) return EMPTY_DATE;
 			if (typeof value === 'string' && isValidDateTime(value)) return value;
 			throw wrong();
-		default:
-			if (typeof value === 'number' && Number.isFinite(value)) return value;
-			if (typeof value === 'string' && /^-?\d+(\.\d+)?$/.test(value.trim())) return Number(value);
+		default: {
+			const text = typeof value === 'string' && /^-?\d+(\.\d+)?$/.test(value.trim());
+			const number = text ? Number(value) : value;
 			// Live 1C stores 0 for a string it cannot read as a number, with HTTP 200.
-			return 0;
+			if (typeof number !== 'number' || !Number.isFinite(number)) return 0;
+			if (prop.scale === undefined) return number;
+			// It also rounds a number to the decimal places of its field, with HTTP 200.
+			return Math.round(number * 10 ** prop.scale) / 10 ** prop.scale;
+		}
 	}
 }
 
@@ -1173,6 +1177,16 @@ class MockServer {
 			options,
 			fn.params.map((p) => p.name),
 		);
+		const resultType = MODEL.types.get(fn.returnType ?? '');
+		if (!resultType) throw fail(500, '-1', `No result type for ${fn.name}`);
+		if (name.startsWith('Slice') && !resultType.properties.some((p) => p.name === 'Period')) {
+			const table = `${set.name.replace('_', '.')}.${name}`;
+			throw fail(
+				500,
+				'-1',
+				`{(1, 30)}: Таблица не найдена "${table}"\nSELECT sourceAlias.* FROM <<?>>${table}(&Period) AS sourceAlias`,
+			);
+		}
 		const values = this.functionArgs(fn, args, options);
 		if (this.state.settings.ignoreParameters) values.clear();
 		const fields = this.conditionFields(register, fn);
@@ -1206,8 +1220,6 @@ class MockServer {
 			acceptAccount,
 			dims.length > 0 ? dims : grouped,
 		);
-		const resultType = MODEL.types.get(fn.returnType ?? '');
-		if (!resultType) throw fail(500, '-1', `No result type for ${fn.name}`);
 		return this.sendRows(
 			ctx,
 			fn.name,
@@ -1251,9 +1263,10 @@ class MockServer {
 			return [...best.values()];
 		}
 		if (register.kind === 'accounting') {
+			const turnovers = fn.name === 'Turnovers';
 			const entries: Row[] = [];
 			for (const r of records) {
-				if (period !== undefined && at(r) >= period) continue;
+				if (turnovers ? !inRange(r) : period !== undefined && at(r) >= period) continue;
 				for (const side of ['Dr', 'Cr']) {
 					const account = r[`Account${side}_Key`];
 					if (typeof account !== 'string' || account === EMPTY_GUID) continue;
@@ -1276,23 +1289,41 @@ class MockServer {
 				'ExtDimension2',
 				'ExtDimension2_Type',
 			];
+			const debit = (res: string) => (e: Row) => Math.max(Number(e[res]), 0);
+			const credit = (res: string) => (e: Row) => Math.max(-Number(e[res]), 0);
 			const groups = aggregate(
 				entries.filter((e) => condition(e) && accountCondition(e)),
 				keys,
-				[
-					['Сумма', quantity('Сумма')],
-					['Количество', quantity('Количество')],
-				],
+				register.resources.flatMap(
+					(res): Array<[string, (e: Row) => number]> => [
+						[res, quantity(res)],
+						[`${res}Dr`, debit(res)],
+						[`${res}Cr`, credit(res)],
+					],
+				),
 			);
-			return groups.map((group) => {
+			// A balance of zero gives no row, whatever its two sides were.
+			const nonZero = (group: Row) => turnovers || register.resources.some((r) => group[r] !== 0);
+			return groups.filter(nonZero).map((group) => {
 				const out = Object.fromEntries(keys.map((k) => [k, group[k]]));
 				for (const res of register.resources) {
 					const balance = group[res] as number;
-					Object.assign(out, {
-						[`${res}Balance`]: balance,
-						[`${res}BalanceDr`]: Math.max(balance, 0),
-						[`${res}BalanceCr`]: Math.max(-balance, 0),
-					});
+					// A turnover keeps both sides; a balance is the difference, on its debit or its credit side.
+					Object.assign(
+						out,
+						turnovers
+							? {
+									BalancedAccount_Key: EMPTY_GUID,
+									[`${res}Turnover`]: balance,
+									[`${res}TurnoverDr`]: group[`${res}Dr`],
+									[`${res}TurnoverCr`]: group[`${res}Cr`],
+								}
+							: {
+									[`${res}Balance`]: balance,
+									[`${res}BalanceDr`]: Math.max(balance, 0),
+									[`${res}BalanceCr`]: Math.max(-balance, 0),
+								},
+					);
 				}
 				return out;
 			});

@@ -57,7 +57,8 @@ const COLLECTED = new Set([
 ]);
 
 const RESOURCE = /(Balance|BalanceDr|BalanceCr|Turnover|TurnoverDr|TurnoverCr|Receipt|Expense)$/;
-const EXT_DIMENSION = /^ExtDimension\d+$/;
+// An accounting turnover table also has the corresponding account and its analytics: BalancedExtDimension1.
+const EXT_DIMENSION = /^(Balanced)?ExtDimension\d+$/;
 // Real 1C adds SecondPeriod to YearPeriod to turnover tables, and Recorder_Key for a single recorder type.
 const NOT_DIMENSIONS = new Set([
 	'Period',
@@ -69,6 +70,7 @@ const NOT_DIMENSIONS = new Set([
 	'RecordType',
 	'Account',
 	'Account_Key',
+	'BalancedAccount_Key',
 	'SecondPeriod',
 	'MinutePeriod',
 	'HourPeriod',
@@ -311,6 +313,14 @@ export function functionsOf(model: ODataModel, set: string): EdmFunction[] {
 	return typeName === undefined ? [] : (model.functionsByBinding.get(typeName) ?? []);
 }
 
+const isSlice = (name: string) => name === 'SliceLast' || name === 'SliceFirst';
+
+// Real 1C declares SliceLast and SliceFirst on every information register, and answers them only on a periodic one.
+function periodic(model: ODataModel, fn: EdmFunction): boolean {
+	const fields = fieldsOfType(model, elementType(fn.returnType ?? ''));
+	return fields === undefined || fields.some((field) => field.name === 'Period');
+}
+
 export function findFunction(
 	model: ODataModel,
 	set: string,
@@ -318,7 +328,7 @@ export function findFunction(
 ): { set: string; fn: EdmFunction } | undefined {
 	for (const candidate of [set, `${set}_RecordType`]) {
 		const fn = functionsOf(model, candidate).find((f) => f.name === name);
-		if (fn) return { set: candidate, fn };
+		if (fn) return isSlice(name) && !periodic(model, fn) ? undefined : { set: candidate, fn };
 	}
 	return undefined;
 }

@@ -94,7 +94,14 @@ test('the mock $metadata parses into the model it was generated from', () => {
 	}
 	for (const f of MODEL.functions) {
 		// Looked up from the register set, so functions bound to `_RecordType` are found there too.
-		const { set, fn } = found(model, f.binding.replace(/_RecordType$/, ''), f.name);
+		const register = f.binding.replace(/_RecordType$/, '');
+		// 1C declares the slices on every information register, and has them only where the records have a Period.
+		const periodic = MODEL.types.get(f.binding)?.properties.some((p) => p.name === 'Period');
+		if (f.name.startsWith('Slice') && !periodic) {
+			assert.equal(findFunction(model, register, f.name), undefined, f.binding);
+			continue;
+		}
+		const { set, fn } = found(model, register, f.name);
 		assert.equal(set, f.binding);
 		assert.equal(fn.sideEffecting, f.sideEffecting);
 		assert.deepEqual(fn.params, f.params);

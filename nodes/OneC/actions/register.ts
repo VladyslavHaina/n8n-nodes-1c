@@ -255,12 +255,13 @@ async function getRecords(
 	if (ctx.toolMode) query.push(['allowedOnly', 'true']);
 	const returnAll = !ctx.toolMode && param('returnAll', false) === true;
 	const max = returnAll ? MAX_TOTAL_ROWS + 1 : limitOf(ctx.toolMode, param('limit', 50), MAX_LIMIT);
-	const rows = await fetchRows(ctx.client, entityPath(set), query, max);
+	// As an AI tool one row more than the limit is read, so that the model learns when the list was cut.
+	const rows = await fetchRows(ctx.client, entityPath(set), query, ctx.toolMode ? max + 1 : max);
 	if (returnAll && rows.length > MAX_TOTAL_ROWS) {
 		throw invalid(`More than ${MAX_TOTAL_ROWS} records match. Add a filter.`);
 	}
 	const keep = new Set(fields);
-	return rows.map((row) => {
+	const items = rows.slice(0, max).map((row) => {
 		const clean = cleanRecord(row, { toolMode: ctx.toolMode, types });
 		// The model sees only the chosen fields, even if 1C answers with more than $select asked for.
 		const json = ctx.toolMode
@@ -268,6 +269,8 @@ async function getRecords(
 			: clean;
 		return { json: json as IDataObject };
 	});
+	if (rows.length > max) items[items.length - 1].json.truncated = true;
+	return items;
 }
 
 function chartOf(model: ODataModel, register: string): string {
