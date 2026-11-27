@@ -1,0 +1,38 @@
+{
+	"id": "e2e1cErrorOut001",
+	"name": "e2e error output",
+	"active": false,
+	"settings": { "executionOrder": "v1" },
+	"connections": {
+		"Start": { "main": [[{ "node": "Refused read", "type": "main", "index": 0 }]] }
+	},
+	"nodes": [
+		{
+			"id": "0b5c1e0a-000a-4000-8000-000000000001",
+			"name": "Start",
+			"type": "n8n-nodes-base.manualTrigger",
+			"typeVersion": 1,
+			"position": [0, 0],
+			"parameters": {}
+		},
+		{
+			"id": "0b5c1e0a-000a-4000-8000-000000000002",
+			"name": "Refused read",
+			"type": "@polidataverse/n8n-nodes-1c.oneC",
+			"typeVersion": 1,
+			"position": [300, 0],
+			"onError": "continueErrorOutput",
+			"parameters": {
+				"resource": "record",
+				"operation": "getMany",
+				"entitySet": "Document_ЗаказКлиента",
+				"filters": {
+					"conditions": [{ "field": "Комментарий", "operator": "eq", "value": "x" }]
+				},
+				"fields": ["Number"],
+				"limit": 5
+			},
+			"credentials": { "oneCODataApi": { "id": "e2eODataRO000001", "name": "1C trade read-only" } }
+		}
+	]
+}

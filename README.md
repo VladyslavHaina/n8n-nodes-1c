@@ -156,12 +156,12 @@ Traps on the 1C side:
   one session through a web server; whether OData counts toward it is not tested. On such a base write
   `reuseSessions="dontuse"` in the `<standardOdata>` line: with `autouse` the idle session keeps the only place, and
   the next request is refused. Of two requests at the same moment, 1C usually makes one wait and sometimes refuses
-  it. On the Training version it refused fewer than 1 in 100 reads sent one after another on a kept connection,
-  and about 1 in 4 that came on a new connection each, as n8n's requests do. The node shows a refusal as BUSY, with
-  1C's text in the description. It repeats a read on BUSY up to three times, after 0.1 to 0.2, then 1 to 2 and 3
-  to 6 seconds (as an AI tool, twice). A write is not repeated: turn on Retry On Fail for it. A create is safe to
-  repeat, because of its Idempotency Key. For an HTTP Service call, turn it on only if the handler is safe to run
-  twice.
+  it. On the Training version it refused fewer than 1 in 100 reads on kept connections. On a new connection each, as
+  n8n's requests come, it refused about 1 in 10 with two callers, 1 in 5 to 1 in 3 with three to five, and about 4
+  in 5 with 33. The node shows a refusal as BUSY, with 1C's text in the description. It repeats a read on BUSY up to
+  three times, after 0.1 to 0.2, then 1 to 2 and 3 to 6 seconds (as an AI tool, twice). A write is not repeated:
+  turn on Retry On Fail for it. A create is safe to repeat, because of its Idempotency Key. For an HTTP Service
+  call, turn it on only if the handler is safe to run twice.
 - **A file base serves one request at a time,** by 1C's administrator guide, and wants one web-server process for
   each publication: on Linux, Apache's worker module with `ServerLimit 1`. One slow register read holds up every
   other caller, so narrow register reads with Conditions.
@@ -227,9 +227,10 @@ Traps on the 1C side:
   "1C is unavailable right now. Try again shortly."; the full message stays in the execution.
 - **On Error set to continue keeps 1C's reason.** The failed item has `error`, the node's own message, and
   `details`, 1C's code and text when 1C gave a reason. With "Continue (using error output)" the item goes to the
-  error output. As a tool the node never returns 1C's text. In a normal workflow, treat `details` as untrusted
-  text before you show it to a customer or pass it to a model. n8n's Retry On Fail repeats such a node on any
-  error, also on one that cannot pass, such as an empty key.
+  error output. There n8n 2.48 puts the input item's fields beside them, so an input field named `details` shows
+  there when 1C gave no reason. As a tool the node never returns 1C's text. In a normal workflow, treat `details` as
+  untrusted text before you show it to a customer or pass it to a model. n8n's Retry On Fail repeats such a node on
+  any error, also on one that cannot pass, such as an empty key.
 - **Limit the bot.** Turn on authentication for the MCP Server Trigger (its default is none). Rate-limit by chat ID
   before the agent, and keep the agent's Max Iterations low. Each tool read has 30 seconds in all, retries
   included: a read still waiting for one of its credential's 2 request slots then gets BUSY, and one still waiting
@@ -509,7 +510,8 @@ about 0.5 to 1 GB of RAM.
   that has already passed, or from its first poll while it has seen none. So after n8n has been stopped, even for
   longer than Look Back, the next poll emits the documents created meanwhile. It never emits a document whose date is
   already older than the window when it appears, such as an order entered today and dated last week. Look Back is 24
-  hours unless you change it, and at most 168.
+  hours unless you change it, and at most 168. Raising it on a trigger that has already polled does not move the
+  start of the window back: the window grows to the new length as time passes.
 - The trigger hands each document over once. When a later node of that run fails, the document is not handed over
   again. Turn on Retry On Fail on the nodes after the trigger and set an Error Workflow in the workflow settings;
   n8n 2.48 runs it only when it is published. Once 1C or the mail server answers again, press Retry on the failed
@@ -603,7 +605,7 @@ about 0.5 to 1 GB of RAM.
 
 ## How it was tested
 
-- **Unit tests:** 577 tests with Node's test runner against a simulated 1C OData server and a mock exchange
+- **Unit tests:** 579 tests with Node's test runner against a simulated 1C OData server and a mock exchange
   server. The simulator was built from 1C's documentation, then corrected where the real 1C answered differently
   and the node depends on the answer. Every fixed bug has a test that fails without the fix. CI runs them on every
   push.
@@ -629,10 +631,11 @@ about 0.5 to 1 GB of RAM.
 - **Mutation tests:** faults put into the code on purpose, one at a time. The tests catch every one in the last
   round, which covered the tool time limit, the exchange login lock, the upload read and the personal-data check.
 - **End-to-end:** in n8n 2.48.4 in Docker, against the simulator. The test installs the packed file, imports
-  credentials and workflows, tests the credentials over n8n's API, runs reads and a create, the MCP Server Trigger,
-  an AI Agent on a mock model, a CommerceML exchange, the polling trigger, a 1C that sends its answer a byte at a
-  time (the tool read stops with TIMEOUT after 30 seconds), and the Telegram example against mock Telegram, model
-  and 1C servers, also when the model returns nothing or fails.
+  credentials and workflows, tests the credentials over n8n's API, runs reads and a create, a refused read that
+  must leave through the error output, the MCP Server Trigger, an AI Agent on a mock model, a CommerceML exchange,
+  the polling trigger, a 1C that sends its answer a byte at a time (the tool read stops with TIMEOUT after 30
+  seconds), and the Telegram example against mock Telegram, model and 1C servers, also when the model returns
+  nothing or fails.
 - **Not yet tested:** a licensed 1C, a client/server base, 1C's lock after failed logins, record-level
   restrictions, 1C messages in a language other than Russian, a real 1C called from n8n itself, a real exchange
   from 1C, the Telegram example with a real bot and model, and n8n versions other than 2.48.4.

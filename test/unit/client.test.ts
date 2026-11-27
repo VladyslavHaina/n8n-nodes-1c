@@ -331,6 +331,17 @@ test('a busy 1C gets one early repeat more, also as an AI tool', { timeout: 1000
 	assert.ok(times[2] - times[1] >= RETRY_DELAYS_MS[0] - 20, 'the next one after the usual wait');
 });
 
+test('a 1C that stays busy gets one request more than the attempt limit, also as an AI tool', async (t) => {
+	const server = await startServer((_req, res) => reply(res, 406, '', { 'Retry-After': '0' }));
+	t.after(server.close);
+	const read = { method: 'GET', path: 'Catalog_A', kind: 'data' } as const;
+
+	await failure(odataRequest(clientFor(server.base).ctx, read));
+	assert.equal(server.seen.length, RETRY_MAX_ATTEMPTS + 1);
+	await failure(odataRequest(clientFor(server.base, { toolMode: true }).ctx, read));
+	assert.equal(server.seen.length, RETRY_MAX_ATTEMPTS + 1 + TOOL_RETRY_MAX_ATTEMPTS + 1);
+});
+
 test('POST and PATCH are never retried', async (t) => {
 	const server = await startServer((_req, res) => reply(res, 503, '', { 'Retry-After': '0' }));
 	t.after(server.close);
@@ -342,6 +353,20 @@ test('POST and PATCH are never retried', async (t) => {
 		);
 		assert.equal(error.code, 'UNAVAILABLE');
 		assert.equal(error.retryable, true);
+	}
+	assert.equal(server.seen.length, 2);
+});
+
+test('POST and PATCH are not repeated when 1C is busy either', async (t) => {
+	const server = await startServer((_req, res) => reply(res, 406, '', { 'Retry-After': '0' }));
+	t.after(server.close);
+	const { ctx } = clientFor(server.base);
+
+	for (const method of ['POST', 'PATCH'] as const) {
+		const error = await failure(
+			odataRequest(ctx, { method, path: 'Catalog_A', body: {}, kind: 'data' }),
+		);
+		assert.equal(error.code, 'BUSY');
 	}
 	assert.equal(server.seen.length, 2);
 });

@@ -334,6 +334,9 @@ execute e2e1cHttpNode001 http-node.out
 ctl odata-log http-node-log.json
 assert_js "HTTP Request node with the 1C credential is refused" "$RUN/http-node.out" '[/restricted to specific nodes/.test(text), (text.match(/[^\n]*restricted[^\n]*/) || [text.slice(-300)])[0]]'
 assert_js "the mock saw no request" "$RUN/http-node-log.json" '[d.length === 0, d.length + " request(s)"]'
+
+execute e2e1cErrorOut001 error-output.out
+assert_js "a read 1C refuses leaves through the error output, with 1C's reason in details" "$RUN/error-output.out" '{ const m = d.data.resultData.runData["Refused read"][0].data.main; [m[0].length === 0 && /^1C cannot compare/.test(m[1][0].json.error) && /Нельзя сравнивать/.test(m[1][0].json.details), m] }'
 end
 
 # ---------------------------------------------------------------------------------------------------------
