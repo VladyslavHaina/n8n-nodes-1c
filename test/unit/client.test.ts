@@ -11,6 +11,7 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { IExecuteFunctions, IHttpRequestOptions } from 'n8n-workflow';
 import {
+	BUSY_FIRST_DELAY_MS,
 	HS_MAX_RESPONSE_BYTES,
 	MAX_BYTES_DATA,
 	MAX_BYTES_METADATA,
@@ -323,12 +324,24 @@ test('a busy 1C gets one early repeat more, also as an AI tool', { timeout: 1000
 		reply(res, 200, '{"value":[]}');
 	});
 	t.after(server.close);
-	t.mock.method(Math, 'random', () => 0);
+	const random = t.mock.method(Math, 'random', () => 0);
 	const tool = clientFor(server.base, { toolMode: true }).ctx;
 	const res = await odataRequest(tool, { method: 'GET', path: 'Catalog_A', kind: 'data' });
 	assert.deepEqual(res.json, { value: [] });
 	assert.ok(times[1] - times[0] < RETRY_DELAYS_MS[0] / 2, 'the first repeat comes early');
 	assert.ok(times[2] - times[1] >= RETRY_DELAYS_MS[0] - 20, 'the next one after the usual wait');
+
+	// A normal read gets the early repeat too, and that wait has its random part. One refusal is left to come.
+	random.mock.mockImplementation(() => 1);
+	times.length = 1;
+	await odataRequest(clientFor(server.base).ctx, {
+		method: 'GET',
+		path: 'Catalog_A',
+		kind: 'data',
+	});
+	const early = times[2] - times[1];
+	assert.ok(early >= BUSY_FIRST_DELAY_MS * 2 - 20, 'the early repeat has a random part');
+	assert.ok(early < RETRY_DELAYS_MS[0] / 2, 'a normal read is repeated early too');
 });
 
 test('a 1C that stays busy gets one request more than the attempt limit, also as an AI tool', async (t) => {

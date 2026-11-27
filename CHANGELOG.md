@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased, 26 November 2026
+## Unreleased, 26 to 27 November 2026
 
 Fixes after the first runs against a real 1C: platform 8.3.27.1688, the Training version, file bases behind Apache.
 The package version is still 0.1.0.
@@ -9,7 +9,7 @@ The package version is still 0.1.0.
   request that finds no free session is BUSY, with 1C's text in the description, and a read is repeated after a
   wait that has a random part. On BUSY the first repeat comes after 0.1 to 0.2 seconds and is one repeat more:
   three in all, two as an AI tool. In n8n against the real 1C, 10 of 32 tool calls sent four at a time took 1.2 to
-  2.1 seconds before this, and at most 3 of 32 after, in five runs. A password that the Training version refuses
+  2.1 seconds before this, and at most 2 of 32 after, in five runs. A password that the Training version refuses
   is a sign-in error that says so. Any other refusal of this kind is UNAVAILABLE. A 401, 403, 404 or 405 that 1C
   words this way keeps its meaning, so a wrong address is still "No OData service at this address".
 - **HTTP 500 with 1C's code -1** is no longer always "1C refused the operation." A missing right is ACCESS_DENIED.

@@ -637,8 +637,8 @@ about 0.5 to 1 GB of RAM.
   seconds), and the Telegram example against mock Telegram, model and 1C servers, also when the model returns
   nothing or fails.
 - **Not yet tested:** a licensed 1C, a client/server base, 1C's lock after failed logins, record-level
-  restrictions, 1C messages in a language other than Russian, a real 1C called from n8n itself, a real exchange
-  from 1C, the Telegram example with a real bot and model, and n8n versions other than 2.48.4.
+  restrictions, 1C messages in a language other than Russian, a repeatable test of n8n against a real 1C, a real
+  exchange from 1C, the Telegram example with a real bot and model, and n8n versions other than 2.48.4.
 
 ## Development
 
