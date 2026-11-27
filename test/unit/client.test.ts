@@ -315,6 +315,22 @@ test(
 	},
 );
 
+test('a busy 1C gets one early repeat more, also as an AI tool', { timeout: 10000 }, async (t) => {
+	const times: number[] = [];
+	const server = await startServer((_req, res) => {
+		times.push(Date.now());
+		if (times.length < 3) return reply(res, 406, '');
+		reply(res, 200, '{"value":[]}');
+	});
+	t.after(server.close);
+	t.mock.method(Math, 'random', () => 0);
+	const tool = clientFor(server.base, { toolMode: true }).ctx;
+	const res = await odataRequest(tool, { method: 'GET', path: 'Catalog_A', kind: 'data' });
+	assert.deepEqual(res.json, { value: [] });
+	assert.ok(times[1] - times[0] < RETRY_DELAYS_MS[0] / 2, 'the first repeat comes early');
+	assert.ok(times[2] - times[1] >= RETRY_DELAYS_MS[0] - 20, 'the next one after the usual wait');
+});
+
 test('POST and PATCH are never retried', async (t) => {
 	const server = await startServer((_req, res) => reply(res, 503, '', { 'Retry-After': '0' }));
 	t.after(server.close);

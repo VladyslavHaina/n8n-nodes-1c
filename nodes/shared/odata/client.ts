@@ -2,6 +2,7 @@ import { TextDecoder } from 'util';
 import type { IDataObject, IHttpRequestMethods, IHttpRequestOptions } from 'n8n-workflow';
 import { sleep } from 'n8n-workflow';
 import {
+	BUSY_FIRST_DELAY_MS,
 	HS_MAX_RESPONSE_BYTES,
 	MAX_BYTES_DATA,
 	MAX_BYTES_METADATA,
@@ -234,11 +235,13 @@ async function send(
 	for (let attempt = 1; ; attempt++) {
 		const result = await attemptOnce(ctx, options, kind, signal, deadline);
 		if ('response' in result) return result.response;
-		if (!result.error.retryable || attempt >= maxAttempts) throw result.error;
+		// 1C frees its only session within about 0.1 s, so a busy 1C gets one early repeat more.
+		const busy = result.error.code === 'BUSY' && maxAttempts > 1;
+		const delays = busy ? [BUSY_FIRST_DELAY_MS, ...RETRY_DELAYS_MS] : RETRY_DELAYS_MS;
+		if (!result.error.retryable || attempt >= maxAttempts + (busy ? 1 : 0)) throw result.error;
 		// Two requests that 1C refused at the same moment must not come back at the same moment.
 		const delay =
-			result.retryAfterMs ??
-			RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length) - 1] * (1 + Math.random());
+			result.retryAfterMs ?? delays[Math.min(attempt, delays.length) - 1] * (1 + Math.random());
 		// An abort ends the wait early: a cancel then gives CANCELLED, a passed deadline 1C's last error.
 		await sleep(delay, abortSignal).catch(() => undefined);
 		if (deadline?.aborted && !signal?.aborted) throw result.error;

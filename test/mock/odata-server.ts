@@ -346,8 +346,10 @@ function coerceValue(prop: MockProperty, value: unknown): unknown {
 			// Live 1C stores 0 for a string it cannot read as a number, with HTTP 200.
 			if (typeof number !== 'number' || !Number.isFinite(number)) return 0;
 			if (prop.scale === undefined) return number;
-			// It also rounds a number to the decimal places of its field, with HTTP 200.
-			return Math.round(number * 10 ** prop.scale) / 10 ** prop.scale;
+			// It also rounds a number to its field's decimal places and cuts it to 15 digits, with HTTP 200.
+			const max = 10 ** (15 - prop.scale) - 10 ** -prop.scale;
+			const rounded = Math.round(number * 10 ** prop.scale) / 10 ** prop.scale;
+			return Math.max(-max, Math.min(max, rounded));
 		}
 	}
 }

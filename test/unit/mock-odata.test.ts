@@ -850,6 +850,20 @@ test('write values are checked by Edm type', T, async (t) => {
 	assert.equal(text.status, 500);
 });
 
+test('a number too large for its field is stored as the largest the field holds', T, async (t) => {
+	const mock = await start(t);
+	// As the real 1C does with its 15 digits: a bar code typed as a quantity is saved, with HTTP 200.
+	const row = { LineNumber: 1, Номенклатура_Key: IDS.adidas, Количество: -4840000000017 };
+	const cut = await odata(mock, 'PATCH', `Document_ЗаказКлиента(guid'${IDS.orderDraft}')`, [], {
+		body: { СуммаДокумента: 242000000000850, Товары: [row] },
+	});
+	assert.equal(cut.status, 200);
+	assert.deepEqual(
+		[cut.json.СуммаДокумента, cut.json.Товары[0].Количество],
+		[9999999999999.99, -999999999999.999],
+	);
+});
+
 test(
 	'table rows numbered from 2 give 400, without LineNumber 500 code -1; POST to a tabular set 400 code 13',
 	T,

@@ -9,6 +9,7 @@ export const HS_MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
 export const RETRY_MAX_ATTEMPTS = 3;
 export const TOOL_RETRY_MAX_ATTEMPTS = 2;
 export const RETRY_DELAYS_MS: readonly number[] = [1000, 3000];
+export const BUSY_FIRST_DELAY_MS = 100;
 export const RETRY_AFTER_MAX_MS = 10000;
 export const MAX_PARALLEL_PER_CREDENTIAL = 2;
 export const PAGE_SIZE = 500;

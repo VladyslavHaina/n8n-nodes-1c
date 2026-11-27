@@ -7,16 +7,19 @@ The package version is still 0.1.0.
 
 - **1C's own refusals are read.** The node understands the platform's exception body, as JSON and as XML. A
   request that finds no free session is BUSY, with 1C's text in the description, and a read is repeated after a
-  wait that has a random part. A password that the Training version refuses is a sign-in error that says so. Any
-  other refusal of this kind is UNAVAILABLE. A 401, 403, 404 or 405 that 1C words this way keeps its meaning, so a
-  wrong address is still "No OData service at this address".
+  wait that has a random part. On BUSY the first repeat comes after 0.1 to 0.2 seconds and is one repeat more:
+  three in all, two as an AI tool. In n8n against the real 1C, 11 of 32 tool calls sent four at a time took 1.2 to
+  2.1 seconds before this, and 2 of 32 after. A password that the Training version refuses is a sign-in error that
+  says so. Any other refusal of this kind is UNAVAILABLE. A 401, 403, 404 or 405 that 1C words this way keeps its
+  meaning, so a wrong address is still "No OData service at this address".
 - **HTTP 500 with 1C's code -1** is no longer always "1C refused the operation." A missing right is ACCESS_DENIED.
   A key that already exists is ALREADY_EXISTS. Both are known by 1C's Russian wording. After any refusal of a
   create the node reads the key back, so a create that loses a race for its key returns the stored record. On a
   read the error is BAD_QUERY, with an explanation when 1C cannot compare or sort by the field.
 - **Other errors.** An empty 404 from Post or Unpost is NOT_FOUND. An error page under 400, 403 or 500 is reported
   as a web page, not as data. Apache's 414 tells an AI agent to search with fewer words. With On Error set
-  to continue, the item has `description`, 1C's code and text, beside `error`.
+  to continue, the item has `details`, 1C's code and text, beside `error`. The name matters: n8n sends an item
+  to the error output of "Continue (using error output)" only when its keys are error, message or details.
 - **Records.** Table rows carry their record's `Ref_Key` also from Get, Create and Update. Create refuses a
   document without a Date. `_warnings` covers each cell of each table row. Search sorts by the key alone, so it
   works on a text of unlimited length. `%` and `_` are searched as they are, in a search text and in Contains and
@@ -38,10 +41,13 @@ The package version is still 0.1.0.
 - **Example.** The Telegram bot answers also when the model returns nothing or the agent fails. It stops after 5
   steps, escapes the answer before it cuts it, tells the model that names may be in Romanian or in Russian, and
   can be published right after an import.
-- **Tests.** 575 unit tests. The simulated 1C was corrected where the real one answered differently and the node
-  depends on the answer. New: 107 tests against the real 1C, run with `npm run test:real`. The README says how to
-  set that 1C up, and what those tests do not cover.
-- **README.** New: the traps on the 1C side, what 1C does on a write, what the reads return.
+- **Tests.** 577 unit tests. The simulated 1C was corrected where the real one answered differently and the node
+  depends on the answer; it now also cuts a number that is too large to the 15 digits of its field. New: 107 tests
+  against the real 1C, run with `npm run test:real`. The README says how to set that 1C up, and what those tests
+  do not cover. The ten demo workflows were also run in n8n 2.48.4 against the real 1C.
+- **README.** New: the traps on the 1C side, what 1C does on a write, what the reads return. How often a
+  one-session 1C refuses a second request, that the trigger hands a document over once and what to set up for a
+  failed run, and that totals come in no promised order.
 
 ## 0.1.0, 25 November 2026
 

@@ -128,7 +128,7 @@ test(
 	},
 );
 
-test("with continueOnFail the item keeps 1C's reason beside the node's message", T, async (t) => {
+test("with continueOnFail 1C's reason has a name that n8n's error output accepts", T, async (t) => {
 	const mock = await start(t);
 	const line = { LineNumber: 1, Номенклатура_Key: IDS.xiaomi, Количество: 1 };
 	const order = mock.addRow(ORDERS, { Склад_Key: IDS.warehouseCentral, Товары: [line] });
@@ -136,9 +136,10 @@ test("with continueOnFail the item keeps 1C's reason beside the node's message",
 	const parameters = { resource: 'record', operation: 'post', entitySet: ORDERS, key };
 	const fn = context(mock, { access: 'readWrite', continueOnFail: true, parameters });
 	const [item] = await run(fn);
+	// n8n 2.48 routes an item to the error output only when its keys are error, message or details.
 	assert.deepEqual(item.json, {
 		error: MESSAGES.REFUSED_BY_1C,
-		description:
+		details:
 			"1C error code -1: Ошибка при выполнении обработчика - 'ОбработкаПроведения' {Документ.ЗаказКлиента.МодульОбъекта(5)}: " +
 			'Не хватает товара "Смартфон Xiaomi Redmi 13C" на складе: в наличии 0, нужно 1',
 	});
@@ -168,7 +169,7 @@ test(
 			const parameters = { ...GET_MANY, entitySet: ORDERS, fields, ...extra };
 			const [item] = await run(context(mock, { continueOnFail: true, parameters }));
 			assert.match(String(item.json.error), message);
-			assert.match(String(item.json.description), reason);
+			assert.match(String(item.json.details), reason);
 			const [told] = await run(context(mock, { nodeType: 'oneCTool', parameters }));
 			assert.deepEqual(told.json, { error: 'BAD_QUERY', message: item.json.error });
 		}
