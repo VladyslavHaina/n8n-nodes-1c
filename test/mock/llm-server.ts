@@ -107,16 +107,26 @@ function answerAnthropic(res: ServerResponse, body: ChatBody, n: number): void {
 	const toolResults = blocks
 		.filter((b: { type?: unknown }) => b?.type === 'tool_result')
 		.map((b: { content?: unknown }) => textOf(b.content));
+	const question = textOf([...messages].reverse().find((m) => m.role === 'user')?.content);
+	// Two questions with a fixed answer: a failure the client does not retry, and a final answer with no text.
+	if (question === 'e2e model error') {
+		res.writeHead(400, { 'Content-Type': 'application/json' });
+		const error = { type: 'invalid_request_error', message: 'e2e model error' };
+		res.end(JSON.stringify({ type: 'error', error }));
+		return;
+	}
 	let content: Array<Record<string, unknown>>;
 	let stop: string;
-	if (toolResults.length > 0 || !tool?.name) {
+	if (question === 'e2e empty answer') {
+		content = [];
+		stop = 'end_turn';
+	} else if (toolResults.length > 0 || !tool?.name) {
 		// Characters that legacy Markdown and HTML in Telegram would read as markup.
 		content = [
 			{ type: 'text', text: `1C answered for ART_12 <b>A&B</b>: ${toolResults.join('\n')}` },
 		];
 		stop = 'end_turn';
 	} else {
-		const question = textOf([...messages].reverse().find((m) => m.role === 'user')?.content);
 		const input: Record<string, unknown> = {};
 		for (const [name, schema] of Object.entries(tool.input_schema?.properties ?? {})) {
 			input[name] = schema.type === 'number' || schema.type === 'integer' ? 3 : question;

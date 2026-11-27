@@ -238,14 +238,12 @@ const credentials = {
 for (const node of wf.nodes) {
 	if (credentials[node.type]) node.credentials = credentials[node.type];
 	if (node.type === "@polidataverse/n8n-nodes-1c.oneCTool") node.parameters.priceType = "00000601-1c4a-11ef-80c4-00155d0a0b00";
-	// import:workflow gives a webhook node no webhook ID; the editor and the API do when the workflow is saved.
-	if (node.type === "n8n-nodes-base.telegramTrigger") node.webhookId = require("crypto").randomUUID();
 }
 fs.writeFileSync(process.argv[2], JSON.stringify(wf));
 ' "$ROOT/examples/telegram-stock-bot.json" "$HOME_DIR/e2e/workflows/telegram-stock-bot.json"
 WF_COUNT=$((WF_COUNT + 1))
 cli import:credentials --input=/home/node/e2e/credentials.json >"$RUN/import-credentials.log" 2>&1
-assert_js "import:credentials" "$RUN/import-credentials.log" '[/Successfully imported 8 credentials/.test(text), (text.match(/Successfully imported[^\n]*/) || [text.slice(-200)])[0]]'
+assert_js "import:credentials" "$RUN/import-credentials.log" '[/Successfully imported 9 credentials/.test(text), (text.match(/Successfully imported[^\n]*/) || [text.slice(-200)])[0]]'
 cli import:workflow --separate --input=/home/node/e2e/workflows >"$RUN/import-workflows.log" 2>&1
 assert_js "import:workflow" "$RUN/import-workflows.log" "[/Successfully imported $WF_COUNT workflows/.test(text), (text.match(/Successfully imported[^\\n]*/) || [text.slice(-300)])[0]]"
 for id in e2e1cMcpServer01 e2e1cAgent000001 e2e1cAgentJson01 e2e1cExchange001 e2e1cPoll0000001; do
@@ -291,6 +289,8 @@ api_post credentials/e2eODataRW000001/test cred-rw.json
 assert_js "OData credential (HTTPS, /trade, NODE_EXTRA_CA_CERTS) tests OK" "$RUN/cred-rw.json" '[d.status === "OK", d]'
 api_post credentials/e2eODataEmpty001/test cred-empty.json
 assert_js "credential on /empty says it publishes no objects" "$RUN/cred-empty.json" '[d.status === "Error" && /publishes no objects/.test(d.message), d]'
+api_post credentials/e2eODataNoUser01/test cred-no-user.json
+assert_js "credential with a user 1C does not know says so, not only Unauthorized" "$RUN/cred-no-user.json" '[d.status === "Error" && /^1C rejected the user name or password\./.test(d.message), d]'
 api_post credentials/e2eExchange00001/test cred-exchange.json
 assert_js "exchange credential tests OK" "$RUN/cred-exchange.json" '[d.status === "OK", d]'
 end
@@ -499,6 +499,21 @@ ctl llm-log telegram-llm.json
 assert_js "a sticker with no text gets an answer too" "$RUN/telegram-sent.json" '{ const s = d.filter((x) => x.method === "sendMessage"); ['"$TG_STICKER"' === 200 && s.length === 2 && String(s[1].body.chat_id) === "4343", s.map((x) => x.body.chat_id)] }'
 assert_js "both executions succeeded" "$RUN/telegram-executions.json" '[(d.data || []).length === 2 && d.data.every((e) => e.status === "success"), (d.data || []).map((e) => e.status)]'
 assert_js "the other chat starts with an empty memory" "$RUN/telegram-llm.json" '{ const c = d.filter((x) => x.path.endsWith("/v1/messages")); const m = (c[2] || {}).body?.messages || []; [m.length === 1 && JSON.stringify(m).includes("without text"), m.map((x) => x.role)] }'
+# A model that answers with no text, then a model call that fails: the customer still gets an answer.
+tg_finished() {
+	api_get "executions?workflowId=$TG_ID" telegram-executions.json
+	node -e 'process.exit((JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).data||[]).filter((e)=>e.finished||e.stoppedAt).length>=Number(process.argv[2])?0:1)' "$RUN/telegram-executions.json" "$1"
+}
+TG_SEEN=2
+for question in "e2e empty answer" "e2e model error"; do
+	TG_SEEN=$((TG_SEEN + 1))
+	printf '{"update_id":%s,"message":{"message_id":9,"date":%s,"from":{"id":%s,"is_bot":false,"first_name":"E2E"},"chat":{"id":%s,"type":"private","first_name":"E2E"},"text":"%s"}}' "$((1000 + TG_SEEN))" "$(date +%s)" "$((4343 + TG_SEEN))" "$((4343 + TG_SEEN))" "$question" >"$RUN/telegram-update.json"
+	tg_post telegram-fallback.json -H @"$RUN/telegram.hdr" >/dev/null
+	wait_for 60 tg_finished "$TG_SEEN"
+done
+ctl telegram-log telegram-sent.json
+assert_js "an empty model answer and a failed model call both get the fallback text" "$RUN/telegram-sent.json" '{ const s = d.filter((x) => x.method === "sendMessage").slice(2).map((x) => x.body.text); [s.length === 2 && s.every((t) => /^Sorry, I cannot answer this message right now\./.test(t)), s] }'
+assert_js "all four executions succeeded" "$RUN/telegram-executions.json" '[(d.data || []).length === 4 && d.data.every((e) => e.status === "success"), (d.data || []).map((e) => e.status)]'
 end
 
 # ---------------------------------------------------------------------------------------------------------

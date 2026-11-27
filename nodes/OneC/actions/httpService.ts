@@ -117,9 +117,11 @@ export const runHttpService: ActionRunner = async (ctx, operation) => {
 		return [{ json: {}, binary: { [property]: file } }];
 	}
 	const text = utf8.decode(response.body);
-	if (kind === 'text') return [{ json: { data: text } }];
-	if (text.trim() === '') return [{ json: {} }];
 	const parsed = parseJson(text);
+	// 1C sends no content type unless the handler sets one, so Auto also reads JSON that comes as text.
+	const jsonAsText = format === 'auto' && typeof parsed === 'object' && parsed !== null;
+	if (kind === 'text' && !jsonAsText) return [{ json: { data: text } }];
+	if (text.trim() === '') return [{ json: {} }];
 	if (parsed === undefined) throw oneCError('BAD_RESPONSE');
 	const json = isRow(parsed) ? parsed : { data: parsed };
 	// Not cleaned like OData rows: a service's JSON stays as sent, and parseJson already dropped the I12 keys.

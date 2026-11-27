@@ -108,8 +108,12 @@ The credential:
   try. A path style reads one item per call. IIS allows 260 characters in one URL segment, so long register
   conditions fail in a path style. For accounting stock in a path style the node reads every account of the item and
   keeps the stock accounts itself.
-- **Test** checks the address, the login and that OData publishes at least one object. A wrong password counts as
-  two failed logins in 1C, because n8n sends it twice. A test against a server that never answers can take up to
+- **Username** takes no colon (`:`): the sign-in would cut the name there and send the rest as the password.
+- **Test** checks the address, the login and that OData publishes at least one object, and says which one failed:
+  1C rejected the user name or password, the address has no OData service (a 404), or OData publishes no objects.
+  A base that has no users yet rejects every user name. The Training version of 1C answers 400 to a password that
+  is not empty and to a request that meets another one; the test names both causes. A wrong password counts as two
+  failed logins in 1C, because n8n sends it twice. A test against a server that never answers can take up to
   5 minutes: that is n8n's own limit for credential tests.
 - Objects newly published in 1C appear after up to an hour, or after an n8n restart: the node keeps the base's
   description for an hour.
@@ -138,9 +142,10 @@ The credential:
 - **Choose Fields on every tool.** The agent sees only `Ref_Key` and the fields you choose, whatever 1C sends. Never
   choose cost, margin or personal data. As a tool, the node refuses an object, field, register or filter whose name
   holds a common Russian, Romanian or English word for one: phone, e-mail, address, contact, passport, birth, fiscal
-  code, IDNP, bank account, IBAN, people (`ФизическиеЛица`), surname, cost, purchase, margin, markup, supplier. The
-  check goes by name only, so a field with another name passes. For such data, call a sub-workflow with a 1C node
-  (Call n8n Workflow Tool): there the node runs in normal mode, and you decide what the agent gets.
+  code (in either word order, such as `КодФискальный`), tax number (`ИНН`, TIN), IDNP, bank account, IBAN, people
+  (`ФизическиеЛица`, Individuals, People), surname, patronymic, cost, purchase, margin, markup, supplier, vendor.
+  The check goes by name only, so a field with another name passes. For such data, call a sub-workflow with a 1C
+  node (Call n8n Workflow Tool): there the node runs in normal mode, and you decide what the agent gets.
 - **Treat 1C text as untrusted.** The node removes HTML markup, links and invisible characters from what the model
   sees. Links are any `scheme://`; `mailto:`, `tg:`, `tel:`, `sms:`, `viber:`, `whatsapp:` and `javascript:`; `data:`
   URIs; `www.`; a host with a path, also with a port, such as `t.me:443/bot`; Telegram @names, an @ and five or more
@@ -188,24 +193,31 @@ The credential:
 
 Import `examples/telegram-stock-bot.json` in the editor (Import from File). It holds no credentials. It has a
 Telegram Trigger, an AI Agent with the Anthropic chat model (Claude Sonnet 5.5) and Simple Memory, the 1C:Enterprise
-tool in Check Availability mode, and a Telegram node that sends the answer. It runs end to end in n8n 2.48.4 against
-mock Telegram, model and 1C servers, but it has not yet run with a real bot and a real model: try it with a test bot
-before you hand it to a client.
+tool in Check Availability mode, an Answer node that prepares the text, and a Telegram node that sends it. It runs
+end to end in n8n 2.48.4 against mock Telegram, model and 1C servers, but it has not yet run with a real bot and a
+real model: try it with a test bot before you hand it to a client.
 
 1. Create the Telegram credential with your bot token, and an Anthropic credential.
 2. In the 1C tool, pick a read-only 1C credential, then set the product catalog, the stock register, the price
-   register and the price type for your base. The defaults fit Trade Management 11.
-3. Keep the tool name in ASCII letters (`check_stock`). n8n turns a Cyrillic name into `_`.
+   register, the price type and Item Type Field for your base. The defaults fit Trade Management 11.
+3. Keep the tool name in ASCII letters (`check_stock`). n8n turns a Cyrillic name into `_`. The tool description
+   tells the model that names may be in Romanian or in Russian, and to search again in the other language. Change
+   that sentence if your catalog has one language.
 4. Simple Memory's session key is `{{ $workflow.id }}:{{ $json.message.chat.id }}`, so each chat has its own memory.
    It forgets after an hour without messages, and when n8n restarts.
 5. The workflow's time zone is Europe/Chisinau. Set it to the 1C server's.
 6. Saving manual executions is off, so test chats are not stored.
-7. Send Answer cuts the answer to Telegram's 4,096 characters and sends it as HTML with `&`, `<` and `>` escaped.
-   Keep both: Telegram refuses a message with a stray `<` in HTML, or a stray `_` or `*` in its default Markdown.
-8. A photo's caption counts as its text. A message without text, such as a sticker, still gets a short answer.
-9. Set `WEBHOOK_URL` to n8n's public HTTPS address, then publish the workflow: that registers the bot's webhook
-   with Telegram, with a secret token. After `n8n import:workflow`, open the workflow and save it once before you
-   publish, so that n8n gives the trigger a webhook ID.
+7. Answer escapes `&`, `<` and `>`, then cuts the text to Telegram's 4,096 characters without splitting an escaped
+   character, and Send Answer sends it as HTML. Keep both: Telegram refuses a message with a stray `<` in HTML, or
+   a stray `_` or `*` in its default Markdown.
+8. The agent stops after 5 steps (Max Iterations), and its On Error is set to continue. When it fails, or the
+   model returns nothing, Answer sends a short sentence instead: Telegram refuses an empty message. Write that
+   sentence in your customers' language.
+9. A photo's caption counts as its text. A message without text, such as a sticker, still gets a short answer.
+10. Set `WEBHOOK_URL` to n8n's public HTTPS address, then publish the workflow: that registers the bot's webhook
+    with Telegram, with a secret token. The file carries the trigger's webhook ID, so it can be published right
+    after `n8n import:workflow`. To run two copies in one n8n, delete and re-add the Telegram Trigger in the second
+    one, so that it gets an ID of its own.
 
 ## What the product check answers
 
@@ -288,13 +300,22 @@ before you hand it to a client.
 
 - Calls a custom service of the same publication, with a read-and-write credential, because custom 1C code may change
   data even on GET. It is never offered to an AI agent.
+- **Publish the services.** The publication's `default.vrd` needs `<httpServices publishByDefault="true"/>`; without
+  that element 1C publishes no HTTP service. On a 1C that allows one session, set Reuse Sessions to Don't use on
+  each service: a service that kept its session blocked OData for about 40 seconds on the Training version.
+- **The path** is case-sensitive: `Test/echo` is not `test/echo`. Type it without a slash at the end; 1C answers
+  both forms alike.
 - Each call is sent once and never retried, GET included: a 502, 503, 504, a timeout or a dropped connection fails
   the item. Turn on n8n's Retry On Fail only for handlers that are safe to run twice.
 - In Auto format, an attachment (`Content-Disposition: attachment`) becomes a file. Otherwise JSON becomes data,
-  exactly as 1C sent it; text, XML and an answer with no content type become text; anything else (PDF, Excel, ZIP,
-  images) becomes a file. For a service that sends files without a content type, choose File. File names keep only
-  ASCII letters, digits, `.`, `-` and `_`.
+  exactly as 1C sent it. A JSON object or list counts also when it comes as text or with no content type: 1C sends
+  no content type unless the handler sets one. Other text, XML and an answer with no content type become text;
+  anything else (PDF, Excel, ZIP, images) becomes a file. For a service that sends files without a content type,
+  choose File. File names keep only ASCII letters, digits, `.`, `-` and `_`.
 - A 4xx answer fails with "The HTTP service answered <status>.", and the handler's text as the description.
+- 1C's own answers have little or no text. An unknown path gets 404 with no body: "No HTTP service at this path".
+  A path with no handler for the method gets 405 with no body. A method the 1C user's role may not use gets 403
+  (ACCESS_DENIED) with 1C's sentence. A handler that fails gets 500 with the first line of its error.
 
 ## Exchange with a website
 
@@ -431,7 +452,8 @@ about 0.5 to 1 GB of RAM.
   rest. Only an AI tool's reads have a limit in all, 30 seconds, and its hourly load of 1C's object list does not.
 - **Set-up errors on the 1C side reach the agent in full.** CONFIGURATION, for example ignored virtual-table
   parameters, reaches an AI agent with its message, which names a credential setting. The agent may repeat it to the
-  chat user.
+  chat user. The product check's `_warnings` about a missing Item Type Field reaches it too, with the catalog and
+  field names.
 - **Ignored parameters are not always seen.** Get Balance and the turnovers cannot tell when 1C ignores their
   parameters. Neither can the product check when the search matches every item that has stock; its stock may then
   include movements dated after now.
@@ -453,7 +475,8 @@ about 0.5 to 1 GB of RAM.
 - **End-to-end:** in n8n 2.48.4 in Docker. The test installs the packed file, imports credentials and workflows,
   tests the credentials over n8n's API, runs reads and a create, the MCP Server Trigger, an AI Agent on a mock model,
   a CommerceML exchange, the polling trigger, a 1C that sends its answer a byte at a time (the tool read stops with
-  TIMEOUT after 30 seconds), and the Telegram example against mock Telegram, model and 1C servers.
+  TIMEOUT after 30 seconds), and the Telegram example against mock Telegram, model and 1C servers, also when the
+  model returns nothing or fails.
 - **Not yet tested:** a live 1C base, a real exchange from 1C, the Telegram example with a real bot and model, and
   n8n versions other than 2.48.4.
 

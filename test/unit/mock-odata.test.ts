@@ -1594,6 +1594,12 @@ test(
 		assert.equal(pdf.body.subarray(0, 5).toString('latin1'), '%PDF-');
 		const big = await request(mock, 'GET', `${TRADE_BASE}/hs/test/big`);
 		assert.ok(big.body.length > 32 * 1024 * 1024);
+		// A handler that sets only the body: no Content-Type and no byte order mark, as real 1C sends it.
+		const plain = await request(mock, 'GET', `${TRADE_BASE}/hs/test/plain`);
+		assert.deepEqual(
+			[plain.status, plain.headers['content-type'], plain.text],
+			[200, undefined, '{"ok": true, "name": "Șurub «пример»"}'],
+		);
 		const none = await request(mock, 'GET', `${TRADE_BASE}/hs/test/none`);
 		const noHandler = await request(mock, 'DELETE', `${TRADE_BASE}/hs/test/invoice.pdf`);
 		for (const [reply, status] of [[none, 404] as const, [noHandler, 405] as const]) {

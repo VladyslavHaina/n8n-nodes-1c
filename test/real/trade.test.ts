@@ -4,13 +4,13 @@ import path from 'node:path';
 import type { TestContext } from 'node:test';
 import { after, before, test } from 'node:test';
 import type { IDataObject, IHttpRequestOptions } from 'n8n-workflow';
-import { OneCODataApi } from '../../credentials/OneCODataApi.credentials';
 import { loadOptions } from '../../nodes/OneC/loadOptions';
 import { OneC } from '../../nodes/OneC/OneC.node';
 import { OneCTrigger } from '../../nodes/OneCTrigger/OneCTrigger.node';
 import { MESSAGES } from '../../nodes/shared/odata/errors';
 import { nowLocal } from '../../nodes/shared/odata/literals';
 import { uuidFromKey } from '../../nodes/shared/uuid';
+import { pressTest } from '../helpers/credential-test';
 import type { ExecuteContextOptions, FakeExecuteContext } from '../helpers/fake-context';
 import {
 	createExecuteContext,
@@ -25,8 +25,6 @@ import { IDS, startMockOData, TRADE_BASE } from '../mock/odata-server';
 const REAL = process.env.ONEC_REAL_URL;
 const skip = REAL === undefined ? 'set ONEC_REAL_URL, for example http://127.0.0.1:18080' : false;
 const T = { timeout: 120_000, skip };
-/** A test that shows a bug: it asserts the right behaviour and fails until the bug with this ID is fixed. */
-const bug = (id: string) => ({ ...T, todo: id });
 
 const ITEMS = 'Catalog_Номенклатура';
 const SIZES = 'Catalog_ХарактеристикиНоменклатуры';
@@ -174,16 +172,9 @@ async function poll(staticData: IDataObject, parameters: IDataObject = {}): Prom
 	return output === null ? [] : output[0].map((item) => item.json);
 }
 
-/** Sends what n8n sends when a person presses Test on the credential. */
-async function credentialTest(username: string, password = '') {
-	const credential = new OneCODataApi();
-	const data = { baseUrl: `${REAL}${TRADE_BASE}`, username, password };
-	const request = { ...credential.test.request, baseURL: data.baseUrl } as IHttpRequestOptions;
-	const { baseURL, url, headers } = await credential.authenticate(data, request);
-	const response = await fetch(`${baseURL}${url}`, { headers: headers as Record<string, string> });
-	// trim() takes off the byte order mark 1C puts before its own error bodies.
-	return { status: response.status, text: (await response.text()).trim() };
-}
+const credentialTest = (username: string, password = '') => {
+	return pressTest({ baseUrl: `${REAL}${TRADE_BASE}`, username, password });
+};
 
 // ---- Credential and metadata ----
 
@@ -196,10 +187,25 @@ test('the credential test finds the published objects for each of the four users
 });
 
 test('the Training version: an unknown user is 401, any password is 400', T, async () => {
-	assert.equal((await credentialTest('nobody')).status, 401);
+	const unknown = await credentialTest('nobody');
+	assert.equal(unknown.status, 401);
+	assert.match(unknown.shown, /^1C rejected the user name or password\./);
 	const refused = await credentialTest('n8n', 'wrong');
 	assert.equal(refused.status, 400);
 	assert.match(refused.text, /^\{"#exception":.*допустимы только пустые пароли/s);
+	assert.match(
+		refused.shown,
+		/The Training version of 1C answers so when the password is not empty/,
+	);
+});
+
+test('Test on an address with no OData service says so', T, async () => {
+	const shown = async (baseUrl: string) => {
+		return (await pressTest({ baseUrl, username: 'n8n', password: '' })).shown;
+	};
+	// Apache's own 404 page for no publication; 1C's bare 404 for an address inside one that it does not serve.
+	assert.equal(await shown(`${REAL}/shop`), MESSAGES.NOT_PUBLISHED);
+	assert.equal(await shown(`${REAL}${TRADE_BASE}/x`), MESSAGES.NOT_PUBLISHED);
 });
 
 test('Metadata > List Objects and Describe Object read the real $metadata', T, async () => {
@@ -436,7 +442,7 @@ test('as an AI tool, Search, Get Many and Get return only the chosen fields', T,
 	}
 });
 
-test('as an AI tool, a field named for a fiscal code is refused', bug('TRADE-12'), async () => {
+test('as an AI tool, a field named for a fiscal code is refused', T, async () => {
 	const parameters = record('getMany', CLIENTS, { fields: ['Description', 'КодФискальный'] });
 	assert.equal((await read(parameters, TOOL))[0].error, 'TOOL_REFUSED');
 });
@@ -735,6 +741,14 @@ test('HTTP Service > Call sends and returns Romanian and Russian text unchanged'
 	const body = JSON.stringify({ t: text, n: 1.5 });
 	const [post] = await write(service('POST', 'test/echo', { body }));
 	assert.deepEqual(post.body, { t: text, n: 1.5 });
+});
+
+test('HTTP Service > Call reads JSON that the handler sent with no content type', T, async () => {
+	// The handler sets only the body, so 1C sends no Content-Type header at all.
+	const [plain] = await write(service('GET', 'test/plain'));
+	assert.deepEqual(plain, { ok: true, name: 'Șurub «пример»' });
+	const [asText] = await write(service('GET', 'test/plain', { responseFormat: 'text' }));
+	assert.equal(asText.data, '{"ok": true, "name": "Șurub «пример»"}');
 });
 
 test('HTTP Service > Call returns the PDF as a file and refuses the 33 MB answer', T, async () => {

@@ -85,10 +85,13 @@ const INPUT_ITEM_MESSAGE =
 const PRIVATE = [
 	'Телефон Telefon Telephone Phone Email Mail Почт Адрес Adres Address Контактн Contact',
 	'Паспорт Pasaport Passport Buletin Личност Рождени Nasteri Birth СНИЛС ПФР CPAS',
-	'ИНН IDNP ФискальныйКод CodFiscal Банковск Bancar BankAccount IBAN',
-	'ФизическиеЛица ФизическихЛиц Фамили Отчеств',
+	// Only the fiscal code, in both word orders: a fiscal receipt or cash register is ordinary shop data.
+	'ИНН TIN IDNP ФискальныйКод КодФискальный CodFiscal CodulFiscal FiscalCode',
+	'Банковск Bancar BankAccount IBAN',
+	'ФизическиеЛица ФизическихЛиц Individuals People Persons',
+	'Фамили Отчеств Surname LastName Patronymic MiddleName',
 	'Себестоимост Наценк Закуп Achizit Purchase Марж Margin Markup Adaos Cost',
-	'Поставщик Furnizor Supplier Приобретени ЦеныНоменклатурыКонтрагентов',
+	'Поставщик Furnizor Supplier Vendor Приобретени ЦеныНоменклатурыКонтрагентов',
 ]
 	.join(' ')
 	.split(' ')

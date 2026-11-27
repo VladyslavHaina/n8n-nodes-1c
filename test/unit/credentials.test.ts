@@ -9,6 +9,9 @@ import type {
 import { injectDomainRestrictionFields, Workflow } from 'n8n-workflow';
 import { OneCODataApi } from '../../credentials/OneCODataApi.credentials';
 import { normalizeCredentials } from '../../nodes/shared/credentials';
+import { MESSAGES } from '../../nodes/shared/odata/errors';
+import { pressTest } from '../helpers/credential-test';
+import { EMPTY_BASE, startMockOData, TRADE_BASE } from '../mock/odata-server';
 
 const CYRILLIC_PATH = '/%D0%A2%D0%BE%D1%80%D0%B3%D0%BE%D0%B2%D0%BB%D1%8F';
 
@@ -66,6 +69,13 @@ test('normalizeCredentials refuses unsafe base URLs and allows http only on loop
 	]) {
 		assert.equal(normalizeCredentials(creds({ baseUrl })).basePath, '/trade', baseUrl);
 	}
+});
+
+test('a user name with a colon is refused: the sign-in would send its end as the password', async () => {
+	assert.throws(() => normalizeCredentials(creds({ username: 'shop:n8n' })), /without a colon/);
+	const request = { url: 'https://1c.example.md/trade/odata/standard.odata/' };
+	await assert.rejects(authenticate(creds({ username: 'n8n:' }), request), /without a colon/);
+	assert.equal(normalizeCredentials(creds({ password: 'a:b' })).password, 'a:b');
 });
 
 test('authenticate accepts the url, uri and baseURL plus relative url shapes', async () => {
@@ -215,6 +225,24 @@ test('the credential test asks for the service document of the publication the n
 		const sent = `${String(options.baseURL).replace(/\/+$/, '')}/${options.url.replace(/^\/+/, '')}`;
 		assert.equal(sent, `${normalizeCredentials(credentials).odataRoot}?$format=json`, baseUrl);
 	}
+});
+
+test('Test says what is wrong: no objects, no such user, no OData there, a refused sign-in', async (t) => {
+	const mock = await startMockOData();
+	t.after(() => mock.close());
+	const press = async (path: string, username = 'n8n') => {
+		return (await pressTest({ baseUrl: `${mock.url}${path}`, username, password: 'secret' })).shown;
+	};
+	assert.equal(await press(TRADE_BASE), 'Connection successful!');
+	assert.match(await press(EMPTY_BASE), /^OData is on but publishes no objects\./);
+	assert.equal(
+		await press(TRADE_BASE, 'nobody'),
+		'1C rejected the user name or password. A base with no users rejects every name: create the 1C user first.',
+	);
+	assert.equal(await press('/shop'), MESSAGES.NOT_PUBLISHED);
+	// The Training version answers 400 to a password that is not empty and to a second session.
+	mock.set({ failNext: { status: 400, body: '{"#exception":"Exception"}' } });
+	assert.match(await press(TRADE_BASE), /^The server answered 400 \(bad request\)\. The Training/);
 });
 
 test('the credential test does not follow a redirect, which could take the password elsewhere', () => {

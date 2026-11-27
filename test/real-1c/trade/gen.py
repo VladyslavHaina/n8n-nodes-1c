@@ -200,7 +200,10 @@ add('CommonModule', 'НастройкаБазы', '<Server>true</Server>')
 add('CommonModule', 'ОстаткиТоваров', '<Server>true</Server>')
 http_service('setup', {'/run': {'POST': 'Настроить'}})
 ECHO = {method: 'Эхо' for method in ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']}
-http_service('test', {'/echo': ECHO, '/invoice.pdf': {'GET': 'Счет'}, '/big': {'GET': 'Большой'}})
+http_service(
+    'test',
+    {'/echo': ECHO, '/invoice.pdf': {'GET': 'Счет'}, '/big': {'GET': 'Большой'}, '/plain': {'GET': 'Простой'}},
+)
 
 catalog('ЕдиницыИзмерения')
 catalog(

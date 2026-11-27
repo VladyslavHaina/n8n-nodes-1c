@@ -43,7 +43,7 @@ export const httpServiceProperties: INodeProperties[] = [
 		default: '',
 		placeholder: 'myservice/orders',
 		description:
-			'The path after /hs/ of the publication, without a leading slash. Segments use letters, digits, _, -, . and ~; . and .. are not allowed.',
+			'The path after /hs/ of the publication, without a leading slash, in the letter case 1C has it. Segments use letters, digits, _, -, . and ~; . and .. are not allowed.',
 		displayOptions: { show: SHOW },
 	},
 	{
@@ -93,7 +93,7 @@ export const httpServiceProperties: INodeProperties[] = [
 				name: 'Autodetect',
 				value: 'auto',
 				description:
-					'An attachment as a file; JSON by its content type; text, XML or no content type as text; any other type as a file',
+					'An attachment as a file; JSON as data, also when 1C sends it as text or with no content type; other text and XML as text; any other type as a file',
 			},
 			{ name: 'File', value: 'binary' },
 			{ name: 'JSON', value: 'json' },

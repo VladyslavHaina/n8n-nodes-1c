@@ -513,3 +513,44 @@ test('each stem refuses a name of its own, also after a digit or an acronym and 
 	// A stem matches only where a word starts.
 	assert.doesNotThrow(() => check({ ...GET_MANY, fields: ['HasMicrophone'] }));
 });
+
+test('a fiscal code is refused in either word order; a fiscal receipt or cash register is not', () => {
+	for (const name of ['КодФискальный', 'КодФискальныйКлиента', 'CodulFiscal', 'FiscalCode']) {
+		assert.throws(
+			() => check({ ...GET_MANY, fields: ['Description', name] }),
+			new RegExp(`may not name "${name}"`),
+			name,
+		);
+	}
+	const receipts = ['ФискальныйРегистратор', 'НомерФискальногоЧека', 'BonFiscal', 'FiscalReceipt'];
+	assert.doesNotThrow(() => check({ ...GET_MANY, fields: receipts }));
+});
+
+test('the English names for people, surnames, tax numbers and vendors are refused too', () => {
+	for (const name of [
+		'People',
+		'Persons',
+		'Surname',
+		'LastName',
+		'Patronymic',
+		'MiddleName',
+		'TIN',
+		'CounterpartyTIN',
+		'Vendor_Key',
+		'VendorPrice',
+	]) {
+		assert.throws(
+			() => check({ ...GET_MANY, fields: [name] }),
+			new RegExp(`may not name "${name}"`),
+			name,
+		);
+	}
+	assert.throws(
+		() => check({ ...GET_MANY, entitySet: 'Catalog_Individuals' }),
+		/may not name "Catalog_Individuals"/,
+	);
+	// The names of 1C's English example base, and words that only start like a stem.
+	const ordinary = ['Products', 'Manufacturer_Key', 'Warehouse_Key', 'Quantity', 'Kind'];
+	const alike = ['IndividualDiscount', 'PersonalPrice', 'Continent', 'Vending'];
+	assert.doesNotThrow(() => check({ ...GET_MANY, fields: [...ordinary, ...alike] }));
+});

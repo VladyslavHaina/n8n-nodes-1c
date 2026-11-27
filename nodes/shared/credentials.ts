@@ -35,6 +35,11 @@ export function normalizeCredentials(raw: ICredentialDataDecryptedObject): OneCC
 
 	const origin = url.origin;
 	const username = String(raw.username ?? '');
+	if (username.includes(':')) {
+		throw new Error(
+			'Enter a 1C user name without a colon (:). The sign-in cuts the name at the colon and sends the rest as the password',
+		);
+	}
 	const password = String(raw.password ?? '');
 	const cfId = String(raw.cfAccessClientId ?? '').trim();
 	const cfSecret = String(raw.cfAccessClientSecret ?? '').trim();

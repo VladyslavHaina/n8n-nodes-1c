@@ -8,6 +8,7 @@ import type {
 	INodeProperties,
 } from 'n8n-workflow';
 import { normalizeCredentials } from '../nodes/shared/credentials';
+import { MESSAGES } from '../nodes/shared/odata/errors';
 
 const ABSOLUTE_URL = /^[a-z][a-z\d+\-.]*:\/\//i;
 
@@ -40,7 +41,8 @@ export class OneCODataApi implements ICredentialType {
 			type: 'string',
 			required: true,
 			default: '',
-			description: 'The 1C user name. A Latin login is recommended; other letters work too.',
+			description:
+				'The 1C user name, without a colon. A Latin login is recommended; other letters work too.',
 		},
 		{
 			displayName: 'Password',
@@ -150,6 +152,7 @@ export class OneCODataApi implements ICredentialType {
 			method: 'GET',
 			disableFollowRedirect: true,
 		},
+		// n8n reads each rule by its type; only its typing asks for one kind per list, hence the cast.
 		rules: [
 			{
 				type: 'responseSuccessBody',
@@ -160,6 +163,23 @@ export class OneCODataApi implements ICredentialType {
 						'OData is on but publishes no objects. Ask your 1C partner to add them in the standard OData interface settings.',
 				},
 			},
-		],
+			// Without a rule n8n shows only the status text, such as "Bad request".
+			{
+				type: 'responseCode',
+				properties: {
+					value: 400,
+					message:
+						'The server answered 400 (bad request). The Training version of 1C answers so when the password is not empty, and when another request holds its one session.',
+				},
+			},
+			{
+				type: 'responseCode',
+				properties: {
+					value: 401,
+					message: `${MESSAGES.AUTH_FAILED} A base with no users rejects every name: create the 1C user first.`,
+				},
+			},
+			{ type: 'responseCode', properties: { value: 404, message: MESSAGES.NOT_PUBLISHED } },
+		] as ICredentialTestRequest['rules'],
 	};
 }

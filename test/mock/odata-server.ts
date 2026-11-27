@@ -1406,8 +1406,11 @@ class MockServer {
 				'Content-Type': 'application/octet-stream',
 			});
 		}
+		// A handler that sets only the body: real 1C then sends no Content-Type and no byte order mark.
+		if (route === 'test/plain' && ctx.method === 'GET')
+			return this.send(ctx, 200, '{"ok": true, "name": "Șurub «пример»"}', {});
 		// 1C's own answers have no body: 405 for a path without a handler for the method, 404 for no such path.
-		const known = route === 'test/invoice.pdf' || route === 'test/big' || route === 'setup/run';
+		const known = ['test/invoice.pdf', 'test/big', 'test/plain', 'setup/run'].includes(route);
 		return this.send(ctx, known ? 405 : 404, '', {});
 	}
 

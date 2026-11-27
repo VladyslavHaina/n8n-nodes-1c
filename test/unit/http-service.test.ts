@@ -162,6 +162,25 @@ test(
 	},
 );
 
+test('Autodetect reads JSON that a handler sent with no content type, or as text', T, async (t) => {
+	const mock = await start(t);
+	const plain = await runHttpService(context(mock, { path: 'test/plain' }), 'call');
+	assert.deepEqual(plain, [{ json: { ok: true, name: 'Șurub «пример»' } }]);
+	// 1C's own example sends JSON as text/html; some handlers put a byte order mark first.
+	const headers = { 'Content-Type': 'text/html' };
+	mock.set({ failNext: { status: 200, body: '\uFEFF[{"n":1}]', headers } });
+	assert.deepEqual(await runHttpService(context(mock), 'call'), [{ json: { data: [{ n: 1 }] } }]);
+	// Text that only happens to be a JSON value stays text, and so does everything in the Text format.
+	for (const body of ['12', '"ok"', 'null', '{broken', '\uFEFFГотово']) {
+		mock.set({ failNext: { status: 200, body } });
+		const data = body.replace('\uFEFF', '');
+		assert.deepEqual(await runHttpService(context(mock), 'call'), [{ json: { data } }]);
+	}
+	const asText = context(mock, { path: 'test/plain', responseFormat: 'text' });
+	const [{ json }] = await runHttpService(asText, 'call');
+	assert.equal(json.data, '{"ok": true, "name": "Șurub «пример»"}');
+});
+
 test('Autodetect reads the attachment disposition in any letter case', T, async (t) => {
 	const mock = await start(t);
 	const headers = {
