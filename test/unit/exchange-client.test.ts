@@ -14,7 +14,7 @@ import type { ExchangeResult } from '../../nodes/shared/commerceml/protocol';
 import { runCatalogExchange, runSaleQuery } from '../mock/exchange-client';
 import type { UploadFile } from '../mock/exchange-client';
 
-const cfg = { user: 'site', password: 'long-secret' };
+const cfg = { user: 'site', password: 'long-secret-of-20-chars' };
 const TIMEOUT = { timeout: 10000 };
 
 const importXml = Buffer.concat([

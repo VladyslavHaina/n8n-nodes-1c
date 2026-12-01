@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import type {
 	ICredentialTestFunctions,
+	IHookFunctions,
 	INodeExecutionData,
 	IWebhookResponseData,
 } from 'n8n-workflow';
@@ -22,10 +23,10 @@ import { runCatalogExchange, runSaleQuery } from '../mock/exchange-client';
 import type { UploadFile } from '../mock/exchange-client';
 
 const TIMEOUT = { timeout: 10000 };
-const LOGIN = { user: 'site', password: 'long-secret' };
+const LOGIN = { user: 'site', password: 'long-secret-of-20-chars' };
 // 1C behind a TLS proxy that sends X-Forwarded-Proto, which the sites trust as N8N_PROXY_HOPS=1 does.
 const CLIENT = { ...LOGIN, forwardedProto: 'https' };
-const BASIC = `Basic ${Buffer.from('site:long-secret', 'utf8').toString('base64')}`;
+const BASIC = `Basic ${Buffer.from('site:long-secret-of-20-chars', 'utf8').toString('base64')}`;
 const TEXT = 'text/plain; charset=utf-8';
 const HTTPS_REQUIRED =
 	'failure\nHTTPS is required (behind a TLS proxy, send X-Forwarded-Proto and set N8N_PROXY_HOPS)';
@@ -224,8 +225,12 @@ test('the exchange credential check needs both user and password and makes no re
 		});
 
 	assert.equal((await run({ user: 'site', password: '' })).status, 'Error');
-	assert.equal((await run({ user: '', password: 'long-secret' })).status, 'Error');
-	assert.deepEqual(await run({ user: 'site', password: 'long-secret' }), {
+	assert.equal((await run({ user: '', password: 'long-secret-of-20-chars' })).status, 'Error');
+	assert.deepEqual(await run({ user: 'site', password: 'x'.repeat(19) }), {
+		status: 'Error',
+		message: 'The password needs at least 20 characters',
+	});
+	assert.deepEqual(await run({ user: 'site', password: 'long-secret-of-20-chars' }), {
 		status: 'OK',
 		message: 'Saved. 1C checks this login when it connects.',
 	});
@@ -237,7 +242,7 @@ test('the exchange credential check refuses a user name with a colon', async () 
 		id: '1',
 		name: '1C exchange',
 		type: 'oneCExchangeApi',
-		data: { user: 'shop:md', password: 'long-secret' },
+		data: { user: 'shop:md', password: 'long-secret-of-20-chars' },
 	});
 	assert.deepEqual(result, {
 		status: 'Error',
@@ -525,7 +530,7 @@ test(
 	async (t) => {
 		for (const credentials of [
 			{ user: 'site', password: '' },
-			{ user: '', password: 'long-secret' },
+			{ user: '', password: 'long-secret-of-20-chars' },
 		]) {
 			const site = await startSite(t, { credentials });
 			const run = await runCatalogExchange({
@@ -540,6 +545,18 @@ test(
 		}
 	},
 );
+
+test('deactivating the workflow drops the open sessions of its trigger', TIMEOUT, async (t) => {
+	const site = await startSite(t, { workflowId: 'deactivated', nodeId: 'node-1' });
+	const cookie = await login(site.url);
+	const hook = {
+		getWorkflow: () => ({ id: 'deactivated' }),
+		getNode: () => ({ id: 'node-1' }),
+	} as unknown as IHookFunctions;
+	assert.equal(await trigger.webhookMethods.default.delete.call(hook), true);
+	const init = await send(`${site.url}?type=catalog&mode=init`, { headers: { cookie } });
+	assert.equal(init.text, SESSION_EXPIRED);
+});
 
 test(
 	'skipImport logs the never-imported warning with a count only and starts no execution',

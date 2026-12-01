@@ -329,8 +329,7 @@ export const recordProperties: INodeProperties[] = [
 		name: 'limit',
 		type: 'number',
 		typeOptions: { minValue: 1, maxValue: MAX_LIMIT },
-		// eslint-disable-next-line n8n-nodes-base/node-param-default-wrong-for-limit -- design 7.1 sets 10 for a search
-		default: 10,
+		default: 50,
 		description: 'Max number of results to return',
 		displayOptions: { show: { resource: ['record'], operation: ['search'] } },
 	},

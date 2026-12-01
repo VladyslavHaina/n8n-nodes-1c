@@ -329,7 +329,7 @@ async function search(ctx: ActionContext): Promise<INodeExecutionData[]> {
 	const fields = readNames(ctx, 'searchFields', 'Search Fields', ['Description']);
 	const ignoreDiacritics = fn.getNodeParameter('ignoreDiacritics', itemIndex, true) !== false;
 	const includeFolders = fn.getNodeParameter('includeFolders', itemIndex, false) === true;
-	const limit = readLimit(ctx, 10);
+	const limit = readLimit(ctx, 50);
 	const t = await target(ctx);
 	for (const field of fields) {
 		assertName(field);

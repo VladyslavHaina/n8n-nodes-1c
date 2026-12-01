@@ -5,6 +5,8 @@ export class OneCExchangeApi implements ICredentialType {
 
 	displayName = '1C Exchange API';
 
+	documentationUrl = 'https://github.com/VladyslavHaina/n8n-nodes-1c#exchange-with-a-website';
+
 	icon: Icon = { light: 'file:../nodes/OneC/onec.svg', dark: 'file:../nodes/OneC/onec.dark.svg' };
 
 	properties: INodeProperties[] = [
@@ -24,7 +26,7 @@ export class OneCExchangeApi implements ICredentialType {
 			required: true,
 			default: '',
 			description:
-				'The password set in the 1C exchange settings. Use a long random one; an empty password refuses every login.',
+				'The password set in the 1C exchange settings: a random one of at least 20 characters. A shorter one refuses every login.',
 		},
 	];
 }

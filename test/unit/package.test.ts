@@ -20,6 +20,7 @@ const ROOT = join(__dirname, '../../..');
 const VALUE_PARAMETERS = [
 	'key',
 	'limit',
+	'maxProducts',
 	'searchText',
 	'idempotencyKey',
 	'expectedDataVersion',

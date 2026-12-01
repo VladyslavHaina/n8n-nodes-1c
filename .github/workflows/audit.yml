@@ -1,0 +1,26 @@
+name: Audit
+
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 'lts/*'
+
+      # The package ships no dependencies; this covers the build and test tools. Their high advisories
+      # (zod via n8n's own packages) have no fix yet, so only a critical one fails the run. The log lists all.
+      - name: Run npm audit
+        run: 'npm audit --audit-level=critical'

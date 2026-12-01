@@ -1,5 +1,4 @@
 import { randomBytes } from 'crypto';
-import type { IncomingMessage, ServerResponse } from 'http';
 import type {
 	ICredentialsDecrypted,
 	ICredentialTestFunctions,
@@ -22,16 +21,24 @@ import {
 	transportCheck,
 } from '../shared/commerceml/protocol';
 import type { ExchangeResponse, ExchangeResult } from '../shared/commerceml/protocol';
-import { EXCHANGE_FILE_LIMIT } from '../shared/constants';
+import { EXCHANGE_FILE_LIMIT, EXCHANGE_MIN_PASSWORD } from '../shared/constants';
 import { decodeXmlBuffer } from '../shared/xml/decode';
 
-// What Express and n8n's raw body reader add; n8n-workflow types the last two as always present.
-interface ExchangeHttpRequest extends Omit<IncomingMessage, 'rawBody' | 'readRawBody'> {
+// The parts of n8n's Express request that the trigger reads; node:http may not be imported in a verified node.
+interface ExchangeHttpRequest extends AsyncIterable<Buffer> {
+	method?: string;
+	headers: { authorization?: string; cookie?: string };
 	ip?: string;
 	protocol?: string;
 	query?: Record<string, unknown>;
 	rawBody?: Buffer;
 	readRawBody?: () => Promise<void>;
+}
+
+interface ExchangeHttpResponse {
+	statusCode: number;
+	setHeader(name: string, value: string): unknown;
+	end(body: Buffer): unknown;
 }
 
 const BODY_CAP = EXCHANGE_FILE_LIMIT + 64 * 1024;
@@ -97,6 +104,8 @@ export class OneCExchangeTrigger implements INodeType {
 				return true;
 			},
 			async delete(this: IHookFunctions): Promise<boolean> {
+				// Deactivating frees the node's sessions and uploaded parts, which only its next request would sweep.
+				states.delete(stateKey(this));
 				return true;
 			},
 		},
@@ -112,6 +121,16 @@ export class OneCExchangeTrigger implements INodeType {
 				// Basic splits at the first colon, so such a user could never log in.
 				if (typeof user === 'string' && user.includes(':')) {
 					return { status: 'Error', message: 'The user name cannot contain a colon (:)' };
+				}
+				if (
+					typeof password === 'string' &&
+					password !== '' &&
+					password.length < EXCHANGE_MIN_PASSWORD
+				) {
+					return {
+						status: 'Error',
+						message: `The password needs at least ${EXCHANGE_MIN_PASSWORD} characters`,
+					};
 				}
 				if (
 					typeof user === 'string' &&
@@ -131,7 +150,7 @@ export class OneCExchangeTrigger implements INodeType {
 
 	async webhook(this: IWebhookFunctions): Promise<IWebhookResponseData> {
 		const req = this.getRequestObject() as ExchangeHttpRequest;
-		const res = this.getResponseObject() as ServerResponse;
+		const res = this.getResponseObject() as ExchangeHttpResponse;
 		// Express sets ip and protocol from X-Forwarded-* only when N8N_PROXY_HOPS trusts the proxy.
 		const ip = clientAddress(req.ip ?? '');
 		const refused = transportCheck(req.protocol ?? '', ip);
@@ -186,8 +205,12 @@ export class OneCExchangeTrigger implements INodeType {
 	}
 }
 
+function stateKey(fn: IHookFunctions | IWebhookFunctions): string {
+	return `${fn.getWorkflow().id}:${fn.getNode().id}`;
+}
+
 function stateOf(fn: IWebhookFunctions): ExchangeState {
-	const key = `${fn.getWorkflow().id}:${fn.getNode().id}`;
+	const key = stateKey(fn);
 	const state = states.get(key) ?? new ExchangeState();
 	states.set(key, state);
 	return state;
@@ -199,8 +222,8 @@ async function readBody(req: ExchangeHttpRequest): Promise<Buffer> {
 	const chunks: Buffer[] = [];
 	let bytes = 0;
 	for await (const chunk of req) {
-		chunks.push(chunk as Buffer);
-		bytes += (chunk as Buffer).length;
+		chunks.push(chunk);
+		bytes += chunk.length;
 		// A part this large is refused anyway, so the rest is never read.
 		if (bytes > BODY_CAP) break;
 	}
@@ -211,7 +234,7 @@ async function readBody(req: ExchangeHttpRequest): Promise<Buffer> {
 async function drain(req: ExchangeHttpRequest): Promise<void> {
 	let bytes = 0;
 	for await (const chunk of req) {
-		bytes += (chunk as Buffer).length;
+		bytes += chunk.length;
 		if (bytes > BODY_CAP) break;
 	}
 }
@@ -241,7 +264,7 @@ function itemsOf(parsed: CmlParseResult, fileName: string): INodeExecutionData[]
 	return parsed.items.map((item) => ({ json: { ...item, fileKind: parsed.kind } }));
 }
 
-function reply(res: ServerResponse, response: ExchangeResponse): IWebhookResponseData {
+function reply(res: ExchangeHttpResponse, response: ExchangeResponse): IWebhookResponseData {
 	res.statusCode = response.status;
 	for (const [name, value] of Object.entries(response.headers ?? {})) res.setHeader(name, value);
 	res.setHeader('Content-Type', response.contentType);

@@ -17,6 +17,8 @@ export class OneCODataApi implements ICredentialType {
 
 	displayName = '1C:Enterprise OData API';
 
+	documentationUrl = 'https://github.com/VladyslavHaina/n8n-nodes-1c#set-up-1c-for-odata';
+
 	icon: Icon = { light: 'file:../nodes/OneC/onec.svg', dark: 'file:../nodes/OneC/onec.dark.svg' };
 
 	restrictToSupportedNodes = true as const;

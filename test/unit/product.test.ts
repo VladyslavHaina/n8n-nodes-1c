@@ -387,7 +387,7 @@ test('items come in name order, and more says that other items match too', TIMEO
 		mock.addRow(CATALOG, { Description: name, ВидНоменклатуры: 'Товар' });
 	}
 	const search = async (limit: number) => {
-		const result = await check(mock, { searchText: 'televizor', limit });
+		const result = await check(mock, { searchText: 'televizor', maxProducts: limit });
 		return { found: result.found, more: result.more, names: itemsOf(result).map((i) => i.name) };
 	};
 	assert.deepEqual(await search(2), {
@@ -407,7 +407,7 @@ test('items come in name order, and more says that other items match too', TIMEO
 
 test('a search matching many items keeps every OR chain within 10', TIMEOUT, async (t) => {
 	const mock = await startMock(t);
-	const result = await check(mock, { searchText: '0000000', limit: PRODUCT_MAX_LIMIT });
+	const result = await check(mock, { searchText: '0000000', maxProducts: PRODUCT_MAX_LIMIT });
 	assert.equal(result.found, PRODUCT_MAX_LIMIT);
 	const [balance] = calls(mock, '/Balance');
 	assert.equal(param(balance, 'Condition')?.split(' or ').length, MAX_OR_VALUES);
@@ -755,7 +755,7 @@ test('a catalog with numeric codes is searched without Code by default', TIMEOUT
 
 test('tool mode caps the limit at PRODUCT_MAX_LIMIT', TIMEOUT, async (t) => {
 	const mock = await startMock(t);
-	await check(mock, { searchText: 'Samsung', limit: 50 }, { tool: true });
+	await check(mock, { searchText: 'Samsung', maxProducts: 50 }, { tool: true });
 	const [items] = calls(mock, `/${CATALOG}`);
 	assert.equal(param(items, '$top'), String(PRODUCT_MAX_LIMIT + 1));
 	assert.equal(param(items, 'allowedOnly'), 'true');

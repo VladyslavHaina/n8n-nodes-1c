@@ -39,6 +39,7 @@ export const POLL_MAX_ROWS = 10000;
 export const SEEN_MAX = 20000;
 export const COOKIE_NAME = 'PDV1C';
 export const EXCHANGE_FILE_LIMIT = 8388608;
+export const EXCHANGE_MIN_PASSWORD = 20;
 export const EXCHANGE_MAX_FILE_BYTES = 128 * 1024 * 1024;
 export const EXCHANGE_MAX_SESSION_BYTES = 256 * 1024 * 1024;
 export const EXCHANGE_MAX_TOTAL_BYTES = 512 * 1024 * 1024;

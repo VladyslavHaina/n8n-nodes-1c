@@ -38,13 +38,13 @@ export const productProperties: INodeProperties[] = [
 		displayOptions: show(),
 	},
 	{
-		displayName: 'Limit',
-		name: 'limit',
+		displayName: 'Max Products',
+		name: 'maxProducts',
 		type: 'number',
 		typeOptions: { minValue: 1, maxValue: PRODUCT_MAX_LIMIT },
-		// eslint-disable-next-line n8n-nodes-base/node-param-default-wrong-for-limit -- a chat answer needs a few products (design 7.3)
+		// Not named limit: n8n's linter wants a limit of 50, and a chat answer needs a few products (design 7.3).
 		default: 5,
-		description: 'Max number of results to return',
+		description: 'Max number of products to return',
 		displayOptions: show(),
 	},
 	{

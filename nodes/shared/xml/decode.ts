@@ -1,4 +1,3 @@
-import { TextDecoder } from 'util';
 import { XmlError } from './reader';
 
 const DECLARED_ENCODING = /^<\?xml[^>]*?[ \t\r\n]encoding[ \t\r\n]*=[ \t\r\n]*(["'])([^"']*)\1/;
