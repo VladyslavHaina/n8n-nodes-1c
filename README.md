@@ -243,6 +243,36 @@ Traps on the 1C side:
 - **Logs.** Keep `N8N_LOG_LEVEL` at info or above in production.
 - **After every n8n upgrade**, re-run the tests: the AI tool rules rely on how n8n 2.48 names its tool nodes.
 
+## Personal data
+
+GDPR and similar laws bind whoever runs n8n and decides what the workflows read, not the package. What the nodes do
+with data:
+
+- **Data goes only to your 1C.** The nodes call no other service and send no telemetry. What they read stays in the
+  workflow and in n8n's execution data.
+- **Nothing on disk.** The Polling Trigger keeps only document keys and dates in the workflow's static data. The
+  Exchange Trigger keeps uploaded files in memory and drops them when the exchange ends, after 30 minutes without a
+  request, or when the workflow is deactivated.
+- **The Exchange Trigger takes catalogs only.** It refuses orders from 1C, so no customer orders pass through it. To
+  stop password guessing it keeps client IP addresses with a hash of the login name, in memory only: failed logins
+  for 15 minutes, and the last 64 successful logins until the workflow is deactivated or n8n restarts.
+- **Logs hold no personal data.** The only line the nodes log is an exchange set-up warning.
+
+What stays with you:
+
+- **Read only what you need.** The node reads whatever its 1C user may read. Give that user only the objects the
+  workflows need, and choose Fields on every read.
+- **Execution data.** What the node reads is saved with each execution. Set a retention period (execution pruning)
+  and limit who can see executions.
+- **AI model providers.** Whatever a tool returns goes to the model's provider. You need a data processing agreement
+  with it, a legal basis for any transfer outside the EU, and a line in your privacy notice. The AI rules above
+  refuse fields named like personal data, but not counterparties (`Контрагенты`): a tool on that catalog sends
+  customer names, which can be people's names.
+- **Chat bots.** A bot like the recipe below sends users' messages and chat IDs to the model provider and keeps them
+  in the chat memory. Say so in the bot's privacy notice.
+- **Requests about personal data,** such as access or deletion, are answered from 1C and from n8n's execution data.
+  The nodes keep no copy of their own.
+
 ## AI agent recipe: a Telegram stock bot
 
 Import `examples/telegram-stock-bot.json` in the editor (Import from File). It holds no credentials. It has a
