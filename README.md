@@ -4,7 +4,7 @@ n8n nodes for 1C:Enterprise 8.3. Read catalogs, documents and registers. Answer 
 price?" from an AI chat bot. Create and post documents. Start a workflow when a new document appears. Receive the
 catalog, prices and stock that 1C sends to a website.
 
-Version 0.2.0, the first on npm: see `CHANGELOG.md`. MIT licence. Tested against a simulated 1C, in n8n 2.48.4,
+Version 0.2.1: see `CHANGELOG.md`. MIT licence. Tested against a simulated 1C, in n8n 2.48.4,
 and against one real 1C: the free Training version of platform 8.3.27. See How it was tested for what that covers
 and what it does not.
 
@@ -567,7 +567,7 @@ deactivated; importing a 128 MiB file needs about 0.5 to 1 GB of RAM.
 
 ## Known limits
 
-- Not in 0.2.0: our own 1C extension with an HTTP service, print-form PDFs, orders from n8n to 1C over CommerceML,
+- Not in 0.2.1: our own 1C extension with an HTTP service, print-form PDFs, orders from n8n to 1C over CommerceML,
   zip exchange, pictures, EnterpriseData, e-Factura, physical deletion, writes to registers, constants (they cannot
   be read either), a stand-alone MCP server. n8n's MCP Server Trigger can expose the 1C tool.
 - Stock per characteristic (size, colour) is not available: the answer covers the item as a whole.
