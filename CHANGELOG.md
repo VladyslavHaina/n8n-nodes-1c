@@ -1,9 +1,24 @@
 # Changelog
 
-## Unreleased, 26 to 27 November 2026
+## 0.2.0, the first version on npm
+
+Ready for n8n's verification, so that the package can be installed on n8n Cloud and from the nodes panel.
+
+- **Licence and publishing.** The package is MIT and public on npm. A GitHub Actions workflow publishes each version
+  tag with npm provenance. CI runs lint, build, the unit tests, the end-to-end test and n8n's package scan on each
+  pull request, and `npm audit` daily.
+- **Product check.** The Limit field is now **Max Products** (`maxProducts`), still 1 to 10 with a default of 5.
+  A workflow saved with `limit` on this operation must set it again.
+- **Record search.** Limit defaults to 50, as in Get Many and other n8n nodes, instead of 10.
+- **No Node.js modules but `crypto`.** The node uses the built-in `TextDecoder`, and the Exchange Trigger checks a
+  client address without `node:net`. Both behave as before.
+- **Credentials** link to their set-up section of the README.
+- **Exchange Trigger.** The credential test and the trigger refuse a password of fewer than 20 characters; 1C gets
+  503. A flood of wrong logins from many addresses no longer locks out a 1C that has not logged in since n8n started:
+  a full table of failed logins drops its oldest entry. Deactivating the workflow frees the trigger's open sessions
+  and uploaded files.
 
 Fixes after the first runs against a real 1C: platform 8.3.27.1688, the Training version, file bases behind Apache.
-The package version is still 0.1.0.
 
 - **1C's own refusals are read.** The node understands the platform's exception body, as JSON and as XML. A
   request that finds no free session is BUSY, with 1C's text in the description, and a read is repeated after a

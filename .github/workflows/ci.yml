@@ -11,6 +11,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -35,3 +38,30 @@ jobs:
 
       - name: Run tests
         run: 'npm test'
+
+      # The check n8n runs before verification; it also lints the built files and ignores eslint-disable comments.
+      - name: Run n8n's package scan
+        run: 'npx --yes @n8n/scan-community-package .'
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 'lts/*'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: 'npm ci'
+
+      # The test never pulls images itself.
+      - name: Pull n8n
+        run: 'docker pull n8nio/n8n:2.48.4'
+
+      - name: Run the end-to-end test
+        run: 'npm run test:e2e'

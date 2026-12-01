@@ -9,6 +9,9 @@ import { startMockOData } from '../mock/odata-server';
 // the request logs, reset them and make 1C drip.
 // Usage: node .test-dist/test/e2e/mocks.js <cert dir with server.pem and server-key.pem>
 
+// A Linux container reaches the host over the Docker bridge; Docker Desktop forwards to the host's loopback.
+const HOST = process.platform === 'linux' ? '0.0.0.0' : '127.0.0.1';
+
 async function main(): Promise<void> {
 	const certs = process.argv[2];
 	if (!certs) throw new Error('Usage: mocks.js <cert dir>');
@@ -17,6 +20,7 @@ async function main(): Promise<void> {
 			key: readFileSync(join(certs, 'server-key.pem')),
 			cert: readFileSync(join(certs, 'server.pem')),
 		},
+		host: HOST,
 		port: 18445,
 	});
 	const llm = llmMock();
@@ -81,7 +85,7 @@ async function main(): Promise<void> {
 	});
 	await new Promise<void>((resolve, reject) => {
 		server.once('error', reject);
-		server.listen(18444, '127.0.0.1', () => resolve());
+		server.listen(18444, HOST, () => resolve());
 	});
 	console.log(`mocks ready: ${odata.url} and http://127.0.0.1:18444`);
 

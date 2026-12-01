@@ -1,11 +1,11 @@
 import { createHash, timingSafeEqual } from 'crypto';
-import { isIP } from 'net';
 import {
 	COOKIE_NAME,
 	EXCHANGE_FILE_LIMIT,
 	EXCHANGE_MAX_FILE_BYTES,
 	EXCHANGE_MAX_SESSION_BYTES,
 	EXCHANGE_MAX_TOTAL_BYTES,
+	EXCHANGE_MIN_PASSWORD,
 	LOGIN_FAILURES_MAP_MAX,
 	LOGIN_FAILURES_MAX,
 	LOGIN_KNOWN_MAX,
@@ -21,6 +21,7 @@ export type { ExchangeRequest, ExchangeResponse, ExchangeResult } from '../types
 
 const TEXT = 'text/plain; charset=utf-8';
 const XML = 'application/xml; charset=utf-8';
+const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
 const FILE_NAME = /^[A-Za-z0-9_-]+(\/[A-Za-z0-9_\-.]+)*\.[A-Za-z0-9]{1,10}$/;
 const CATALOG_MODES = ['checkauth', 'init', 'file', 'import', 'deactivate', 'complete'];
 const SALE_MODES = [
@@ -81,13 +82,26 @@ export function transportCheck(scheme: string, ip: string): ExchangeResponse | u
 			'failure\nHTTPS is required (behind a TLS proxy, send X-Forwarded-Proto and set N8N_PROXY_HOPS)',
 		);
 	}
-	if (isIP(ip) === 0) {
+	if (!isIpAddress(ip)) {
 		return text(
 			403,
 			'failure\nThe client address is not an IP address (check N8N_PROXY_HOPS and the X-Forwarded-For header the proxy sends)',
 		);
 	}
 	return undefined;
+}
+
+// node:net may not be imported in a verified node; the URL parser checks an IPv6 address as strictly as net.isIP.
+function isIpAddress(ip: string): boolean {
+	if (IPV4.test(ip)) return true;
+	const address = ip.split('%')[0];
+	if (!/^[0-9a-f:.]+$/i.test(address) || !address.includes(':')) return false;
+	try {
+		new URL(`http://[${address}]`);
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 export function couldNotRead(fileName: string): ExchangeResponse {
@@ -116,6 +130,13 @@ function dispatch(
 	const ip = clientAddress(req.ip);
 	if (!cfg.user || !cfg.password) {
 		return answer('failure\nThe exchange is not configured in n8n', 503);
+	}
+	// Only the address limits wrong logins, so a botnet's guesses are stopped by the password's length alone.
+	if (cfg.password.length < EXCHANGE_MIN_PASSWORD) {
+		return answer(
+			`failure\nThe exchange password in n8n has fewer than ${EXCHANGE_MIN_PASSWORD} characters`,
+			503,
+		);
 	}
 
 	const type =
@@ -278,7 +299,7 @@ function sha256(value: string): Buffer {
 	return createHash('sha256').update(value, 'utf8').digest();
 }
 
-/** True when this key is locked, or is new and never logged in while its address or the map is full. */
+/** True when this key is locked, or is new and never logged in while its address holds too many names. */
 function lockedOut(state: ExchangeState, address: string, key: string): boolean {
 	const failures = state.failures.get(key);
 	if (failures) return failures.count >= LOGIN_FAILURES_MAX;
@@ -287,8 +308,7 @@ function lockedOut(state: ExchangeState, address: string, key: string): boolean 
 	for (const other of state.failures.keys()) {
 		if (other.startsWith(`${address} `)) names += 1;
 	}
-	if (names >= LOGIN_NAMES_PER_ADDRESS) return true;
-	return state.failures.size >= LOGIN_FAILURES_MAP_MAX && oldestUnlocked(state) === undefined;
+	return names >= LOGIN_NAMES_PER_ADDRESS;
 }
 
 function remember(state: ExchangeState, key: string): void {
@@ -314,9 +334,9 @@ function recordFailure(state: ExchangeState, key: string, now: number): void {
 		return;
 	}
 	if (state.failures.size >= LOGIN_FAILURES_MAP_MAX) {
-		// Never a locked key: new keys must not unlock one. Only a key that logged in can pass the cap.
-		const oldest = oldestUnlocked(state);
-		if (oldest !== undefined) state.failures.delete(oldest);
+		// An unlocked key goes first. A map full of locked keys drops its oldest, so a flood cannot lock out 1C.
+		const [oldest] = state.failures.keys();
+		state.failures.delete(oldestUnlocked(state) ?? oldest);
 	}
 	state.failures.set(key, { count: 1, first: now });
 }

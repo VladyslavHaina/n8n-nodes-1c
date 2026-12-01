@@ -64,7 +64,7 @@
 				"resource": "product",
 				"operation": "checkAvailability",
 				"searchText": "={{ $fromAI('searchText', 'The product name, article or code the customer asked about', 'string') }}",
-				"limit": 5,
+				"maxProducts": 5,
 				"stockSource": "accumulation",
 				"stockDisplay": "yesNo",
 				"priceSource": "sliceLast",

@@ -1,4 +1,3 @@
-import { TextDecoder } from 'util';
 import type { IDataObject, IHttpRequestMethods, IHttpRequestOptions } from 'n8n-workflow';
 import { sleep } from 'n8n-workflow';
 import {

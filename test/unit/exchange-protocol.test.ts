@@ -25,7 +25,7 @@ import {
 	SESSION_IDLE_MS,
 } from '../../nodes/shared/constants';
 
-const cfg = { user: 'site', password: 'long-secret' };
+const cfg = { user: 'site', password: 'long-secret-of-20-chars' };
 const T0 = Date.UTC(2026, 10, 24, 9, 30, 0);
 const IP = '192.0.2.10';
 const TEXT = 'text/plain; charset=utf-8';
@@ -134,7 +134,14 @@ test('transportCheck refuses a client address that is not an IP', () => {
 		body: 'failure\nThe client address is not an IP address (check N8N_PROXY_HOPS and the X-Forwarded-For header the proxy sends)',
 		contentType: TEXT,
 	};
-	for (const ip of ['tok-A', '', '203.0.113.7, 198.51.100.1', 'z'.repeat(15000)]) {
+	for (const ip of [
+		'tok-A',
+		'',
+		'203.0.113.7, 198.51.100.1',
+		'z'.repeat(15000),
+		'127.1',
+		'::1]/x',
+	]) {
 		assert.deepEqual(transportCheck('https', ip), refused, ip.slice(0, 30));
 	}
 	for (const ip of ['2001:db8::1', '::ffff:203.0.113.7', 'fe80::1%eth0']) {
@@ -144,7 +151,7 @@ test('transportCheck refuses a client address that is not an IP', () => {
 
 test('an empty configured user or password answers 503 and compares nothing', () => {
 	for (const config of [
-		{ user: '', password: 'long-secret' },
+		{ user: '', password: 'long-secret-of-20-chars' },
 		{ user: 'site', password: '' },
 	]) {
 		const state = new ExchangeState();
@@ -164,6 +171,31 @@ test('an empty configured user or password answers 503 and compares nothing', ()
 		});
 		assert.equal(state.failures.size, 0);
 	}
+});
+
+test('a configured password under 20 characters answers 503 and compares nothing', () => {
+	const state = new ExchangeState();
+	const config = { user: 'site', password: 'x'.repeat(19) };
+	const authorization = basic(config.user, config.password);
+	const result = handle(
+		state,
+		config,
+		{
+			method: 'GET',
+			query: { type: 'catalog', mode: 'checkauth' },
+			authorization,
+			ip: IP,
+			now: T0,
+		},
+		randomBytes,
+	);
+	assert.deepEqual(result.response, {
+		status: 503,
+		body: 'failure\nThe exchange password in n8n has fewer than 20 characters',
+		contentType: TEXT,
+	});
+	assert.equal(state.sessions.size, 0);
+	assert.equal(state.failures.size, 0);
 });
 
 test('checkauth answers success, the cookie name and value, sessid and timestamp', () => {
@@ -189,7 +221,7 @@ test('checkauth answers success, the cookie name and value, sessid and timestamp
 });
 
 test('Basic credentials are read as UTF-8 and split at the first colon', () => {
-	const config = { user: 'сайт', password: 'пароль:1' };
+	const config = { user: 'сайт', password: 'пароль:длинный-и-случайный' };
 	const query = { type: 'catalog', mode: 'checkauth' };
 	const authorization = basic(config.user, config.password);
 	const result = handle(
@@ -265,7 +297,7 @@ test('failures from one IPv6 /64 share one key and lock the whole /64', () => {
 });
 
 test(
-	'the failure map stays under its cap and drops the oldest unlocked key first, never a locked one',
+	'the failure map stays under its cap and drops the oldest unlocked key first',
 	{ timeout: 60000 },
 	() => {
 		const state = new ExchangeState();
@@ -284,26 +316,13 @@ test(
 	},
 );
 
-test('a failure map full of locked keys refuses a new key before comparing its login', () => {
+test('a failure map full of locked keys drops its oldest for a new key, so 1C still logs in', () => {
 	const state = new ExchangeState();
-	const lockedKeys = Array.from({ length: LOGIN_FAILURES_MAP_MAX }, (_, i) =>
-		keyOf(`198.18.${i >> 8}.${i & 255}`),
-	);
-	for (const key of lockedKeys) {
-		state.failures.set(key, { count: LOGIN_FAILURES_MAX, first: T0 });
-	}
+	fillWithLocked(state);
 	const checkauth = { type: 'catalog', mode: 'checkauth' };
-	assert.deepEqual(call(state, checkauth, { authorization: GOOD }), LOCKED);
-	assert.deepEqual(call(state, checkauth, { authorization: BAD }), LOCKED);
-	assert.equal(state.failures.size, LOGIN_FAILURES_MAP_MAX);
-	assert.equal(state.failures.has(keyOf(IP)), false);
-
-	// One unlocked key makes room again: it is the one dropped.
-	state.failures.delete(lockedKeys[0]);
-	state.failures.set(keyOf('198.51.100.1'), { count: 1, first: T0 });
 	assert.equal(call(state, checkauth, { authorization: GOOD }).response.status, 200);
 	assert.deepEqual(call(state, checkauth, { authorization: BAD }).response, WRONG_LOGIN);
-	assert.equal(state.failures.has(keyOf('198.51.100.1')), false);
+	assert.equal(state.failures.has(keyOf('198.18.0.0')), false);
 	assert.equal(state.failures.get(keyOf(IP))?.count, 1);
 	assert.equal(state.failures.size, LOGIN_FAILURES_MAP_MAX);
 });
@@ -320,28 +339,35 @@ test('wrong logins under another user name leave the exchange user unlocked', ()
 	assert.equal(call(state, checkauth, { authorization: GOOD }).response.status, 200);
 });
 
-test('a key that logged in gets through a map full of locked keys until its own failures lock it', () => {
+test('a key in a map full of locked keys logs in until its own failures lock it', () => {
 	const state = new ExchangeState();
 	login(state);
 	fillWithLocked(state);
 	const checkauth = { type: 'catalog', mode: 'checkauth' };
 	assert.equal(call(state, checkauth, { authorization: GOOD }).response.status, 200);
-	assert.deepEqual(call(state, checkauth, { authorization: GOOD, ip: '192.0.2.11' }), LOCKED);
+	assert.equal(
+		call(state, checkauth, { authorization: GOOD, ip: '192.0.2.11' }).response.status,
+		200,
+	);
 	for (let i = 0; i < LOGIN_FAILURES_MAX; i++) {
 		assert.deepEqual(call(state, checkauth, { authorization: BAD }).response, WRONG_LOGIN);
 	}
 	assert.deepEqual(call(state, checkauth, { authorization: GOOD }), LOCKED);
-	assert.equal(state.failures.size, LOGIN_FAILURES_MAP_MAX + 1);
+	assert.equal(state.failures.size, LOGIN_FAILURES_MAP_MAX);
 });
 
-test('only the last LOGIN_KNOWN_MAX keys that logged in get through a full failure map', () => {
+test('only the last LOGIN_KNOWN_MAX keys that logged in get past an address full of names', () => {
 	const state = new ExchangeState();
 	const ipOf = (i: number) => `10.0.${i >> 8}.${i & 255}`;
 	for (let i = 0; i <= LOGIN_KNOWN_MAX; i++) login(state, 'catalog', { ip: ipOf(i) });
 	// Logging in again makes ipOf(1) the newest, so the next new key drops ipOf(2).
 	login(state, 'catalog', { ip: ipOf(1) });
 	login(state, 'catalog', { ip: ipOf(LOGIN_KNOWN_MAX + 1) });
-	fillWithLocked(state);
+	for (const i of [0, 1, 2, 3, LOGIN_KNOWN_MAX + 1]) {
+		for (let j = 0; j < LOGIN_NAMES_PER_ADDRESS; j++) {
+			state.failures.set(keyOf(ipOf(i), `guess-${j}`), { count: 1, first: T0 });
+		}
+	}
 	const status = (i: number) =>
 		call(state, { type: 'catalog', mode: 'checkauth' }, { authorization: GOOD, ip: ipOf(i) })
 			.response.status;
@@ -430,7 +456,7 @@ test('a session is accepted only under the login it was opened with', () => {
 	const init = { method: 'GET' as const, query: { type: 'catalog', mode: 'init' }, cookie, ip: IP };
 	// A rotated password, another user, or the draft credential of the test URL.
 	for (const other of [
-		{ user: cfg.user, password: 'rotated-secret' },
+		{ user: cfg.user, password: 'rotated-secret-of-20-chars' },
 		{ user: 'shop', password: cfg.password },
 	]) {
 		const result = handle(state, other, { ...init, now: T0 + 1 }, randomBytes);

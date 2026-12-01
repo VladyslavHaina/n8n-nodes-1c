@@ -699,7 +699,7 @@ test('T19: as an AI tool the product check answers in bands, 10 items at most', 
 		},
 	]);
 	// Every code holds these digits.
-	const many = await check('0000000', { limit: 50 }, TOOL);
+	const many = await check('0000000', { maxProducts: 50 }, TOOL);
 	assert.deepEqual([many.found, many.more], [10, true]);
 });
 

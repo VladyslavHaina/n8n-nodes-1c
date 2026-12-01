@@ -4,9 +4,9 @@ n8n nodes for 1C:Enterprise 8.3. Read catalogs, documents and registers. Answer 
 price?" from an AI chat bot. Create and post documents. Start a workflow when a new document appears. Receive the
 catalog, prices and stock that 1C sends to a website.
 
-Version 0.1.0, with the changes of 26 November 2026 that have no version number yet: see `CHANGELOG.md`. A private
-package: it is not published on npm. Tested against a simulated 1C, in n8n 2.48.4, and against one real 1C: the free
-Training version of platform 8.3.27. See How it was tested for what that covers and what it does not.
+Version 0.2.0, the first on npm: see `CHANGELOG.md`. MIT licence. Tested against a simulated 1C, in n8n 2.48.4,
+and against one real 1C: the free Training version of platform 8.3.27. See How it was tested for what that covers
+and what it does not.
 
 ## Which path fits your base
 
@@ -41,11 +41,11 @@ research recommends the newest 2.48 patch (2.48.8 on 24 November 2026) or stable
 untested with this package, so run the end-to-end test (see Development) on a new version before you move a client
 to it.
 
-The package comes as a file, `polidataverse-n8n-nodes-1c-0.1.0.tgz`. n8n's community-nodes screen installs only from
-an npm registry, so install the file from the command line:
+In n8n, open **Settings > Community Nodes**, choose **Install** and enter `@polidataverse/n8n-nodes-1c`. Once n8n has
+verified the package, it can also be added from the nodes panel, on n8n Cloud too. From the command line:
 
 ```bash
-mkdir -p ~/.n8n/nodes && cd ~/.n8n/nodes && npm install --omit=peer --legacy-peer-deps /path/to/polidataverse-n8n-nodes-1c-0.1.0.tgz
+mkdir -p ~/.n8n/nodes && cd ~/.n8n/nodes && npm install --omit=peer --legacy-peer-deps @polidataverse/n8n-nodes-1c
 ```
 
 Then restart n8n. Never install it with a plain `npm install`: npm would add a second copy of `n8n-workflow`, and
@@ -54,11 +54,7 @@ n8n's own errors would then show as "Internal error in the 1C node".
 In Docker (the official `n8nio/n8n` image, with `/home/node/.n8n` on a volume):
 
 ```bash
-docker cp polidataverse-n8n-nodes-1c-0.1.0.tgz <container>:/tmp/
-```
-
-```bash
-docker exec -u node <container> sh -c 'mkdir -p ~/.n8n/nodes && cd ~/.n8n/nodes && npm install --omit=peer --legacy-peer-deps /tmp/polidataverse-n8n-nodes-1c-0.1.0.tgz'
+docker exec -u node <container> sh -c 'mkdir -p ~/.n8n/nodes && cd ~/.n8n/nodes && npm install --omit=peer --legacy-peer-deps @polidataverse/n8n-nodes-1c'
 ```
 
 ```bash
@@ -488,14 +484,14 @@ Answers to 1C:
   that address. An IPv6 address counts as its /64. An exchange that is already running goes on, and a user name that
   logged in from that address since n8n started still gets in. A request without a login is never locked: checkauth
   then gets 401.
-- 503: the n8n credential has an empty user or password.
+- 503: the n8n credential has an empty user or password, or a password of fewer than 20 characters.
 - Changing the user or password ends the open sessions; 1C logs in again on its next run.
 
 Limits: UTF-8 or windows-1251 XML only; zip uploads are refused; at most 500,000 items and 128 MiB per file, 256 MiB
 per session and 512 MiB across open sessions; a file is refused when one product, offer, property or top-level group
 holds more than 100,000 XML elements, or one element's text is over 4 MiB (1C then gets "Could not read" and the file
-name); at most 4 sessions at once; a session ends after 30 minutes without a request; importing a 128 MiB file needs
-about 0.5 to 1 GB of RAM.
+name); at most 4 sessions at once; a session ends after 30 minutes without a request, or when the workflow is
+deactivated; importing a 128 MiB file needs about 0.5 to 1 GB of RAM.
 
 ## Polling trigger
 
@@ -571,7 +567,7 @@ about 0.5 to 1 GB of RAM.
 
 ## Known limits
 
-- Not in 0.1.0: our own 1C extension with an HTTP service, print-form PDFs, orders from n8n to 1C over CommerceML,
+- Not in 0.2.0: our own 1C extension with an HTTP service, print-form PDFs, orders from n8n to 1C over CommerceML,
   zip exchange, pictures, EnterpriseData, e-Factura, physical deletion, writes to registers, constants (they cannot
   be read either), a stand-alone MCP server. n8n's MCP Server Trigger can expose the 1C tool.
 - Stock per characteristic (size, colour) is not available: the answer covers the item as a whole.
@@ -591,9 +587,10 @@ about 0.5 to 1 GB of RAM.
   a fast desktop CPU (Apple M4), and longer on a small server, while the node cleans it for an AI agent.
 - **Exchange uploads.** The Exchange Trigger keeps an upload only after the login and session checks pass. It reads
   and drops up to 8 MiB of a refused one, so a stranger can still make n8n read that much per request.
-- **Login floods.** Failed logins from many addresses, such as a whole IPv6 /48, can lock out a 1C's first login
-  after n8n restarts, for 15 minutes. So can someone behind the same NAT address who knows the exchange URL, until
-  that 1C has logged in once.
+- **Login floods.** Wrong logins are limited per address, not in total, so a flood from many addresses, such as a
+  whole IPv6 /48, is stopped by the password alone: the trigger refuses one of fewer than 20 characters. Someone
+  behind the same NAT address who knows the exchange URL can lock out a 1C's first login after n8n restarts, for 15
+  minutes, until that 1C has logged in once.
 - **Some of 1C's reasons are known by their Russian wording:** a missing right on a write or on a read by key, a
   key that already exists, the session limit, the Training version's refusal of a password, a field 1C cannot
   compare or sort by. A 1C that words them differently has not been seen. There a write would show as "1C refused
@@ -659,7 +656,10 @@ npm run test:e2e
 ```
 
 The end-to-end test needs Docker, the local image `n8nio/n8n:2.48.4` and the free host ports 15678, 18445 and
-18444.
+18444. GitHub Actions runs all four on each pull request, with n8n's own package scan, and `npm audit` daily.
+
+To release, set the new version in `package.json` and `CHANGELOG.md`, merge, then push a tag with the version alone,
+such as `0.2.0`. The Publish workflow publishes it to npm with provenance; its header holds the one-time npm set-up.
 
 ### The tests against a real 1C
 
@@ -701,3 +701,7 @@ or whose rebuild fails, leaves a base changed or half built: run its `build.sh` 
 
 With the full platform in place of the Training version, the program names and paths in `Dockerfile` and
 `onec.sh` differ (`1cv8`, `webinst`, `/opt/1cv8`) and 1C needs a licence. That set-up has not been tried.
+
+## License
+
+MIT, see `LICENSE`.

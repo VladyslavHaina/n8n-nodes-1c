@@ -15,6 +15,14 @@ LLM_HOST=http://host.docker.internal:18444
 RUN=$(mktemp -d "${TMPDIR:-/tmp}/n8n-1c-e2e.XXXXXX")
 HOME_DIR=$RUN/home
 MOCKS_PID=""
+# A Linux runner's files belong to another uid than the image's node user, and a Linux container reaches the
+# mocks over the Docker bridge, not the host's loopback. Docker Desktop needs neither.
+RUN_AS=()
+HOST_GATEWAY=()
+if [ "$(uname -s)" = Linux ]; then
+	RUN_AS=(--user root -e HOME=/home/node)
+	HOST_GATEWAY=(--add-host=host.docker.internal:host-gateway)
+fi
 
 STEP_NAMES=()
 STEP_STATES=()
@@ -84,7 +92,7 @@ reset_mocks() { curl -s -X POST "$CTL/reset" -o /dev/null; }
 
 # Runs an n8n CLI command in a one-off container on the temp home, with no network.
 cli() {
-	docker run --rm --name "$NAME-cli" --network none -v "$HOME_DIR:/home/node" --env-file "$RUN/n8n.env" \
+	docker run --rm --name "$NAME-cli" --network none ${RUN_AS[@]+"${RUN_AS[@]}"} -v "$HOME_DIR:/home/node" --env-file "$RUN/n8n.env" \
 		--entrypoint n8n "$IMAGE" "$@"
 }
 
@@ -183,7 +191,7 @@ abort_unless_ok
 # ---------------------------------------------------------------------------------------------------------
 begin "4. Install the tarball in a temp n8n home"
 # --omit=peer alone still fetches the n8n-workflow peer from the registry; n8n's own installer drops peers too.
-if docker run --rm --name "$NAME-cli" --network none -v "$HOME_DIR:/home/node" -w /home/node/.n8n/nodes \
+if docker run --rm --name "$NAME-cli" --network none ${RUN_AS[@]+"${RUN_AS[@]}"} -v "$HOME_DIR:/home/node" -w /home/node/.n8n/nodes \
 	--entrypoint npm "$IMAGE" install --omit=peer --legacy-peer-deps --no-audit --no-fund --offline "/home/node/pkg/$TGZ" >"$RUN/install.log" 2>&1; then
 	ok "npm install --omit=peer --legacy-peer-deps --offline in the image (its Node and npm, no network)"
 else
@@ -255,7 +263,8 @@ abort_unless_ok
 
 # ---------------------------------------------------------------------------------------------------------
 begin "6. Start n8n-1c-e2e"
-docker run -d --name "$NAME" -p 127.0.0.1:15678:5678 -v "$HOME_DIR:/home/node" -v "$RUN/certs/ca.pem:/certs/ca.pem:ro" \
+docker run -d --name "$NAME" -p 127.0.0.1:15678:5678 ${RUN_AS[@]+"${RUN_AS[@]}"} ${HOST_GATEWAY[@]+"${HOST_GATEWAY[@]}"} \
+	-v "$HOME_DIR:/home/node" -v "$RUN/certs/ca.pem:/certs/ca.pem:ro" \
 	--env-file "$RUN/n8n.env" -e NODE_EXTRA_CA_CERTS=/certs/ca.pem -e WEBHOOK_URL=http://localhost:15678/ \
 	-e N8N_PROXY_HOPS=1 "$IMAGE" >/dev/null
 if wait_for 120 curl -sf "$BASE/healthz"; then ok "/healthz answers"; else bad "/healthz did not answer"; fi

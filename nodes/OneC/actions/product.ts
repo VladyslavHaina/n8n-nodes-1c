@@ -419,7 +419,7 @@ function priceFields(values: Set<number> | undefined): IDataObject {
 export const runProduct: ActionRunner = async (ctx) => {
 	const param: Param = (name, fallback) => ctx.fn.getNodeParameter(name, ctx.itemIndex, fallback);
 	const query = textOf(param('searchText', '')).replace(/\s+/g, ' ');
-	const limit = limitOf(ctx.toolMode, param('limit', 5), PRODUCT_MAX_LIMIT);
+	const limit = limitOf(ctx.toolMode, param('maxProducts', 5), PRODUCT_MAX_LIMIT);
 	const model = await ctx.model();
 
 	// Every name is checked against the metadata before the first data request (I6).

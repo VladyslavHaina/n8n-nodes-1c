@@ -1,5 +1,4 @@
 import type { IDataObject } from 'n8n-workflow';
-import { TextDecoder } from 'util';
 import { MAX_LITERAL_LENGTH } from '../../shared/constants';
 import { hsRequest } from '../../shared/odata/client';
 import { invalid, isRow, oneCError, parseJson } from '../../shared/odata/errors';

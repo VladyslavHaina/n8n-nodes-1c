@@ -1,8 +1,9 @@
 {
 	"name": "@polidataverse/n8n-nodes-1c",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"description": "Connect n8n to 1C:Enterprise 8.3: catalogs, documents, stock, prices and AI-agent tools over the standard OData interface",
-	"license": "UNLICENSED",
+	"license": "MIT",
+	"homepage": "https://github.com/VladyslavHaina/n8n-nodes-1c#readme",
 	"keywords": [
 		"n8n-community-node-package",
 		"1c",
@@ -10,7 +11,12 @@
 		"odata"
 	],
 	"author": {
-		"name": "Polidataverse"
+		"name": "Polidataverse",
+		"email": "166867263+VladyslavHaina@users.noreply.github.com"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/VladyslavHaina/n8n-nodes-1c.git"
 	},
 	"scripts": {
 		"build": "n8n-node build",
@@ -20,6 +26,9 @@
 		"test": "tsc -p tsconfig.test.json && node --test \".test-dist/test/unit/**/*.test.js\"",
 		"test:e2e": "bash test/e2e/run.sh",
 		"test:real": "tsc -p tsconfig.test.json && ONEC_REAL_URL=http://127.0.0.1:18080 node --test --test-concurrency=1 \".test-dist/test/real/*.test.js\""
+	},
+	"publishConfig": {
+		"access": "public"
 	},
 	"files": [
 		"dist",
@@ -50,6 +59,5 @@
 	},
 	"peerDependencies": {
 		"n8n-workflow": "*"
-	},
-	"private": true
+	}
 }
