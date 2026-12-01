@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- **Contact.** The author email is now contacts@polidataverse.com, an address that receives mail, so n8n can
+  confirm the package owner. Published from GitHub Actions through npm trusted publishing. The nodes are unchanged.
+
 ## 0.2.0, the first version on npm
 
 Ready for n8n's verification, so that the package can be installed on n8n Cloud and from the nodes panel.

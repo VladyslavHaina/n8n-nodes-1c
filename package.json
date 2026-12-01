@@ -1,6 +1,6 @@
 {
 	"name": "@polidataverse/n8n-nodes-1c",
-	"version": "0.2.0",
+	"version": "0.2.1",
 	"description": "Connect n8n to 1C:Enterprise 8.3: catalogs, documents, stock, prices and AI-agent tools over the standard OData interface",
 	"license": "MIT",
 	"homepage": "https://github.com/VladyslavHaina/n8n-nodes-1c#readme",
@@ -12,7 +12,7 @@
 	],
 	"author": {
 		"name": "Polidataverse",
-		"email": "166867263+VladyslavHaina@users.noreply.github.com"
+		"email": "contacts@polidataverse.com"
 	},
 	"repository": {
 		"type": "git",
