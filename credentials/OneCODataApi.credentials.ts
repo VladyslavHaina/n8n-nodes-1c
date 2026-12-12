@@ -182,6 +182,15 @@ export class OneCODataApi implements ICredentialType {
 				},
 			},
 			{ type: 'responseCode', properties: { value: 404, message: MESSAGES.NOT_PUBLISHED } },
+			// Cloudflare Access answers a refused service token with 302; the test cannot see where it points.
+			{
+				type: 'responseCode',
+				properties: {
+					value: 302,
+					message:
+						'The server answered with a redirect. If Cloudflare Access protects 1C, its service token is wrong, expired or not in the policy: renew it and update the credential. Otherwise use the final https address.',
+				},
+			},
 		] as ICredentialTestRequest['rules'],
 	};
 }
