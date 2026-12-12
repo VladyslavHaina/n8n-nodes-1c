@@ -178,7 +178,7 @@ export class OneCODataApi implements ICredentialType {
 				type: 'responseCode',
 				properties: {
 					value: 401,
-					message: `${MESSAGES.AUTH_FAILED} A base with no users rejects every name: create the 1C user first.`,
+					message: `${MESSAGES.AUTH_FAILED} Check both. If the 1C base has no users yet, it rejects every name: create the user first.`,
 				},
 			},
 			{ type: 'responseCode', properties: { value: 404, message: MESSAGES.NOT_PUBLISHED } },

@@ -355,6 +355,15 @@ test('mapNetworkError reads the error n8n wraps in cause and follows the 4.3 tab
 	}
 });
 
+test('a too-large HTTP-service answer does not suggest a filter or fewer fields', () => {
+	const big = () => wrapped('ERR_RESPONSE_TOO_LARGE', 'Response body exceeded');
+	assert.match(mapNetworkError(big(), 'data').message, /filter or fewer fields/);
+	const service = mapNetworkError(big(), 'hs');
+	assert.equal(service.code, 'RESPONSE_TOO_LARGE');
+	assert.doesNotMatch(service.message, /filter|fields/);
+	assert.match(service.message, /HTTP service/);
+});
+
 test('toNodeError: NodeApiError with httpCode for HTTP and network codes, NodeOperationError for ours', () => {
 	const operation = ['INVALID_INPUT', 'CONFIGURATION', 'READ_ONLY', 'TOOL_REFUSED', 'INTERNAL'];
 	for (const code of Object.keys(MESSAGES) as OneCErrorCode[]) {

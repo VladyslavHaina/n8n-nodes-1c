@@ -370,7 +370,14 @@ export function mapNetworkError(err: unknown, kind: RequestKind): OneCError {
 		return oneCError('UNREACHABLE', { retryable: true });
 	}
 	if (code !== undefined && TLS_CODE.test(code)) return oneCError('TLS_ERROR');
-	if (code === 'ERR_RESPONSE_TOO_LARGE') return oneCError('RESPONSE_TOO_LARGE');
+	if (code === 'ERR_RESPONSE_TOO_LARGE') {
+		return kind === 'hs'
+			? oneCError('RESPONSE_TOO_LARGE', {
+					message:
+						'The 1C answer is larger than this node accepts. Ask your 1C partner to make the HTTP service return less per call, for example in pages.',
+				})
+			: oneCError('RESPONSE_TOO_LARGE');
+	}
 	return oneCError('UNREACHABLE');
 }
 
