@@ -237,7 +237,7 @@ test('Test says what is wrong: no objects, no such user, no OData there, a refus
 	assert.match(await press(EMPTY_BASE), /^OData is on but publishes no objects\./);
 	assert.equal(
 		await press(TRADE_BASE, 'nobody'),
-		'1C rejected the user name or password. A base with no users rejects every name: create the 1C user first.',
+		'1C rejected the user name or password. Check both. If the 1C base has no users yet, it rejects every name: create the user first.',
 	);
 	assert.equal(await press('/shop'), MESSAGES.NOT_PUBLISHED);
 	// The Training version answers 400 to a password that is not empty and to a second session.
