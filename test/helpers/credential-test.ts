@@ -13,7 +13,10 @@ export async function pressTest(
 	const { request, rules = [] } = credential.test;
 	const sent = { ...request, baseURL: String(data.baseUrl) } as IHttpRequestOptions;
 	const { baseURL, url, headers } = await credential.authenticate(data, sent);
-	const response = await fetch(`${baseURL}${url}`, { headers: headers as Record<string, string> });
+	const response = await fetch(`${baseURL}${url}`, {
+		headers: headers as Record<string, string>,
+		redirect: request.disableFollowRedirect ? 'manual' : 'follow',
+	});
 	const { status } = response;
 	// trim() takes off the byte order mark 1C puts before its own error bodies.
 	const text = (await response.text()).trim();

@@ -243,6 +243,8 @@ test('Test says what is wrong: no objects, no such user, no OData there, a refus
 	// The Training version answers 400 to a password that is not empty and to a second session.
 	mock.set({ failNext: { status: 400, body: '{"#exception":"Exception"}' } });
 	assert.match(await press(TRADE_BASE), /^The server answered 400 \(bad request\)\. The Training/);
+	mock.set({ cfAccessRedirect: true });
+	assert.match(await press(TRADE_BASE), /redirect\. If Cloudflare Access protects 1C, its service token/);
 });
 
 test('the credential test does not follow a redirect, which could take the password elsewhere', () => {

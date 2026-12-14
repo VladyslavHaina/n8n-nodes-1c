@@ -342,7 +342,8 @@ reset_mocks
 execute e2e1cHttpNode001 http-node.out
 ctl odata-log http-node-log.json
 assert_js "HTTP Request node with the 1C credential is refused" "$RUN/http-node.out" '[/restricted to specific nodes/.test(text), (text.match(/[^\n]*restricted[^\n]*/) || [text.slice(-300)])[0]]'
-assert_js "the mock saw no request" "$RUN/http-node-log.json" '[d.length === 0, d.length + " request(s)"]'
+# The published poller may read the mock meanwhile; only the node's own marked request counts.
+assert_js "the mock saw no request from the node" "$RUN/http-node-log.json" '[!d.some((x) => /marker=http-node/.test(x.url)), d.map((x) => x.method + " " + x.url)]'
 
 execute e2e1cErrorOut001 error-output.out
 assert_js "a read 1C refuses leaves through the error output, with 1C's reason in details" "$RUN/error-output.out" '{ const m = d.data.resultData.runData["Refused read"][0].data.main; [m[0].length === 0 && /^1C cannot compare/.test(m[1][0].json.error) && /Нельзя сравнивать/.test(m[1][0].json.details), m] }'
