@@ -4,8 +4,15 @@ import { namesIfPossible } from '../OneC/actions/common';
 import { MANUAL_SAMPLE, MAX_OR_VALUES } from '../shared/constants';
 import { extensionRequest } from '../shared/extension';
 import { odataRequest } from '../shared/odata/client';
-import { invalid, isRow, oneCError, PUBLISH_HINT, toNodeError } from '../shared/odata/errors';
-import { guidLiteral } from '../shared/odata/literals';
+import {
+	invalid,
+	isRow,
+	OneCError,
+	oneCError,
+	PUBLISH_HINT,
+	toNodeError,
+} from '../shared/odata/errors';
+import { guidLiteral, nowLocal } from '../shared/odata/literals';
 import type { ODataModel } from '../shared/odata/metadata';
 import {
 	entityTypeOf,
@@ -24,10 +31,15 @@ import type { ClientContext } from '../shared/types';
 const COMPARE_MAX = 20000;
 /** Changes found by a comparison that one poll reads and emits; the next poll goes on with the rest. */
 const CHANGES_PER_POLL = 100;
-/** Events of the extension that one poll takes, with their records and without. */
-// n8n 3 gives a poll 45 seconds, and records are read ten at a time.
-const RECORDS_PER_POLL = 100;
-const EVENTS_PER_POLL = 500;
+/** The most events of the extension that start one run, with their records and without. */
+const RECORDS_PER_RUN = 1000;
+const EVENTS_PER_RUN = 5000;
+/** n8n 3 abandons a poll after 45 seconds, so after this time a poll hands over what it has. */
+const READ_ON_MS = 25_000;
+/** Between so many records, and between so many confirmations, a poll checks the time again. */
+const RECORDS_AT_ONCE = 50;
+// 1C deletes confirmed events one by one, each in a transaction of its own.
+const CONFIRM_AT_ONCE = 1000;
 
 /**
  * Shows a gap in the changes as one failed execution, which also starts the Error Workflow, while the poll goes on.
@@ -258,6 +270,15 @@ export async function pollByComparing(
 	return items;
 }
 
+/** What is said when 1C did not record every change. */
+const GAPS = {
+	missed:
+		'This trigger did not ask 1C for changes for more than seven days, and 1C then stops recording them. The changes it still had were handed over, the later ones are missing.',
+	unknown:
+		'1C no longer knew this trigger. This happens after a long time without a poll, or when the extension was installed again. Changes made in 1C in the meantime are missing.',
+	off: '1C answered without the extension for a while. If the extension was switched off or in Safe mode, the changes made in 1C in that time were not recorded and are missing.',
+};
+
 /** Takes the events the 1C extension recorded with each save, and confirms them with the next poll. */
 export async function pollExtension(
 	fn: IPollFunctions,
@@ -269,41 +290,86 @@ export async function pollExtension(
 	const types = sets.map((set) => watched(model, set));
 	const events = chosen(fn, 'extensionEvents', ['created', 'posted']);
 	const includeRecord = fn.getNodeParameter('includeRecord', true) === true;
+	const ignoreOwn = fn.getNodeParameter('ignoreOwn', true) === true;
 	if (fn.getMode() === 'manual') {
+		const { capabilities } = await extensionRequest(client, 'GET', 'info');
+		const recording = isRow(capabilities) ? capabilities.events : undefined;
+		if (isRow(recording) && recording.available === false) {
+			throw oneCError('NOT_SUPPORTED', { message: String(recording.reason) });
+		}
 		return await extensionSample(client, model, types[0], includeRecord);
 	}
 
+	const deadline = Date.now() + Math.min(READ_ON_MS, fn.getPollBudgetMs?.() ?? READ_ON_MS);
 	const data = fn.getWorkflowStaticData('node');
 	const base = `${client.creds.origin}${client.creds.basePath}`;
-	const known = data.subscribed === base && typeof data.subscription === 'string';
+	// The same base can get a new address. The number is random, so another base does not know it and starts anew.
+	const known = typeof data.subscription === 'string';
 	const subscription = known ? (data.subscription as string) : randomUUID();
-	const answer = await extensionRequest(client, 'POST', 'events', {
-		body: {
-			subscription,
-			types,
-			confirm: known && Array.isArray(data.received) ? data.received : [],
-			ignoreOwn: fn.getNodeParameter('ignoreOwn', true) === true,
-			limit: includeRecord ? RECORDS_PER_POLL : EVENTS_PER_POLL,
-		},
-	});
-	if (!Array.isArray(answer.events) || !answer.events.every(isRow)) throw oneCError('BAD_RESPONSE');
-	if (known && answer.started === true) {
-		fn.logger.warn(
-			'1C had dropped the subscription of this trigger, because nothing asked for its events for seven days. Changes made in 1C since then are not reported.',
+	const isWanted = (event: Record<string, unknown>) =>
+		// Events of an object that was taken off the list can still wait in the queue.
+		types.includes(String(event.type)) &&
+		(events.has(String(event.event)) || (event.isNew === true && events.has('created')));
+	const most = includeRecord ? RECORDS_PER_RUN : EVENTS_PER_RUN;
+	let wanted: Array<Record<string, unknown>> = [];
+	let unconfirmed: unknown[] = Array.isArray(data.received) ? data.received : [];
+	let more = true;
+	do {
+		const confirm = unconfirmed.slice(0, CONFIRM_AT_ONCE);
+		unconfirmed = unconfirmed.slice(CONFIRM_AT_ONCE);
+		// Until all are confirmed, 1C would only give the same events again.
+		const last = unconfirmed.length === 0;
+		const limit = last ? wanted.length + most : 1;
+		const body = { subscription, types, confirm, ignoreOwn, limit };
+		const answer = await extensionRequest(client, 'POST', 'events', { body }).catch(
+			(error: unknown) => {
+				// Without the extension 1C answers 404, and in Safe mode the extension refuses.
+				const off =
+					error instanceof OneCError &&
+					(error.code === 'CONFIGURATION' || error.code === 'NOT_SUPPORTED');
+				if (!off || !known || data.off === true) throw error;
+				// The first good poll has to know this, and n8n 3 keeps no state of a poll that throws.
+				data.off = true;
+				fn.__emitError(toNodeError(fn, error, 0, false));
+				return undefined;
+			},
 		);
-	}
-	// Events of an object that was taken off the list can still wait in the queue; they are only confirmed.
-	const wanted = answer.events.filter(
-		(event) =>
-			types.includes(String(event.type)) &&
-			(events.has(String(event.event)) || (event.isNew === true && events.has('created'))),
-	);
+		if (answer === undefined) return [];
+		if (!Array.isArray(answer.events) || !answer.events.every(isRow)) {
+			throw oneCError('BAD_RESPONSE');
+		}
+		let gap: string | undefined;
+		if (answer.missed === true) gap = GAPS.missed;
+		else if (known && answer.started === true && data.subscribed === base) gap = GAPS.unknown;
+		else if (data.off === true) gap = GAPS.off;
+		// At once, because 1C says it only once and this poll can still fail.
+		if (gap !== undefined) {
+			const since = typeof data.polled === 'string' ? ` at ${data.polled}` : '';
+			reportGap(fn, `${gap} Check in 1C what was changed after the last good poll${since}.`);
+		}
+		delete data.off;
+		if (!last) continue;
+		wanted = answer.events.filter(isWanted);
+		// What the workflow gets is confirmed by the next poll, in case n8n does not keep this one. The rest can go now.
+		unconfirmed = answer.events
+			.filter((event) => !isWanted(event))
+			.map((event) => String(event.id));
+		more = answer.more === true && wanted.length < most;
+	} while (more && Date.now() < deadline);
+	wanted = wanted.slice(0, most);
+
 	const records = new Map<string, IDataObject>();
-	if (includeRecord) {
+	for (let i = 0; includeRecord && i < wanted.length; i += RECORDS_AT_ONCE) {
+		if (i > 0 && Date.now() >= deadline) {
+			wanted = wanted.slice(0, i);
+			break;
+		}
+		const part = wanted.slice(i, i + RECORDS_AT_ONCE);
 		for (const type of types) {
-			const keys = wanted
+			const keys = part
 				.filter((event) => event.type === type && event.event !== 'deleted')
-				.map((event) => String(event.Ref_Key).toLowerCase());
+				.map((event) => String(event.Ref_Key).toLowerCase())
+				.filter((key) => !records.has(`${type}\n${key}`));
 			// A record the 1C user may not see is left out; otherwise the whole read, and so each poll, would fail.
 			for (const [key, record] of await readRecords(
 				client,
@@ -319,7 +385,8 @@ export async function pollExtension(
 	// Stored last: a failure above leaves the events unconfirmed, and the next poll gets them again.
 	data.subscribed = base;
 	data.subscription = subscription;
-	data.received = answer.events.map((event) => String(event.id));
+	data.received = [...unconfirmed, ...wanted.map((event) => String(event.id))];
+	data.polled = nowLocal(client.creds.timeZone || fn.getTimezone());
 	return wanted.map(({ event, isNew, type, Ref_Key, time, user }) => ({
 		json: {
 			Ref_Key,
