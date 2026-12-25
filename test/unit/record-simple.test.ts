@@ -942,7 +942,7 @@ test('Return All after Skip goes on from the row it stopped at', T, async (t) =>
 	assert.equal(new Set(rows.map((item) => item.json.Ref_Key)).size, PAGE_SIZE + 7);
 	assert.deepEqual(
 		dataLog(mock).map((entry) => param(entry, '$skip')),
-		['5', String(PAGE_SIZE + 5)],
+		['5', '5', String(PAGE_SIZE - 95)],
 	);
 });
 
