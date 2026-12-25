@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import type { IDataObject, INodeExecutionData } from 'n8n-workflow';
 import type { ExtensionAnswer } from '../../shared/extension';
 import { extensionCall, extensionRequest } from '../../shared/extension';
@@ -5,10 +6,14 @@ import { invalid, isRow, oneCError } from '../../shared/odata/errors';
 import { assertName } from '../../shared/odata/url';
 import { cleanRecord } from '../../shared/output';
 import type { ActionContext, ActionRunner } from '../../shared/types';
+import { uuidFromKey } from '../../shared/uuid';
 import { param, readText, textOf } from './common';
+import { unanswered } from './record';
 import { guidOf } from './values';
 
 const MAX_PRINTED = 100;
+const UPLOAD_AGAIN =
+	'Look at the files of the record before you run it again: only version 1.1.0 or later of the extension in 1C does not attach the same file twice.';
 
 function fileField(ctx: ActionContext): string {
 	const field = textOf(param(ctx, 'binaryPropertyName', 'data'));
@@ -111,10 +116,13 @@ export const runFile: ActionRunner = async (ctx, operation) => {
 			const binary = fn.helpers.assertBinaryData(itemIndex, field);
 			const body = await fn.helpers.getBinaryDataBuffer(itemIndex, field);
 			const name = textOf(read('fileName')) || binary.fileName || 'file';
+			// The same file for the same record has the same key, so 1C can tell a second upload from a new file.
+			const content = createHash('sha256').update(body).digest('hex');
+			const key = uuidFromKey([...query.map(([, value]) => value), name, content].join('\n'));
 			const json = await extensionRequest(client, 'POST', 'file', {
-				query: [...query, ['name', name]],
+				query: [...query, ['name', name], ['key', key]],
 				body,
-			});
+			}).catch((error: unknown) => unanswered(error, UPLOAD_AGAIN));
 			return [{ json: json as IDataObject }];
 		}
 		default:

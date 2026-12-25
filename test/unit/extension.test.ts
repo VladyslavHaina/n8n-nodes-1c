@@ -756,14 +756,42 @@ test('Upload sends the bytes as they are under a name with any letters', T, asyn
 		assert.equal(`${sent.method} ${sent.action}`, 'POST file');
 		assert.equal(sent.headers['content-type'], 'application/octet-stream');
 		assert.ok(sent.body.equals(bytes), 'the bytes are unchanged');
-		assert.deepEqual(sent.query, { type: ORDERS, id: IDS.orderPosted, name: expected });
+		const { key, ...named } = sent.query;
+		assert.match(key, /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+		assert.deepEqual(named, { type: ORDERS, id: IDS.orderPosted, name: expected });
 		const stored = mock.files[mock.files.length - 1];
 		const { type, Ref_Key } = stored;
 		const modified = '2026-12-25T10:15:00';
 		assert.deepEqual(json, { type, Ref_Key, name: expected, size: bytes.length, modified });
 	}
 	assert.match(mock.log[0].url, /%2B%20TVA%20%26%20/);
-	assert.match(mock.log[0].url, /%231%20100%25\.png$/);
+	assert.match(mock.log[0].url, /%231%20100%25\.png&key=/);
+});
+
+test('the same file for the same record is attached once by extension 1.1.0', T, async (t) => {
+	const mock = await start(t, { version: '1.1.0' });
+	const before = mock.files.length;
+	const upload = async (text: string, extra: IDataObject = {}) => {
+		const data = { data: Buffer.from(text).toString('base64'), mimeType: 'text/plain' };
+		const parameters = file('upload', { fileName: 'contract.txt', ...extra });
+		const [json] = await run(mock, parameters, { items: [{ json: {}, binary: { data } }] });
+		return [json.Ref_Key, json.result];
+	};
+	const [key, first] = await upload('v1');
+	assert.equal(first, 'created');
+	assert.deepEqual(await upload('v1', { key: IDS.orderPosted.toUpperCase() }), [key, 'unchanged']);
+	// Another content, name or record is another file.
+	const others = [await upload('v2'), await upload('v1', { fileName: 'copy.txt' })];
+	others.push(await upload('v1', { key: IDS.orderDraft }));
+	assert.equal(new Set([key, ...others.map(([other]) => other)]).size, 4);
+	assert.equal(mock.files.length, before + 4);
+	// An older extension would attach it twice, so after a lost answer somebody has to look first.
+	mock.set({ dropNext: true });
+	const { message } = await failure(upload('v1'));
+	assert.ok(
+		message.startsWith(`The connection to 1C broke. ${UNKNOWN} Look at the files`),
+		message,
+	);
 });
 
 test('each input item is uploaded from its own field to its own record', T, async (t) => {
