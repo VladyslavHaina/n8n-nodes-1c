@@ -82,6 +82,8 @@ export interface MockSettings {
 	commitThenDrop?: boolean;
 	/** POST stores a new object under a Ref_Key of its own and ignores the one in the body. */
 	ownRefKey?: boolean;
+	/** Refuses X____Presentation, as an older 1C that does not know it. */
+	noNames?: boolean;
 	/** Every answer body is padded to at least this many bytes ($metadata with filler types, others with spaces). */
 	oversizeBytes?: number;
 	/** JSON answers start with a UTF-8 BOM. */
@@ -354,19 +356,34 @@ function coerceValue(prop: MockProperty, value: unknown): unknown {
 	}
 }
 
-function toJson(row: Row, props: MockProperty[]): Row {
+/** What $select asks for: properties, texts of fields (X____Presentation) and parts of tables (Table/...). */
+interface Selection {
+	props: MockProperty[];
+	texts: string[];
+	tables: Map<string, Selection>;
+}
+
+const PRESENTATION = '____Presentation';
+
+function toJson(row: Row, selection: Selection, textOf: (row: Row, name: string) => unknown): Row {
 	const out: Row = {};
-	for (const prop of props) {
+	for (const prop of selection.props) {
 		const value = row[prop.name];
 		if (value === undefined) continue;
 		const rowType = rowTypeOf(prop);
 		if (rowType) {
 			const lineProps = MODEL.types.get(rowType)?.properties ?? [];
-			out[prop.name] = (value as Row[]).map((line) => toJson(line, lineProps));
+			const lines = selection.tables.get(prop.name) ?? {
+				props: lineProps,
+				texts: [],
+				tables: new Map(),
+			};
+			out[prop.name] = (value as Row[]).map((line) => toJson(line, lines, textOf));
 		} else {
 			out[prop.name] = prop.type === 'Edm.Int64' ? String(value) : value;
 		}
 	}
+	for (const name of selection.texts) out[name + PRESENTATION] = textOf(row, name);
 	return out;
 }
 
@@ -675,6 +692,8 @@ class MockServer {
 		const type = model.types.get(name);
 		if (!set || !type) throw fail(404, '8', `The entity set ${name} is not found`);
 		if (args !== undefined) {
+			if (set.kind === 'records' && set.register === set.name && parts.length === 1)
+				return this.registerRow(ctx, set, type, args);
 			if (type.keys.length !== 1 || type.keys[0] !== 'Ref_Key') {
 				throw fail(400, '0', 'The mock reads entities only by a single Ref_Key; use $filter');
 			}
@@ -801,11 +820,12 @@ class MockServer {
 		const count = list.length;
 		const skip = options.skip ?? 0;
 		list = list.slice(skip, options.top === undefined ? undefined : skip + options.top);
-		const props = this.selection(type, options.select);
+		const selection = this.selection(type, options.select);
+		const { props } = selection;
 		if (ctx.json) {
 			const body: Row = { 'odata.metadata': context };
 			if (options.inlinecount) body['odata.count'] = String(count);
-			body.value = list.map((row) => toJson(row, props));
+			body.value = list.map((row) => toJson(row, selection, (r, name) => this.textOf(r, name)));
 			return this.json(ctx, 200, body);
 		}
 		const entries = list.map((row, i) => {
@@ -823,22 +843,61 @@ class MockServer {
 		});
 	}
 
-	// `*` is every field and table, `**` every field but the tables; both mix with names (`**,Товары`).
-	private selection(type: MockType, select: string | undefined): MockProperty[] {
+	// `*` is every field and table, `**` every field but the tables; both mix with names (`**,Товары`). As measured on
+	// 1C 8.3.27, `X____Presentation` is the text of a field, `*____Presentation` of all, and `Table/...` selects columns.
+	private selection(type: MockType, select: string | undefined): Selection {
 		const text = (select ?? '').trim();
-		if (text === '') return type.properties;
+		const tables = new Map<string, Selection>();
+		if (text === '') return { props: type.properties, texts: [], tables };
 		const chosen = new Set<MockProperty>();
+		const texts = new Set<string>();
+		const columns = new Map<string, string[]>();
+		const plain = type.properties.filter((p) => !rowTypeOf(p));
+		// The text of a link is asked for without _Key.
+		const bases = plain
+			.filter((p) => p.name !== 'Ref_Key' && !p.name.endsWith('_Type'))
+			.map((p) => p.name.replace(/_Key$/, ''));
 		for (const raw of text.split(',')) {
 			const name = raw.trim();
+			const slash = name.indexOf('/');
+			const prop = type.properties.find(
+				(p) => p.name === (slash < 0 ? name : name.slice(0, slash)),
+			);
 			if (name === '*' || name === '**') {
-				for (const p of type.properties) if (name === '*' || !rowTypeOf(p)) chosen.add(p);
-				continue;
+				for (const p of name === '*' ? type.properties : plain) chosen.add(p);
+			} else if (name.endsWith(PRESENTATION) && slash < 0) {
+				const base = name.slice(0, -PRESENTATION.length);
+				if (this.state.settings.noNames || (base !== '*' && !bases.includes(base)))
+					throw fail(400, '6', `Сегмент пути ${name} не найден!`);
+				for (const field of base === '*' ? bases : [base]) texts.add(field);
+			} else if (!prop) {
+				throw fail(400, '6', `The property ${name} is not found`);
+			} else {
+				chosen.add(prop);
+				if (slash >= 0)
+					columns.set(prop.name, [...(columns.get(prop.name) ?? []), name.slice(slash + 1)]);
 			}
-			const prop = type.properties.find((p) => p.name === name);
-			if (!prop) throw fail(400, '6', `The property ${name} is not found`);
-			chosen.add(prop);
 		}
-		return [...chosen];
+		for (const [table, names] of columns) {
+			const rowType = MODEL.types.get(
+				rowTypeOf(type.properties.find((p) => p.name === table)!) ?? '',
+			);
+			if (!rowType) throw fail(400, '6', `The property ${table} is not a table`);
+			tables.set(table, this.selection(rowType, names.join(',')));
+		}
+		return { props: [...chosen], texts: [...texts], tables };
+	}
+
+	/** What 1C shows for a field: the name of a linked record, or the value as text. */
+	private textOf(row: Row, name: string): unknown {
+		const key = row[`${name}_Key`] ?? (row[`${name}_Type`] === undefined ? undefined : row[name]);
+		if (key === undefined) return String(row[name] ?? '');
+		if (key === EMPTY_GUID || key === '') return '';
+		for (const rows of this.state.rows.values()) {
+			const linked = rows.find((r) => r.Ref_Key === key);
+			if (linked) return linked.Description ?? `${String(linked.Number)} (${String(linked.Date)})`;
+		}
+		return `<Объект не найден> (${String(key)})`;
 	}
 
 	private sendEntity(
@@ -850,9 +909,10 @@ class MockServer {
 		status = 200,
 		headers: Record<string, string> = {},
 	): void {
-		const props = this.selection(type, options.select);
+		const selection = this.selection(type, options.select);
+		const { props } = selection;
 		if (ctx.json) {
-			const fields = toJson(row, props);
+			const fields = toJson(row, selection, (r, name) => this.textOf(r, name));
 			// Only a list gives each table row the Ref_Key of its object.
 			for (const lines of Object.values(fields)) {
 				if (Array.isArray(lines)) for (const line of lines as Row[]) delete line.Ref_Key;
@@ -991,7 +1051,40 @@ class MockServer {
 		ctx.req.socket.destroy();
 	}
 
+	/** One row of an independent register, by all its keys: Register(Period=datetime'...',Валюта_Key=guid'...'). */
+	private registerRow(ctx: Ctx, set: MockSet, type: MockType, args: string): void {
+		const keys = new Map(
+			[...splitArgs(args)].map(([name, text]) => [name, parseLiteral(text).value]),
+		);
+		const missing = type.keys.find((name) => !keys.has(name));
+		if (missing !== undefined) throw fail(400, '14', `The key has no ${missing}`);
+		const rows = this.stored(set.name);
+		const index = rows.findIndex((row) =>
+			type.keys.every((name) => compareValues(row[name], keys.get(name)) === 0),
+		);
+		if (index < 0) throw fail(404, '9', 'Экземпляр сущности не найден');
+		if (ctx.method === 'DELETE') {
+			rows.splice(index, 1);
+			return this.send(ctx, 204, '', {});
+		}
+		if (ctx.method === 'PATCH') {
+			rows[index] = { ...rows[index], ...this.coerce(type, this.jsonBody(ctx), 'update') };
+		} else if (ctx.method !== 'GET') throw fail(405, '19', METHOD_NOT_ALLOWED);
+		return this.sendEntity(ctx, set, type, rows[index], { inlinecount: false, args: new Map() });
+	}
+
+	private addRegisterRow(ctx: Ctx, set: MockSet, type: MockType): void {
+		const row = completeRow(MODEL, set.name, this.coerce(type, this.jsonBody(ctx), 'create'));
+		const rows = this.stored(set.name);
+		if (rows.some((r) => type.keys.every((name) => compareValues(r[name], row[name]) === 0)))
+			throw fail(400, '15', 'Запись с такими полями уже существует');
+		rows.push(row);
+		return this.sendEntity(ctx, set, type, row, { inlinecount: false, args: new Map() }, 201);
+	}
+
 	private create(ctx: Ctx, set: MockSet, type: MockType): void {
+		if (set.kind === 'records' && set.register === set.name)
+			return this.addRegisterRow(ctx, set, type);
 		if (set.kind === 'tabular')
 			throw fail(400, '13', 'Rows of a tabular section cannot be created directly');
 		if (set.kind === 'recordSet' || set.kind === 'records')
@@ -1211,9 +1304,14 @@ class MockServer {
 			});
 		// Without Dimensions, $select groups the totals by the dimensions it names.
 		const selected = options.select?.split(',').map((name) => name.trim());
-		const grouped = selected
-			? register.dimensions.filter((d) => selected.includes(d))
-			: register.dimensions;
+		const all = selected?.includes('*') || selected?.includes('**');
+		// 1C then has only the chosen dimensions, and fails on the texts of the others.
+		if (dims.length > 0 && selected?.includes(`*${PRESENTATION}`))
+			throw fail(500, '-1', '{(1, 110)}: Поле не найдено "alias1.Склад"');
+		const grouped =
+			selected && !all
+				? register.dimensions.filter((d) => selected.includes(d))
+				: register.dimensions;
 		const rows = this.compute(
 			register,
 			fn,

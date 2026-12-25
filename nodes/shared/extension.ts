@@ -1,6 +1,8 @@
 import type { ClientContext, OneCErrorCode } from './types';
+import { TIMEOUT_VIRTUAL_MS } from './constants';
 import { hsRequest } from './odata/client';
 import { isRow, OneCError, oneCError, parseJson } from './odata/errors';
+import { isPrivate } from './toolMode';
 
 /** The address of our 1C extension under /hs/ of the publication. The extension's source is in extension/. */
 const ROOT = 'n8n-polidataverse/v1/';
@@ -46,9 +48,11 @@ export async function extensionCall(
 	call: ExtensionCall = {},
 ): Promise<ExtensionAnswer> {
 	try {
-		return await hsRequest(ctx, { method, path: ROOT + action, ...call });
+		// A report or a big query answers only when it is ready.
+		const timeout = TIMEOUT_VIRTUAL_MS;
+		return await hsRequest(ctx, { method, path: ROOT + action, timeout, ...call });
 	} catch (error) {
-		throw error instanceof OneCError ? explain(error) : error;
+		throw error instanceof OneCError ? explain(error, ctx.toolMode) : error;
 	}
 }
 
@@ -64,12 +68,15 @@ export async function extensionRequest(
 	return json;
 }
 
-function explain(error: OneCError): OneCError {
+function explain(error: OneCError, toolMode: boolean): OneCError {
 	const parsed = parseJson(error.body ?? '');
 	const own = isRow(parsed) && isRow(parsed.error) ? parsed.error : undefined;
 	if (own !== undefined && typeof own.message === 'string') {
 		const messages = Array.isArray(own.messages) ? own.messages.filter(Boolean).join(' ') : '';
-		return oneCError(CODES[String(own.code)] ?? 'SERVER_ERROR', {
+		const code = CODES[String(own.code)] ?? 'SERVER_ERROR';
+		// 1C's own words can hold names, paths and links, so an AI agent gets only the kind of the error.
+		if (toolMode) return oneCError(code, { httpStatus: error.httpStatus });
+		return oneCError(code, {
 			message: own.message,
 			httpStatus: error.httpStatus,
 			oneCMessage: [messages, `Request ${String(own.requestId)} in 1C's event log.`]
@@ -84,17 +91,29 @@ function explain(error: OneCError): OneCError {
 	return error;
 }
 
-/** Rows of a query or a report: the extension sends column names once and each row as a list. */
-export function rowsOf(answer: Record<string, unknown>): Array<Record<string, unknown>> {
+/**
+ * Rows of a query or a report: the extension sends column names once and each row as a list. For an AI agent a
+ * column that looks like personal data or cost is refused, as a chosen field of that name is.
+ */
+export function rowsOf(
+	answer: Record<string, unknown>,
+	toolMode: boolean,
+): Array<Record<string, unknown>> {
 	const { columns, rows } = answer;
 	if (!Array.isArray(columns) || !Array.isArray(rows)) throw oneCError('BAD_RESPONSE');
+	const refused = toolMode ? columns.find((name) => isPrivate(String(name))) : undefined;
+	if (refused !== undefined) {
+		throw oneCError('TOOL_REFUSED', {
+			message: `The result has the column ${String(refused)}, which looks like personal data or cost. An AI agent may not get it: leave it out of the query or the report.`,
+		});
+	}
 	return rows.map((row: unknown) => {
 		if (!Array.isArray(row)) throw oneCError('BAD_RESPONSE');
 		return Object.fromEntries(
 			columns.map((name, i): [string, unknown] => {
 				const value: unknown = row[i];
 				// A table inside a row, such as the goods of an order.
-				return [String(name), isRow(value) ? rowsOf(value) : value];
+				return [String(name), isRow(value) ? rowsOf(value, toolMode) : value];
 			}),
 		);
 	});

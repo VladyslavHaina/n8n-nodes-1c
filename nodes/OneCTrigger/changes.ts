@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import type { IDataObject, INodeExecutionData, IPollFunctions } from 'n8n-workflow';
+import { namesIfPossible } from '../OneC/actions/common';
 import { MANUAL_SAMPLE, MAX_OR_VALUES } from '../shared/constants';
 import { extensionRequest } from '../shared/extension';
 import { invalid, isRow, oneCError, PUBLISH_HINT } from '../shared/odata/errors';
@@ -49,12 +50,18 @@ async function readRecords(
 	model: ODataModel,
 	set: string,
 	keys: string[],
+	allowedOnly = false,
 ): Promise<Map<string, IDataObject>> {
 	const found = new Map<string, IDataObject>();
 	for (let i = 0; i < keys.length; i += MAX_OR_VALUES) {
 		const group = keys.slice(i, i + MAX_OR_VALUES);
 		const filter = group.map((key) => `Ref_Key eq ${guidLiteral(key)}`).join(' or ');
-		for (const record of await readWhole(client, model, set, [['$filter', filter]], group.length)) {
+		const query: Array<[string, string]> = [
+			['$filter', filter],
+			['$orderby', 'Ref_Key asc'],
+			...(allowedOnly ? [['allowedOnly', 'true'] as [string, string]] : []),
+		];
+		for (const record of await readWhole(client, model, set, query, group.length)) {
 			found.set(String(record.Ref_Key).toLowerCase(), record);
 		}
 	}
@@ -67,7 +74,6 @@ async function readWhole(
 	set: string,
 	query: Array<[string, string]>,
 	max: number,
-	orderBy = 'Ref_Key asc',
 ): Promise<IDataObject[]> {
 	const tables = tabularSections(model, set);
 	const rowTypes = new Map(
@@ -75,21 +81,14 @@ async function readWhole(
 	);
 	const types = new Map(entityTypeOf(model, set).properties.map((p) => [p.name, p.type]));
 	const read = async (select: string[]) =>
-		await fetchRows(
-			client,
-			entityPath(set),
-			[...query, ['$orderby', orderBy], ['$select', select.join(',')]],
-			max,
-		);
+		await fetchRows(client, entityPath(set), [...query, ['$select', select.join(',')]], max);
 	const named = [
 		'**',
 		ALL_NAMES,
 		...tables.flatMap(({ name }) => [`${name}/**`, `${name}/${ALL_NAMES}`]),
 	];
-	// An older 1C does not give names; its records come without them.
-	const rows = await read(named).catch(
-		async () => await read(['**', ...tables.map((t) => t.name)]),
-	);
+	const plain = ['**', ...tables.map((t) => t.name)];
+	const rows = await namesIfPossible(true, async (names) => await read(names ? named : plain));
 	return rows.map((row) => {
 		const record = withNames(row, types);
 		for (const [name, columns] of rowTypes) {
@@ -108,8 +107,25 @@ async function readWhole(
 async function sample(client: ClientContext, model: ODataModel, set: string, event: string) {
 	const fields = entityTypeOf(model, set).properties.map((p) => p.name);
 	const order = fields.includes('Date') ? 'Date desc,Ref_Key asc' : 'Ref_Key asc';
-	const records = await readWhole(client, model, set, [], MANUAL_SAMPLE, order);
+	const records = await readWhole(client, model, set, [['$orderby', order]], MANUAL_SAMPLE);
 	return records.map((record) => ({ json: { ...record, _event: event, _object: set } }));
+}
+
+/** The same shape as a real event, so that a workflow built on the sample also fits what comes later. */
+async function extensionSample(client: ClientContext, model: ODataModel, set: string) {
+	const items = await sample(client, model, set, 'saved');
+	return items.map(({ json }) => {
+		const record: IDataObject = json;
+		return {
+			json: {
+				...record,
+				_event: record.Posted === true ? 'posted' : 'saved',
+				_isNew: true,
+				_time: record.Date ?? null,
+				_user: client.creds.username,
+			},
+		};
+	});
 }
 
 /** Compares the key and version of every record with those of the last poll. Works with any 1C, without an extension. */
@@ -149,11 +165,15 @@ export async function pollByComparing(
 		return [];
 	}
 	const known = new Map(Object.entries(before).map(([key, version]) => [key, String(version)]));
-	const touched = [...now]
-		.filter(([key, version]) => known.get(key) !== version)
-		.slice(0, PER_POLL);
+	const eventOf = (key: string) => (known.has(key) ? 'changed' : 'new');
+	const differing = [...now].filter(([key, version]) => known.get(key) !== version);
+	const touched = differing.filter(([key]) => events.has(eventOf(key))).slice(0, PER_POLL);
+	// Changes nobody asked for are only remembered, so that they do not hold up the others.
+	for (const [key, version] of differing.filter(([key]) => !events.has(eventOf(key)))) {
+		known.set(key, version);
+	}
 	const absent = [...known.keys()].filter((key) => !now.has(key)).slice(0, PER_POLL);
-	if (touched.length === 0 && absent.length === 0) return [];
+	if (differing.length === 0 && absent.length === 0) return [];
 
 	const items: INodeExecutionData[] = [];
 	const records = await readRecords(
@@ -163,11 +183,10 @@ export async function pollByComparing(
 		touched.map(([key]) => key),
 	);
 	for (const [key, version] of touched) {
-		const event = known.has(key) ? 'changed' : 'new';
+		const event = eventOf(key);
 		known.set(key, version);
 		const record = records.get(key);
-		if (record && events.has(event))
-			items.push({ json: { ...record, _event: event, _object: set } });
+		if (record) items.push({ json: { ...record, _event: event, _object: set } });
 	}
 	// A record saved while the pages were read can slip between two of them, so an absent one is asked for by its key.
 	const still = await readRecords(client, model, set, absent);
@@ -190,7 +209,7 @@ export async function pollExtension(
 	if (!Array.isArray(sets) || sets.length === 0) throw invalid('Choose what to watch.');
 	const types = sets.map((set) => watched(model, set));
 	const events = chosen(fn, 'extensionEvents', ['created', 'posted']);
-	if (fn.getMode() === 'manual') return await sample(client, model, types[0], [...events][0]);
+	if (fn.getMode() === 'manual') return await extensionSample(client, model, types[0]);
 
 	const data = fn.getWorkflowStaticData('node');
 	const base = `${client.creds.origin}${client.creds.basePath}`;
@@ -220,7 +239,14 @@ export async function pollExtension(
 			const keys = wanted
 				.filter((event) => event.type === type && event.event !== 'deleted')
 				.map((event) => String(event.Ref_Key).toLowerCase());
-			for (const [key, record] of await readRecords(client, model, type, [...new Set(keys)])) {
+			// A record the 1C user may not see is left out; otherwise the whole read, and so each poll, would fail.
+			for (const [key, record] of await readRecords(
+				client,
+				model,
+				type,
+				[...new Set(keys)],
+				true,
+			)) {
 				records.set(`${type}\n${key}`, record);
 			}
 		}

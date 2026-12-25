@@ -3,7 +3,6 @@ import { extensionRequest, rowsOf } from '../../shared/extension';
 import { invalid, oneCError } from '../../shared/odata/errors';
 import {
 	booleanLiteral,
-	guidLiteral,
 	localTime,
 	normalizeDateTime,
 	numberLiteral,
@@ -11,6 +10,7 @@ import {
 import { cleanRecord } from '../../shared/output';
 import type { ActionContext, ActionRunner } from '../../shared/types';
 import type { Row } from './common';
+import { guidOf } from './values';
 import { cut, limitsOf, readRows, readText, textOf } from './common';
 
 const PARAMETER_NAME = /^[\p{L}_][\p{L}\p{N}_]{0,79}$/u;
@@ -26,7 +26,7 @@ function valueFor(ctx: ActionContext, type: string, value: unknown): unknown {
 		case 'date':
 			return normalizeDateTime(localTime(value, ctx.timeZone) as string);
 		default:
-			return guidLiteral(value as string).slice(5, -1);
+			return guidOf(value);
 	}
 }
 
@@ -68,7 +68,7 @@ export const runQuery: ActionRunner = async (ctx, operation) => {
 	const answer = await extensionRequest(ctx.client, 'POST', 'query', {
 		body: { text, parameters: parameters(ctx), limit: max },
 	});
-	const items = rowsOf(answer).map((row) => ({
+	const items = rowsOf(answer, ctx.toolMode).map((row) => ({
 		json: cleanRecord(row, { toolMode: ctx.toolMode }) as IDataObject,
 	}));
 	if (answer.truncated === true && items.length > 0) items[items.length - 1].json.truncated = true;

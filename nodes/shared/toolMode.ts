@@ -130,6 +130,8 @@ export function assertNoAiStructure(node: INode, resource: string, operation: st
 	const structural = STRUCTURAL[`${resource}.${operation}`];
 	if (structural === undefined) throw oneCError('TOOL_REFUSED');
 	const { options } = node.parameters;
+	// n8n itself empties an Options list that is one expression; this does not rely on it.
+	if (typeof options === 'string') throw oneCError('TOOL_REFUSED');
 	const inOptions: Record<string, unknown> = isRow(options) ? { ...options } : {};
 	// Everything in the Options list of version 2 is structure, whether it is named above or not.
 	for (const name of new Set([...structural, ...Object.keys(inOptions)])) {
@@ -149,7 +151,7 @@ export function assertNoAiStructure(node: INode, resource: string, operation: st
 		const found =
 			name === 'rawFilter'
 				? undefined
-				: texts.find((text) => PRIVATE.some((stem) => words(text).includes(stem)));
+				: texts.flatMap((text) => namesIn(name, text)).find(isPrivate);
 		if (found !== undefined) {
 			throw oneCError('TOOL_REFUSED', {
 				message: `In AI tool mode the parameter "${name}" may not name "${found}": it looks like personal data or cost. Remove it. For such data, call a sub-workflow with a 1C node (Call n8n Workflow Tool): there the node runs in normal mode, and you decide what the agent gets.`,
@@ -206,6 +208,16 @@ export function capProductOutput(result: IDataObject & { items: IDataObject[] })
 		capped.items.pop();
 	}
 	return capped;
+}
+
+/** Whether a name looks like personal data or cost. */
+export function isPrivate(name: string): boolean {
+	return PRIVATE.some((stem) => words(name).includes(stem));
+}
+
+// A query holds many names, and a refusal must show the one it is about, not the whole text.
+function namesIn(parameter: string, text: string): string[] {
+	return parameter === 'queryText' ? text.split(/[^\p{L}\p{N}_]+/u) : [text];
 }
 
 // In filter and condition rows everything except `value` is structural.

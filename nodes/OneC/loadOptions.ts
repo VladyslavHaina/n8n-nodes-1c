@@ -9,6 +9,7 @@ import { normalizeCredentials } from '../shared/credentials';
 import { extensionRequest } from '../shared/extension';
 import { isRow, oneCError, toNodeError } from '../shared/odata/errors';
 import { NUMERIC_TYPES } from '../shared/odata/literals';
+import type { SetKind } from '../shared/odata/metadata';
 import {
 	entityTypeOf,
 	findFunction,
@@ -35,6 +36,8 @@ import type {
 	ODataModel,
 	OneCCredentials,
 } from '../shared/types';
+
+import { NOT_WRITABLE } from './actions/record';
 
 type Option = INodePropertyOptions & { name: string; value: string; description: string };
 
@@ -75,9 +78,11 @@ export async function readCredentials(
 	}
 }
 
-// The UI value as stored: an expression cannot be resolved here, so it lists nothing.
-function current(fn: ILoadOptionsFunctions, name: string): string | undefined {
-	const value = fn.getCurrentNodeParameter(name);
+// The UI value as stored: an expression cannot be resolved here, so it lists nothing. Version 2 keeps the less used
+// fields in the Options list, and there only when the user added them, so their default is given here.
+function current(fn: ILoadOptionsFunctions, name: string, fallback?: string): string | undefined {
+	const value =
+		fn.getCurrentNodeParameter(name) ?? fn.getCurrentNodeParameter(`options.${name}`) ?? fallback;
 	return typeof value === 'string' && value !== '' && !value.startsWith('=') ? value : undefined;
 }
 
@@ -165,9 +170,10 @@ async function dimensionValues(
 	fn: ILoadOptionsFunctions,
 	registerParameter: string,
 	dimensionParameter: string,
+	usual: string,
 ): Promise<INodePropertyOptions[]> {
 	const register = current(fn, registerParameter);
-	const dimension = current(fn, dimensionParameter);
+	const dimension = current(fn, dimensionParameter, usual);
 	if (register === undefined || dimension === undefined) return [];
 	return await load(fn, async (model, client) => {
 		entityTypeOf(model, register);
@@ -204,8 +210,11 @@ async function dimensionValues(
 }
 
 export async function getObjectSets(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+	// The extension records changes of these two kinds only.
+	const byExtension = current(this, 'watch') === 'extension';
+	const kinds = byExtension ? new Set<SetKind>(['catalog', 'document']) : OBJECT_KINDS;
 	return await load(this, (model) =>
-		setOptions(model, (set) => OBJECT_KINDS.has(setKind(set)) && !isTabularSection(model, set)),
+		setOptions(model, (set) => kinds.has(setKind(set)) && !isTabularSection(model, set)),
 	);
 }
 
@@ -250,7 +259,7 @@ export async function getStringFields(
 ): Promise<INodePropertyOptions[]> {
 	const set =
 		current(this, 'resource') === 'product'
-			? current(this, 'itemsCatalog')
+			? current(this, 'itemsCatalog', 'Catalog_Номенклатура')
 			: current(this, 'entitySet');
 	if (set === undefined) return [];
 	return await load(this, (model) =>
@@ -325,11 +334,11 @@ export async function getAccountingBalanceFields(
 }
 
 export async function getWarehouses(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
-	return await dimensionValues(this, 'stockRegister', 'stockWarehouseDimension');
+	return await dimensionValues(this, 'stockRegister', 'stockWarehouseDimension', 'Склад');
 }
 
 export async function getPriceTypes(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
-	return await dimensionValues(this, 'priceRegister', 'priceTypeDimension');
+	return await dimensionValues(this, 'priceRegister', 'priceTypeDimension', 'ВидЦены');
 }
 
 /** A list the 1C extension gives, in its own order. */
@@ -366,24 +375,31 @@ export async function getReportVariants(
 	return await fromExtension(this, 'report', 'variants', [['name', report]]);
 }
 
+export async function getReportParameters(
+	this: ILoadOptionsFunctions,
+): Promise<INodePropertyOptions[]> {
+	const report = current(this, 'report');
+	if (report === undefined) return [];
+	return await fromExtension(this, 'report', 'parameters', [['name', report]]);
+}
+
+export async function getReportFilterFields(
+	this: ILoadOptionsFunctions,
+): Promise<INodePropertyOptions[]> {
+	const report = current(this, 'report');
+	if (report === undefined) return [];
+	return await fromExtension(this, 'report', 'filterFields', [['name', report]]);
+}
+
 export async function getPrintForms(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
 	const type = current(this, 'entitySet');
 	if (type === undefined) return [];
 	return await fromExtension(this, 'printforms', 'printForms', [['type', type]]);
 }
 
-// 1C sets these itself, and the deletion mark and posting have operations of their own.
-const NOT_IN_FORM = new Set([
-	'Ref_Key',
-	'DataVersion',
-	'Predefined',
-	'PredefinedDataName',
-	'Posted',
-	'DeletionMark',
-	'IsFolder',
-]);
-/** The form opens with this many fields; the others are under Add Field. */
+/** The form opens with this many fields; the others, and those that 1C fills itself, are under Add Field. */
 const FORM_FIELDS = 12;
+const FILLED_BY_1C = new Set(['Number', 'Code']);
 
 function formType(type: string): FieldType {
 	if (NUMERIC_TYPES.has(type)) return 'number';
@@ -406,18 +422,26 @@ export async function getRecordColumns(this: ILoadOptionsFunctions): Promise<Res
 			defaultMatch: false,
 			display: true,
 		});
-		const fields = entityTypeOf(model, set)
-			.properties.filter(({ name }) => !NOT_IN_FORM.has(name) && !name.endsWith('_Type'))
-			.map(({ name, type }) => {
-				if (tables.has(name)) return column(name, `${name} (table)`, 'array');
-				const link = type === 'Edm.Guid' && name.endsWith('_Key');
-				if (link) return column(name, `${name.slice(0, -4)} (name, code or key)`, 'string');
-				return column(name, type === 'Edm.DateTime' ? `${name} (date)` : name, formType(type));
-			});
+		const properties = entityTypeOf(model, set).properties.filter(
+			({ name }) => !NOT_WRITABLE.has(name) && name !== 'IsFolder',
+		);
+		const names = new Set(properties.map(({ name }) => name));
+		const fields = properties.map(({ name, type }) => {
+			if (tables.has(name)) return column(name, `${name} (list of rows)`, 'array');
+			if (type === 'Edm.Guid' && name.endsWith('_Key')) {
+				return column(name, `${name.slice(0, -4)} (name or code)`, 'string');
+			}
+			if (names.has(`${name}_Type`)) return column(name, `${name} (key)`, 'string');
+			if (name.endsWith('_Type') && names.has(name.slice(0, -'_Type'.length))) {
+				return column(name, `${name} (such as StandardODATA.Document_…)`, 'string');
+			}
+			return column(name, name, type === 'Edm.DateTime' ? 'dateTime' : formType(type));
+		});
 		fields.sort((a, b) => rank(a.id) - rank(b.id));
 		const updating = current(this, 'operation') === 'update';
+		const usual = fields.filter(({ id }) => !FILLED_BY_1C.has(id)).slice(0, FORM_FIELDS);
 		return {
-			fields: fields.map((field, i) => ({ ...field, removed: updating || i >= FORM_FIELDS })),
+			fields: fields.map((field) => ({ ...field, removed: updating || !usual.includes(field) })),
 			emptyFieldsNotice: 'This object has no fields that can be written.',
 		};
 	} catch (error) {
@@ -443,5 +467,7 @@ export const loadOptions = {
 	getPriceTypes,
 	getReports,
 	getReportVariants,
+	getReportParameters,
+	getReportFilterFields,
 	getPrintForms,
 };

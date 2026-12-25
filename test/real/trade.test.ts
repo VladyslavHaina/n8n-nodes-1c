@@ -768,7 +768,7 @@ test('HTTP Service > Call returns the PDF as a file and refuses the 33 MB answer
 	const bytes = Buffer.from(file?.data ?? '', 'base64');
 	assert.deepEqual([bytes.length, bytes.subarray(0, 8).toString('latin1')], [199, '%PDF-1.4']);
 	const big = await failure(write(service('GET', 'test/big')));
-	assert.equal(big.message, MESSAGES.RESPONSE_TOO_LARGE);
+	assert.match(big.message, /^The 1C answer is larger than this node accepts\. Ask your 1C partner/);
 });
 
 test('HTTP Service > Call: a wrong path, no handler, a handler that fails', T, async () => {

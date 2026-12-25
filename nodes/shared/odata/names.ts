@@ -27,6 +27,21 @@ export function nameField(link: string): string {
 	return link + PRESENTATION;
 }
 
+/** The chosen fields as 1C knows them; with `names`, the name of each chosen link too. */
+export function withNameFields(
+	chosen: string[],
+	fields: Map<string, string>,
+	names: boolean,
+): string[] {
+	const links = new Set(linksOf(fields));
+	return chosen.flatMap((field) => {
+		const named = linkOfName(field, fields);
+		if (named !== undefined) return [nameField(named)];
+		const link = field.endsWith('_Key') ? field.slice(0, -'_Key'.length) : field;
+		return names && links.has(link) ? [field, nameField(link)] : [field];
+	});
+}
+
 /** The row with <link>_Name after each link, and without the other texts 1C sent. */
 export function withNames(
 	row: Record<string, unknown>,

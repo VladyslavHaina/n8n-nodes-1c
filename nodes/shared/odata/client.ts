@@ -198,10 +198,11 @@ async function send(
 	kind: RequestKind,
 	headers: IDataObject,
 	body: unknown,
+	timeout = TIMEOUT_MS[kind],
 ): Promise<RawResponse> {
 	const signal =
 		'getExecutionCancelSignal' in ctx.fn ? ctx.fn.getExecutionCancelSignal() : undefined;
-	const toolCaps = ctx.toolMode && (kind === 'data' || kind === 'virtualTable');
+	const toolCaps = ctx.toolMode && kind !== 'metadata';
 	const options: IHttpRequestOptions = {
 		method,
 		url,
@@ -211,7 +212,7 @@ async function send(
 		returnFullResponse: true,
 		ignoreHttpStatusErrors: true,
 		disableFollowRedirect: true,
-		timeout: toolCaps ? TIMEOUT_TOOL_MS : TIMEOUT_MS[kind],
+		timeout: toolCaps ? TIMEOUT_TOOL_MS : timeout,
 		maxResponseBodyBytes: toolCaps ? MAX_BYTES_TOOL : MAX_BYTES[kind],
 	};
 	if (body !== undefined && method !== 'GET') {
@@ -293,12 +294,18 @@ export async function odataRequest(ctx: ClientContext, req: ODataRequest): Promi
 
 export async function hsRequest(
 	ctx: ClientContext,
-	req: { method: string; path: string; query?: Array<[string, string]>; body?: unknown },
+	req: {
+		method: string;
+		path: string;
+		query?: Array<[string, string]>;
+		body?: unknown;
+		timeout?: number;
+	},
 ): Promise<{ status: number; body: Buffer; headers: Record<string, string> }> {
 	const method = HS_METHODS.find((allowed) => allowed === req.method);
 	if (method === undefined) {
 		throw oneCError('INTERNAL', { message: 'This HTTP method is not supported.' });
 	}
 	const url = ctx.creds.hsRoot + req.path + queryString(req.query ?? []);
-	return await send(ctx, method, url, 'hs', {}, req.body);
+	return await send(ctx, method, url, 'hs', {}, req.body, req.timeout);
 }

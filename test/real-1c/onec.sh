@@ -4,6 +4,7 @@
 #   restore <base> <file.dt>              load a .dt dump into the base
 #   load <base> <xml dir>                 load configuration from XML files and update the database
 #   extension <base> <xml dir> <name>     load an extension from XML files and update the database
+#   check <base> <name>                  1C's syntax check of an extension's modules
 #   dump <base> <xml dir>                 dump configuration to XML files
 #   publish <base>                        publish on Apache at /<base> with OData and HTTP services, one session at a time
 #   apache start|restart|stop
@@ -20,6 +21,7 @@ case "$cmd" in
   restore) designer /RestoreIB "$3" ;;
   load) designer /LoadConfigFromFiles "$3" /UpdateDBCfg ;;
   extension) designer /LoadConfigFromFiles "$3" -Extension "$4" && designer /UpdateDBCfg -Extension "$4" ;;
+  check) designer /CheckModules -Server -ThinClient -Extension "$3" ;;
   dump) rm -rf "$3"; designer /DumpConfigToFiles "$3" ;;
   publish)
     mkdir -p /var/www/1c
@@ -34,5 +36,5 @@ case "$cmd" in
 VRD
     chown -R www-data:www-data /var/www/1c "/bases/$base"; apache2ctl restart ;;
   apache) grep -q '^ServerName' /etc/apache2/apache2.conf || echo 'ServerName localhost' >> /etc/apache2/apache2.conf; apache2ctl "$base" ;;
-  *) sed -n 2,10p "$0" ;;
+  *) sed -n 2,11p "$0" ;;
 esac

@@ -8,7 +8,8 @@ import { entityTypeOf, navigationTargetSet } from './metadata';
 import { fetchRows } from './paging';
 import { entityPath } from './url';
 
-const found = new WeakMap<object, Map<string, Promise<string>>>();
+// The keys found in this execution. A failure is not kept: the record may be there when the next item asks.
+const found = new WeakMap<object, Map<string, string>>();
 
 /**
  * The key a link gets: a GUID as it is, a text as the exact code, number or name of the record it means, and an
@@ -35,12 +36,14 @@ export async function linkKey(
 	if (isRow(value) && typeof value.sourceId === 'string' && Object.keys(value).length === 1) {
 		return uuidFromKey(`${set}\n${value.sourceId}`);
 	}
-	const cache = found.get(ctx.fn) ?? new Map<string, Promise<string>>();
+	const cache = found.get(ctx.fn) ?? new Map<string, string>();
 	found.set(ctx.fn, cache);
 	const id = `${ctx.creds.cacheKey}\n${set}\n${link === 'Parent'}\n${JSON.stringify(value)}`;
-	const search = cache.get(id) ?? findKey(ctx, model, set, link === 'Parent', value, label);
-	cache.set(id, search);
-	return await search;
+	const known = cache.get(id);
+	if (known !== undefined) return known;
+	const key = await findKey(ctx, model, set, link === 'Parent', value, label);
+	cache.set(id, key);
+	return key;
 }
 
 async function findKey(

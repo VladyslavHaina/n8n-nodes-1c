@@ -167,24 +167,29 @@ export function cut(items: INodeExecutionData[], max: number): INodeExecutionDat
 	return kept;
 }
 
-// Bases that refused *____Presentation, an older 1C. They get their records without names.
-const withoutNames = new Set<string>();
-const NAMES_REFUSED = new Set<OneCErrorCode>(['NAME_NOT_FOUND', 'BAD_QUERY', 'NOT_SUPPORTED']);
+/** What 1C answers when it cannot give the names: an older platform, an object without them, an address too long. */
+const NAMES_REFUSED = new Set<OneCErrorCode>([
+	'NAME_NOT_FOUND',
+	'BAD_QUERY',
+	'NOT_SUPPORTED',
+	'REQUEST_TOO_LARGE',
+]);
 
-/** Runs `read` with names; if this 1C cannot give them, runs it again without. */
+/** Names are part of the simpler form. An AI agent gets only the names that are chosen as fields. */
+export function namesWanted(ctx: ActionContext): boolean {
+	return isSimple(ctx) && !ctx.toolMode && param(ctx, 'names', true) === true;
+}
+
+/** Runs `read` with names; if 1C cannot give them, runs it again without. */
 export async function namesIfPossible<T>(
-	ctx: ActionContext,
 	wanted: boolean,
 	read: (names: boolean) => Promise<T>,
 ): Promise<T> {
-	const { cacheKey } = ctx.creds;
-	if (!wanted || withoutNames.has(cacheKey)) return await read(false);
+	if (!wanted) return await read(false);
 	return await read(true).catch(async (error: unknown) => {
 		const refused = error instanceof OneCError && NAMES_REFUSED.has(error.code);
 		if (!refused) throw error;
 		// The same error again is about something else in the request, and is the one to report.
-		const result = await read(false);
-		withoutNames.add(cacheKey);
-		return result;
+		return await read(false);
 	});
 }

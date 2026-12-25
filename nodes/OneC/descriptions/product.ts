@@ -22,7 +22,7 @@ export const productProperties: INodeProperties[] = [
 				name: 'Check Availability',
 				value: 'checkAvailability',
 				description:
-					'Find products by name, article or code and return their stock and price as of now. Now is the time in the workflow time zone, so set that to the time zone of the 1C server.',
+					'Find products by name, article or code and return their stock and price as of now. Now is the time in the 1C Time Zone of the credential.',
 				action: 'Read stock and price of products',
 			},
 		],

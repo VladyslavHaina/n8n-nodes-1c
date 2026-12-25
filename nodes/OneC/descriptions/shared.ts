@@ -236,15 +236,18 @@ export function optional(
 	const operationsOf = (property: INodeProperties) =>
 		(property.displayOptions?.show?.operation ?? []) as string[];
 	const all = [...properties, ...added];
+	const listed = new Set(all.map(({ name }) => name));
 	const operations = [...new Set(all.flatMap(operationsOf))];
 	const lists = operations.map((operation): INodeProperties => {
 		const options = all
 			.filter((property) => operationsOf(property).includes(operation))
 			.map((property): INodeProperties => {
 				const { displayOptions, ...rest } = property;
-				// Inside a list a condition on a field of the form starts with /.
+				// Inside a list a condition on a field of the form starts with /; one on another option does not.
 				const conditions = Object.entries(displayOptions?.show ?? {}).flatMap(([name, values]) =>
-					name === 'resource' || name === 'operation' ? [] : [[`/${name}`, values] as const],
+					name === 'resource' || name === 'operation'
+						? []
+						: [[listed.has(name) ? name : `/${name}`, values] as const],
 				);
 				return conditions.length > 0
 					? { ...rest, displayOptions: { show: Object.fromEntries(conditions) } }

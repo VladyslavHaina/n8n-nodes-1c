@@ -92,7 +92,7 @@ export const recordProperties: INodeProperties[] = [
 				name: 'Update',
 				value: 'update',
 				description:
-					'Change fields of an existing record. A posted document needs Unpost first and Post after: nothing posts it again.',
+					'Change fields of an existing record. A posted document needs the option Post Again, or Unpost before and Post after.',
 				action: 'Write changes to a record',
 			},
 		],
@@ -186,12 +186,12 @@ export const recordProperties: INodeProperties[] = [
 					resourceMapperMethod: 'getRecordColumns',
 					mode: 'add',
 					fieldWords: { singular: 'field', plural: 'fields' },
-					addAllFields: false,
+					addAllFields: true,
 					multiKeyMatch: false,
 				},
 			},
 			description:
-				'The fields to write. A link takes the exact name or code of its record, or its key. A table takes a list of rows as JSON.',
+				'The fields to write. A link takes the exact name or code of its record, or its key. A list of rows is JSON, such as [{"Номенклатура": "Chair", "Количество": 2}], and replaces all rows of that table.',
 			displayOptions: showFor('record', ['create', 'update'], { dataMode: ['form'] }),
 		},
 		{
@@ -209,7 +209,7 @@ export const recordProperties: INodeProperties[] = [
 		default:
 			'[\n  {\n    "object": "Catalog_Контрагенты",\n    "sourceId": "shop-client-7",\n    "data": { "Description": "New client" }\n  }\n]',
 		description:
-			'A list of records. Each has object, data and either sourceId, to create it once, or Ref_Key, to change an existing one. Add "post": true to post a document. A link to another record of the list is {"sourceId": "shop-client-7"}.',
+			'A list of records. Each has object, data and either sourceId, to create it once, or Ref_Key, to change an existing one. sourceId is the same value as the Idempotency Key of Create. Add "post": true to post a document. A link to another record of the list is {"sourceId": "shop-client-7"}.',
 		displayOptions: show('saveTogether'),
 	},
 	{
@@ -345,7 +345,7 @@ export const recordProperties: INodeProperties[] = [
 				type: 'boolean',
 				default: true,
 				description:
-					'Whether to change a posted document too: the node unposts it, changes it and posts it again. Without this option a posted document is refused.',
+					'Whether to change a posted document too: the node unposts it, changes it and posts it again. If a step fails, the node posts the document as it was, or says that it is unposted; do not use Retry On Fail with this option. Without it a posted document is refused.',
 				displayOptions: show('update'),
 			},
 			{

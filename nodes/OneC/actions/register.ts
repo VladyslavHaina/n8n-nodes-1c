@@ -8,15 +8,11 @@ import {
 import { odataRequest } from '../../shared/odata/client';
 import { invalid, isRow, OneCError, oneCError, parseJson } from '../../shared/odata/errors';
 import { buildFilter } from '../../shared/odata/filter';
-import { linkKey } from '../../shared/odata/links';
 import {
 	guidLiteral,
 	literalFor,
 	localTime,
-	normalizeDateTime,
 	nowLocal,
-	NUMERIC_TYPES,
-	numberLiteral,
 	periodArg,
 	stringLiteral,
 } from '../../shared/odata/literals';
@@ -38,6 +34,7 @@ import {
 	linksOf,
 	NAME_SUFFIX,
 	nameField,
+	withNameFields,
 	withNames,
 } from '../../shared/odata/names';
 import { fetchRows } from '../../shared/odata/paging';
@@ -60,6 +57,7 @@ import {
 	isSimple,
 	limitsOf,
 	namesIfPossible,
+	namesWanted,
 	notInMetadata,
 	orderOf,
 	param,
@@ -70,6 +68,7 @@ import {
 	tooManyRows,
 	typesOf,
 } from './common';
+import { fieldFor, valueOf } from './values';
 
 export interface TableArg extends FunctionArg {
 	/** Label of the node parameter the user set; a function without this argument is then an error. */
@@ -200,23 +199,11 @@ function checkRegister(model: ODataModel, register: unknown): string {
 	return register;
 }
 
-function namesWanted(ctx: ActionContext): boolean {
-	return isSimple(ctx) && !ctx.toolMode && param(ctx, 'names', true) === true;
-}
-
 /** $select for the chosen fields, or for all of them, with the names of links. */
 function selectOf(types: Map<string, string>, fields: string[], names: boolean): string {
 	// Every field by name can exceed IIS's 2048-byte query limit; ** means all fields but tables.
 	if (fields.length === 0) return names ? `**,${ALL_NAMES}` : '**';
-	const links = new Set(linksOf(types));
-	return selectList(
-		fields.flatMap((field) => {
-			const named = linkOfName(field, types);
-			if (named !== undefined) return [nameField(named)];
-			const link = field.endsWith('_Key') ? field.slice(0, -'_Key'.length) : field;
-			return names && links.has(link) ? [field, nameField(link)] : [field];
-		}),
-	);
+	return selectList(withNameFields(fields, types, names));
 }
 
 function toJson(ctx: ActionContext, types: Map<string, string>, keep?: Set<string>) {
@@ -236,13 +223,20 @@ async function getRecords(
 	const set = registerRecordSet(model, register);
 	const type = entityTypeOf(model, set);
 	const types = typesOf(type.properties.filter((p) => !p.type.startsWith('Collection(')));
+	if (setKind(register) === 'constant') {
+		// 1C serves a constant only whole: any option of the query fails on its key, which is not a field.
+		const path = entityPath(register);
+		const { json } = await odataRequest(ctx.client, { method: 'GET', path, kind: 'data' });
+		const values = isRow(json) && Array.isArray(json.value) ? json.value.filter(isRow) : [];
+		return values.map(({ Value }) => ({ json: toJson(ctx, types)({ Value }) as IDataObject }));
+	}
 	const fields = chosenFields(ctx, types);
 	const filter = filterOf(ctx, types);
 	const orderBy = orderOf(ctx, types, type.keys);
 	const limits = limitsOf(ctx);
 	// The model sees only the chosen fields, even if 1C answers with more than $select asked for.
 	const convert = toJson(ctx, types, ctx.toolMode ? new Set(fields) : undefined);
-	return await namesIfPossible(ctx, namesWanted(ctx), async (names) => {
+	return await namesIfPossible(namesWanted(ctx), async (names) => {
 		const select = selectOf(types, fields, names);
 		return await readList(ctx, entityPath(set), { select, filter, orderBy }, limits, convert);
 	});
@@ -263,13 +257,14 @@ async function rowOf(ctx: ActionContext, model: ODataModel, register: string) {
 		throw invalid('Row must be a JSON object, such as {"Period": "2026-12-25", "Курс": 19.5}.');
 	const row: Row = {};
 	for (const [name, value] of Object.entries(given)) {
-		const field = types.has(name) ? name : `${name}_Key`;
-		const edm = types.get(field);
-		if (edm === undefined) throw notInMetadata(name, 'Row');
-		row[field] =
-			edm === 'Edm.Guid' && field.endsWith('_Key')
-				? await linkKey(ctx, model, register, field.slice(0, -'_Key'.length), value, `Row ${name}`)
-				: rowValue(name, edm, edm === 'Edm.DateTime' ? localTime(value, ctx.timeZone) : value);
+		const field = fieldFor(types, name);
+		if (field === undefined) throw notInMetadata(name, 'Row');
+		const edm = types.get(field) as string;
+		// null empties a field; for a link and a key it is the empty value of 1C.
+		const empty = value === null && edm !== 'Edm.Guid';
+		row[field] = empty
+			? null
+			: await valueOf(ctx, register, field, edm, value, `Row field ${name}`);
 	}
 	const absent = type.keys.filter((key) => row[key] === undefined || row[key] === null);
 	if (absent.length > 0) {
@@ -290,16 +285,14 @@ async function rowOf(ctx: ActionContext, model: ODataModel, register: string) {
 	return { row, types, path };
 }
 
-const SLASH_IN_KEY =
-	'A key field of this row holds a /, which the web server of 1C does not accept in an address, so the node cannot change or delete the row. Do it in 1C.';
+const KEY_NOT_IN_ADDRESS =
+	'A key field of this row holds a character, such as /, that the web server of 1C does not accept in an address, so the node cannot change or delete the row. Do it in 1C.';
 
-function rowValue(name: string, type: string, value: unknown): unknown {
-	if (value === null) return value;
-	if (type === 'Edm.String') return String(value);
-	if (type === 'Edm.DateTime') return normalizeDateTime(value as string);
-	if (NUMERIC_TYPES.has(type)) return Number(numberLiteral(value as number | string));
-	if (type === 'Edm.Boolean' && typeof value === 'boolean') return value;
-	throw invalid(`Row ${name}: this value does not fit the type of the field (${type}).`);
+/** IIS answers + ? and \\ in an address with its own 404 page, as if there were no OData. */
+function explainKey(error: unknown, path: string): unknown {
+	const odd = /%(?:2B|3F|5C|25)/i.test(path);
+	const refused = error instanceof OneCError && error.code === 'NOT_PUBLISHED' && odd;
+	return refused ? invalid(KEY_NOT_IN_ADDRESS) : error;
 }
 
 async function saveRow(ctx: ActionContext, model: ODataModel, register: string) {
@@ -315,7 +308,7 @@ async function saveRow(ctx: ActionContext, model: ODataModel, register: string) 
 	const response =
 		path === undefined
 			? await add().catch((error: unknown) => {
-					throw code(error) === 'ALREADY_EXISTS' ? invalid(SLASH_IN_KEY) : error;
+					throw code(error) === 'ALREADY_EXISTS' ? invalid(KEY_NOT_IN_ADDRESS) : error;
 				})
 			: await odataRequest(ctx.client, {
 					method: 'PATCH',
@@ -324,7 +317,7 @@ async function saveRow(ctx: ActionContext, model: ODataModel, register: string) 
 					kind: 'data',
 				}).catch(async (error: unknown) => {
 					// 1C changes only a row that is there; a new one is sent to the register itself.
-					if (code(error) !== 'NOT_FOUND') throw error;
+					if (code(error) !== 'NOT_FOUND') throw explainKey(error, path);
 					return await add();
 				});
 	const stored = isRow(response.json) ? response.json : row;
@@ -333,12 +326,12 @@ async function saveRow(ctx: ActionContext, model: ODataModel, register: string) 
 
 async function deleteRow(ctx: ActionContext, model: ODataModel, register: string) {
 	const { path } = await rowOf(ctx, model, register);
-	if (path === undefined) throw invalid(SLASH_IN_KEY);
+	if (path === undefined) throw invalid(KEY_NOT_IN_ADDRESS);
 	const deleted = await odataRequest(ctx.client, { method: 'DELETE', path, kind: 'data' }).then(
 		() => true,
 		(error: unknown) => {
 			if (error instanceof OneCError && error.code === 'NOT_FOUND') return false;
-			throw error;
+			throw explainKey(error, path);
 		},
 	);
 	return [{ json: { deleted } }];
@@ -399,7 +392,9 @@ export const runRegister: ActionRunner = async (ctx, operation) => {
 	if (codes.length > 0) table.accepts('AccountCondition', 'Account Codes');
 	const { max, returnAll } = limitsOf(ctx);
 
-	const rows = await namesIfPossible(ctx, namesWanted(ctx), async (withText) => {
+	// A name chosen as a field is read in any version, and for an AI agent too.
+	const wanted = namesWanted(ctx) || fields.some((field) => linkOfName(field, types) !== undefined);
+	const rows = await namesIfPossible(wanted, async (withText) => {
 		// With grouping 1C has only the chosen dimensions, and fails when asked for the names of the others.
 		const links = linksOf(types).filter((link) => dimensions.includes(link));
 		const texts = dimensions.length > 0 ? links.map(nameField) : [ALL_NAMES];

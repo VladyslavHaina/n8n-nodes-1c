@@ -532,18 +532,14 @@ test(
 		);
 		await assert.rejects(
 			create(ORDERS, { Склад_Key: 'central' }),
-			fails('INVALID_INPUT', /Склад_Key: 1C has no record in Catalog_Склады for "central"/),
+			fails('INVALID_INPUT', /Склад_Key: Not a valid GUID/),
 		);
 		await assert.rejects(
 			create(ORDERS, { Товары: { Количество: 1 } }),
 			fails('INVALID_INPUT', /list of row objects/),
 		);
 		await assert.rejects(create(ORDERS, '[1, 2]'), fails('INVALID_INPUT', /JSON object/));
-		// Only the warehouse was looked up by its name.
-		assert.deepEqual(
-			dataLog(mock).map((entry) => entry.method),
-			['GET'],
-		);
+		assert.equal(dataLog(mock).length, 0);
 
 		const [folder] = await create(ITEMS, { Description: 'Accesorii', IsFolder: true });
 		assert.equal(folder.IsFolder, true);
@@ -856,7 +852,7 @@ test(
 		assert.equal(call.path.endsWith(`${ORDERS}(guid'${IDS.orderDraft}')/Post`), true);
 		assert.equal(param(call, 'PostingModeOperational'), 'false');
 		assert.equal(confirm.method, 'GET');
-		assert.equal(param(confirm, '$select'), 'Ref_Key,Posted,DeletionMark,DataVersion');
+		assert.equal(param(confirm, '$select'), 'Ref_Key,Posted,DeletionMark');
 	},
 );
 

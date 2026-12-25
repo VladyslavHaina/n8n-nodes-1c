@@ -358,6 +358,14 @@ export class OneCTrigger implements INodeType {
 				default: 'dates',
 			},
 			{
+				displayName:
+					'This needs the free Polidataverse extension in 1C with its Safe mode off. <a href="https://github.com/VladyslavHaina/n8n-nodes-1c#the-1c-extension" target="_blank">How to install it</a>. A test run shows records that exist already and does not check the extension.',
+				name: 'extensionNotice',
+				type: 'notice',
+				default: '',
+				displayOptions: { show: { watch: ['extension'] } },
+			},
+			{
 				displayName: 'Object Names or IDs',
 				name: 'extensionSets',
 				type: 'multiOptions',
@@ -373,7 +381,12 @@ export class OneCTrigger implements INodeType {
 				name: 'extensionEvents',
 				type: 'multiOptions',
 				options: [
-					{ name: 'Created', value: 'created' },
+					{
+						name: 'Created',
+						value: 'created',
+						description:
+							'New records. They come with _isNew = true and the event that saved them, saved or posted.',
+					},
 					{ name: 'Deleted', value: 'deleted' },
 					{ name: 'Marked for Deletion', value: 'marked' },
 					{ name: 'Posted', value: 'posted' },
@@ -483,7 +496,7 @@ export class OneCTrigger implements INodeType {
 				typeOptions: { minValue: 1, maxValue: 168 },
 				default: 24,
 				description:
-					'How far back each poll looks for documents by their date. 1C dates are local times without a time zone, so set the workflow time zone to the time zone of the 1C server (usually Europe/Chisinau).',
+					'How far back each poll looks for documents by their date. 1C dates are local times without a time zone, so set 1C Time Zone in the credential (usually Europe/Chisinau).',
 				displayOptions: { show: { watch: ['dates'] } },
 			},
 		],

@@ -2,17 +2,13 @@ import type { IDataObject, INodeExecutionData } from 'n8n-workflow';
 import type { ExtensionAnswer } from '../../shared/extension';
 import { extensionCall, extensionRequest } from '../../shared/extension';
 import { invalid, isRow, oneCError } from '../../shared/odata/errors';
-import { guidLiteral } from '../../shared/odata/literals';
 import { assertName } from '../../shared/odata/url';
 import { cleanRecord } from '../../shared/output';
 import type { ActionContext, ActionRunner } from '../../shared/types';
 import { param, readText, textOf } from './common';
+import { guidOf } from './values';
 
 const MAX_PRINTED = 100;
-
-export function keyOf(value: unknown): string {
-	return guidLiteral(value as string).slice(5, -1);
-}
 
 function fileField(ctx: ActionContext): string {
 	const field = textOf(param(ctx, 'binaryPropertyName', 'data'));
@@ -37,12 +33,6 @@ export async function toFile(
 	return { json: { name, size: body.length }, binary: { [fileField(ctx)]: file } };
 }
 
-function owner(ctx: ActionContext): string {
-	const set = param(ctx, 'entitySet', '');
-	assertName(set);
-	return set;
-}
-
 /** A spreadsheet's cells as items with the column letters of Excel. */
 export function cellItems(cells: unknown, toolMode: boolean): INodeExecutionData[] {
 	if (!Array.isArray(cells)) throw oneCError('BAD_RESPONSE');
@@ -61,7 +51,8 @@ function letters(index: number): string {
 
 /** Print forms of 1C: the list for an object, or the form itself as a file or as cells. */
 export const runPrintForm: ActionRunner = async (ctx, operation) => {
-	const type = owner(ctx);
+	const type = param(ctx, 'entitySet', '');
+	assertName(type);
 	if (operation === 'getMany') {
 		const answer = await extensionRequest(ctx.client, 'GET', 'printforms', {
 			query: [['type', type]],
@@ -75,7 +66,7 @@ export const runPrintForm: ActionRunner = async (ctx, operation) => {
 	const given = param(ctx, 'printKeys', '');
 	const ids = (Array.isArray(given) ? given : textOf(given).split(/[\s,;]+/))
 		.filter(Boolean)
-		.map(keyOf);
+		.map(guidOf);
 	if (ids.length === 0 || ids.length > MAX_PRINTED) {
 		throw invalid(`Enter 1 to ${MAX_PRINTED} keys of the records to print.`);
 	}
@@ -92,26 +83,33 @@ export const runPrintForm: ActionRunner = async (ctx, operation) => {
 
 /** Files attached to the records of 1C. */
 export const runFile: ActionRunner = async (ctx, operation) => {
-	const type = owner(ctx);
-	const id = keyOf(ctx.fn.getNodeParameter('key', ctx.itemIndex, ''));
-	const query: Array<[string, string]> = [
-		['type', type],
-		['id', id],
-	];
+	const { fn, client, itemIndex } = ctx;
+	const read = (name: string): unknown => fn.getNodeParameter(name, itemIndex, '');
+	const queryFor = (type: unknown, key: unknown): Array<[string, string]> => {
+		assertName(type);
+		return [
+			['type', type],
+			['id', guidOf(key)],
+		];
+	};
 	switch (operation) {
 		case 'getMany': {
-			const { files } = await extensionRequest(ctx.client, 'GET', 'files', { query });
+			const query = queryFor(read('entitySet'), read('key'));
+			const { files } = await extensionRequest(client, 'GET', 'files', { query });
 			if (!Array.isArray(files)) throw oneCError('BAD_RESPONSE');
 			return files.filter(isRow).map((json) => ({ json: json as IDataObject }));
 		}
-		case 'download':
-			return [await toFile(ctx, await extensionCall(ctx.client, 'GET', 'file', { query }))];
+		case 'download': {
+			const query = queryFor(read('fileObject'), read('fileKey'));
+			return [await toFile(ctx, await extensionCall(client, 'GET', 'file', { query }))];
+		}
 		case 'upload': {
+			const query = queryFor(read('entitySet'), read('key'));
 			const field = fileField(ctx);
-			const binary = ctx.fn.helpers.assertBinaryData(ctx.itemIndex, field);
-			const body = await ctx.fn.helpers.getBinaryDataBuffer(ctx.itemIndex, field);
-			const name = textOf(param(ctx, 'fileName', '')) || binary.fileName || 'file';
-			const json = await extensionRequest(ctx.client, 'POST', 'file', {
+			const binary = fn.helpers.assertBinaryData(itemIndex, field);
+			const body = await fn.helpers.getBinaryDataBuffer(itemIndex, field);
+			const name = textOf(read('fileName')) || binary.fileName || 'file';
+			const json = await extensionRequest(client, 'POST', 'file', {
 				query: [...query, ['name', name]],
 				body,
 			});

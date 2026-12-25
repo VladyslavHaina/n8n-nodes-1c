@@ -182,18 +182,22 @@ export const reportProperties: INodeProperties[] = [
 				name: 'Rows',
 				value: 'rows',
 				description:
-					'The data of the report without subtotals, one item per row. Some reports draw themselves and give only the other three.',
+					'The data behind the report, one item per row, without subtotals. The own code of the report does not run, so compare the figures once with Cells before you rely on them.',
 			},
 		],
 		default: 'rows',
 		displayOptions: report('run'),
 	},
-	conditionRows({
-		displayName: 'Report Filters',
-		name: 'reportFilters',
-		description: 'Conditions on the filter fields of the report; Describe lists them',
-		displayOptions: report('run'),
-	}),
+	conditionRows(
+		{
+			displayName: 'Report Filters',
+			name: 'reportFilters',
+			description:
+				'Conditions on the report. A link takes the key of its record, or Catalog_Name/key when it can be of several kinds. For a field of a linked record, such as Контрагент.КодФискальный, use an expression.',
+			displayOptions: report('run'),
+		},
+		{ loadOptionsMethod: 'getReportFilterFields', loadOptionsDependsOn: ['report'] },
+	),
 	{
 		displayName: 'Report Parameters',
 		name: 'reportParameters',
@@ -201,14 +205,25 @@ export const reportProperties: INodeProperties[] = [
 		typeOptions: { multipleValues: true },
 		placeholder: 'Add Parameter',
 		default: {},
-		description: 'Other parameters of the report; Describe lists them',
+		description: 'Other parameters of the report, such as the currency',
 		displayOptions: report('run'),
 		options: [
 			{
 				displayName: 'Parameter',
 				name: 'parameters',
 				values: [
-					{ displayName: 'Name', name: 'name', type: 'string', default: '' },
+					{
+						displayName: 'Name or ID',
+						name: 'name',
+						type: 'options',
+						typeOptions: {
+							loadOptionsMethod: 'getReportParameters',
+							loadOptionsDependsOn: ['report'],
+						},
+						default: '',
+						description:
+							'Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>',
+					},
 					{ displayName: 'Value', name: 'value', type: 'string', default: '' },
 				],
 			},
@@ -325,8 +340,8 @@ export const fileProperties: INodeProperties[] = [
 		required: true,
 		default: '',
 		description:
-			'The kind of record the files belong to; for Download, the type that Get Many returned with the file. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
-		displayOptions: file('download', 'getMany', 'upload'),
+			'The kind of record the files belong to. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+		displayOptions: file('getMany', 'upload'),
 	},
 	{
 		displayName: 'Key',
@@ -335,8 +350,26 @@ export const fileProperties: INodeProperties[] = [
 		required: true,
 		default: '',
 		placeholder: 'e.g. 8d04ce3c-1c4a-11e6-80c4-00155d0a0b00',
-		description: 'The Ref_Key of the record; for Download, the Ref_Key of the file',
-		displayOptions: file('download', 'getMany', 'upload'),
+		description: 'The Ref_Key of the record, a GUID',
+		displayOptions: file('getMany', 'upload'),
+	},
+	{
+		displayName: 'File Object',
+		name: 'fileObject',
+		type: 'string',
+		required: true,
+		default: '={{ $json.type }}',
+		description: 'The object that holds the file: the type from the Get Many operation',
+		displayOptions: file('download'),
+	},
+	{
+		displayName: 'File Key',
+		name: 'fileKey',
+		type: 'string',
+		required: true,
+		default: '={{ $json.Ref_Key }}',
+		description: 'The Ref_Key of the file from the Get Many operation',
+		displayOptions: file('download'),
 	},
 	fileField(file('download')),
 	fileField(file('upload'), true),
