@@ -1,3 +1,4 @@
+import { sleep } from 'n8n-workflow';
 import type { ClientContext, OneCErrorCode } from './types';
 import { TIMEOUT_VIRTUAL_MS } from './constants';
 import { hsRequest } from './odata/client';
@@ -74,6 +75,26 @@ export async function extensionRequest(
 	return json;
 }
 
+// The pauses before a call that met the lock of another user is sent again.
+const LOCKED_DELAYS_MS = [300, 1000, 2000];
+
+/** Saves records in one 1C transaction. After "conflict" with "retry" 1C took all of it back, so it is sent again. */
+export async function saveBatch(
+	ctx: ClientContext,
+	body: Record<string, unknown>,
+	attempt = 0,
+): Promise<Record<string, unknown>> {
+	return await extensionRequest(ctx, 'POST', 'batch', { body }).catch(async (error: unknown) => {
+		const locked = error instanceof OneCError && error.code === 'CONFLICT' && error.retryable;
+		if (!locked || attempt === LOCKED_DELAYS_MS.length) throw error;
+		const signal =
+			'getExecutionCancelSignal' in ctx.fn ? ctx.fn.getExecutionCancelSignal() : undefined;
+		// Two runs that met must not come back at the same moment. After a cancel the next call says CANCELLED.
+		await sleep(LOCKED_DELAYS_MS[attempt] * (1 + Math.random()), signal).catch(() => undefined);
+		return await saveBatch(ctx, body, attempt + 1);
+	});
+}
+
 function explain(error: OneCError, toolMode: boolean): OneCError {
 	const parsed = parseJson(error.body ?? '');
 	const own = isRow(parsed) && isRow(parsed.error) ? parsed.error : undefined;
@@ -85,6 +106,7 @@ function explain(error: OneCError, toolMode: boolean): OneCError {
 		return oneCError(code, {
 			message: own.message,
 			httpStatus: error.httpStatus,
+			retryable: own.retry === true,
 			oneCMessage: [messages, `Request ${String(own.requestId)} in 1C's event log.`]
 				.filter(Boolean)
 				.join(' '),

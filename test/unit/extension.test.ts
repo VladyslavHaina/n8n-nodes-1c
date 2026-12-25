@@ -817,6 +817,21 @@ test('a file request with a wrong key or object is refused before 1C', T, async 
 
 // ---- Save Several Together ----
 
+test('a batch that met the lock of another user is sent again, a conflict is not', T, async (t) => {
+	const mock = await start(t);
+	const conflict = (retry: boolean, times: number) => {
+		const error = { code: 'conflict', message: 'Another user has the record open.', retry };
+		mock.set({ failNext: { status: 409, body: { error }, times } });
+		mock.log.length = 0;
+	};
+	conflict(true, 1);
+	const [saved] = await run(mock, together([client('c-1')]));
+	assert.deepEqual([saved.result, mock.log.length], ['created', 2]);
+	conflict(false, 1);
+	const { message } = await failure(run(mock, together([client('c-2')])));
+	assert.deepEqual([message, mock.log.length], ['Another user has the record open.', 1]);
+});
+
 test(
 	'Save Several Together sends all records in one request, linked by source ID',
 	T,

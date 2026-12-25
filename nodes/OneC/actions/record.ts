@@ -1,5 +1,5 @@
 import type { IDataObject, INodeExecutionData } from 'n8n-workflow';
-import { extensionRequest } from '../../shared/extension';
+import { saveBatch } from '../../shared/extension';
 import { odataRequest } from '../../shared/odata/client';
 import {
 	invalid,
@@ -680,9 +680,7 @@ async function saveTogether(ctx: ActionContext): Promise<INodeExecutionData[]> {
 			checkRequired,
 		});
 	}
-	const answer = await extensionRequest(ctx.client, 'POST', 'batch', {
-		body: { dryRun: checkOnly, items },
-	}).catch(unanswered);
+	const answer = await saveBatch(ctx.client, { dryRun: checkOnly, items }).catch(unanswered);
 	const { items: saved, messages } = answer;
 	if (!Array.isArray(saved) || saved.length !== records.length || !saved.every(isRow)) {
 		throw oneCError('BAD_RESPONSE');
