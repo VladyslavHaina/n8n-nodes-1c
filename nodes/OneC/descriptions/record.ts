@@ -27,7 +27,7 @@ const DATA: INodeProperties = {
 	required: true,
 	default: '{}',
 	description:
-		'The fields to write as a JSON object with 1C field names, for example {"Description": "Chair"}. A tabular section is a list of rows and replaces all rows of that section. A link takes the key of its record, its exact code or name, or its fields, such as {"Номенклатура": {"Артикул": "AB-1"}}. A new document needs a Date, such as 2026-11-24T10:15:00 in the 1C server\'s time: 1C does not date a document itself, and the node does not fill it in.',
+		'The fields to write as a JSON object with 1C field names, for example {"Description": "Chair"}. A tabular section is a list of rows and replaces all rows of that section. A link takes the key of its record, such as Контрагент_Key. A new document needs a Date, such as 2026-11-24T10:15:00 in the 1C server\'s time: 1C does not date a document itself, and the node does not fill it in.',
 	displayOptions: show('create', 'update'),
 };
 

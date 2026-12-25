@@ -148,14 +148,18 @@ class Refusal extends Error {
 		readonly status: number,
 		readonly code: string,
 		message: string,
+		/** 1C's own words, which the extension sends apart from its message. */
+		readonly messages: string[] = [],
 	) {
 		super(message);
 	}
 }
 
-function refuse(status: number, code: string, message: string): never {
-	throw new Refusal(status, code, message);
+function refuse(status: number, code: string, message: string, messages?: string[]): never {
+	throw new Refusal(status, code, message, messages);
 }
+
+const NOT_RUN = '1C could not run this query.';
 
 const errorBody = (code: string, message: string, messages: string[] = []) => ({
 	error: { code, message, requestId: REQUEST_ID, messages },
@@ -224,7 +228,7 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 	function query({ text, parameters, limit }: Row): Row {
 		const words = String(text);
 		if (!/^\s*(ВЫБРАТЬ|SELECT)\s/i.test(words)) {
-			refuse(400, 'bad_query', '{(1, 1)}: Синтаксическая ошибка');
+			refuse(400, 'bad_query', NOT_RUN, ['{(1, 1)}: Синтаксическая ошибка']);
 		}
 		if (/ДЛЯ ИЗМЕНЕНИЯ|FOR UPDATE/i.test(words)) {
 			refuse(400, 'bad_query', 'Queries that lock data (FOR UPDATE) are not allowed.');
@@ -237,7 +241,7 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 		}
 		for (const [, name] of words.matchAll(/&([\p{L}\p{N}_]+)/gu)) {
 			if (given.every((parameter) => parameter.name !== name)) {
-				refuse(400, 'bad_query', `{(1, 1)}: Не задано значение параметра "${name}"`);
+				refuse(400, 'bad_query', NOT_RUN, [`{(1, 1)}: Не задано значение параметра "${name}"`]);
 			}
 		}
 		return cut(limit);
@@ -249,8 +253,8 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 			try {
 				return save(item, written);
 			} catch (error) {
-				const { status, code, message } = error as Refusal;
-				return refuse(status, code, `Record ${i + 1} (${String(item.type)}): ${message}`);
+				const { status, code, message, messages } = error as Refusal;
+				return refuse(status, code, `Record ${i + 1} (${String(item.type)}): ${message}`, messages);
 			}
 		});
 		if (body.dryRun !== true) written.forEach((row, key) => saved.set(key, row));
@@ -272,11 +276,18 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 			result,
 			...(document ? { Number: '000000009', Date: row.Date, Posted: row.Posted } : {}),
 		});
-		if (creating && existing) return describe(existing, 'unchanged');
+		if (creating && existing) {
+			if (item.post !== true || !document || existing.Posted === true) {
+				return describe(existing, 'unchanged');
+			}
+			const posted = { ...existing, Posted: true };
+			written.set(key, posted);
+			return describe(posted, 'posted');
+		}
 		if (!creating && !existing) refuse(404, 'not_found', `1C has no record ${String(item.id)}.`);
 		if (item.checkRequired !== false && creating && !document && !data.Description) {
 			const said = 'Поле "Наименование" не заполнено';
-			refuse(422, 'refused', `1C's check of required fields failed: ${said}`);
+			refuse(422, 'refused', "1C's check of required fields failed.", [said]);
 		}
 		if (item.post === true && !document) refuse(400, 'bad_request', `${type} cannot be posted.`);
 		const row = {
@@ -326,7 +337,7 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 			refuse(
 				422,
 				'not_supported_here',
-				'The report has no period of its own. Set its dates under Parameters or Filters.',
+				`The ${body.periodStart ? 'start' : 'end'} of the report's period cannot be set here. Set its dates under Parameters or Filters.`,
 			);
 		}
 		for (const { name } of body.parameters as Row[]) {
@@ -369,7 +380,7 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 				refuse(
 					422,
 					'refused',
-					`1C prints this form only for posted documents, and ${String(row.name)} is not posted.`,
+					`1C prints this form only for posted documents, and ${id} is not posted.`,
 				);
 			}
 			return row;
@@ -537,7 +548,7 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 			return act(entry);
 		} catch (error) {
 			if (!(error instanceof Refusal)) throw error;
-			return json(errorBody(error.code, error.message), error.status);
+			return json(errorBody(error.code, error.message, error.messages), error.status);
 		}
 	}
 

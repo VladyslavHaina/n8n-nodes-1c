@@ -13,9 +13,11 @@ stay on version 1 of the node, with the same fields and results.
   a document in the same step; change a posted one and post it again.
 - **Registers:** save or delete a row of an information register, such as a currency rate. Document journals and
   constants can be read.
-- **Trigger:** Watch By chooses between document dates, comparing all records of one object, and the extension.
+- **Trigger:** Watch By chooses between document dates, comparing all records of one object, and the extension. A poll
+  that starts while a slow one still runs no longer hands over the same documents twice.
 - **Check Connection** says what works with this 1C, and why something does not.
-- **1C Time Zone** in the credential. A date with a zone, such as `{{ $now }}`, is turned into 1C's local time.
+- **1C Time Zone** in the credential. A date with a zone, such as `{{ $now }}`, is turned into 1C's local time. A
+  period that ends on `{{ $today }}` has the whole day in it.
 - Fields and lists that were written twice in the code are now one.
 
 ## 0.2.1

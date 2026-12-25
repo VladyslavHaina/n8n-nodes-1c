@@ -848,6 +848,17 @@ test(
 	},
 );
 
+test(
+	'when 1C may still be unposting, Post Again does not call the document posted',
+	T,
+	async (t) => {
+		const mock = await start(t);
+		// Step 3 is Unpost: the node hears nothing, and 1C still shows the document as posted.
+		const result = await repost(mock, (n) => (n === 3 ? { status: 503, body: '' } : undefined));
+		assert.match(result.message, /may now be unposted/);
+	},
+);
+
 test('when 1C refuses to post again, the error says that the change is saved', T, async (t) => {
 	for (const step of [6, 7]) {
 		const mock = await start(t);

@@ -129,13 +129,27 @@ export function nowLocal(timeZone: string, now: Date = new Date()): string {
 
 /** A date and time with a zone, such as {{ $now }}, as 1C's local time; any other value as it is. */
 export function localTime(value: unknown, timeZone: string): unknown {
+	// A date that n8n could not parse must not pass for an empty one.
+	if (value instanceof Date ? Number.isNaN(value.getTime()) : isLuxon(value) && !value.toISO()) {
+		throw invalid(DATE_MESSAGE);
+	}
 	const text = value instanceof Date ? value.toISOString() : isLuxon(value) ? value.toISO() : value;
 	if (typeof text !== 'string' || !ZONED.test(text.trim())) return text;
 	const at = new Date(text.trim());
 	return Number.isNaN(at.getTime()) ? text : nowLocal(timeZone, at);
 }
 
-function isLuxon(value: unknown): value is { toISO(): string } {
+/**
+ * One bound of a period as 1C's local time. {{ $today }} is the day's first moment with a zone. As a bound it means
+ * the day, as the typed date does, or a period that ends today would leave today out.
+ */
+export function periodTime(value: unknown, timeZone: string): unknown {
+	const local = localTime(value, timeZone);
+	const zoned = value instanceof Date || isLuxon(value) || local !== value;
+	return zoned && typeof local === 'string' ? local.replace(/T00:00:00$/, '') : local;
+}
+
+function isLuxon(value: unknown): value is { toISO(): string | null } {
 	return typeof (value as { toISO?: unknown } | null)?.toISO === 'function';
 }
 

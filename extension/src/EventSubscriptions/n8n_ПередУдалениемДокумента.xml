@@ -7,7 +7,7 @@
 				<v8:TypeSet>cfg:DocumentObject</v8:TypeSet>
 			</Source>
 			<Event>BeforeDelete</Event>
-			<Handler>CommonModule.n8n_События.ПередУдалением</Handler>
+			<Handler>CommonModule.n8n_Обработчики.ПередУдалением</Handler>
 		</Properties>
 	</EventSubscription>
 </MetaDataObject>

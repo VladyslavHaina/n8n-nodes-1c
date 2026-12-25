@@ -7,7 +7,7 @@
 				<v8:TypeSet>cfg:DocumentObject</v8:TypeSet>
 			</Source>
 			<Event>OnWrite</Event>
-			<Handler>CommonModule.n8n_События.ПриЗаписи</Handler>
+			<Handler>CommonModule.n8n_Обработчики.ПриЗаписи</Handler>
 		</Properties>
 	</EventSubscription>
 </MetaDataObject>

@@ -362,6 +362,20 @@ test('turnovers are grouped by several dimensions with their names', T, async (t
 	);
 });
 
+test('a period that ends on {{ $today }} has the whole day in it', T, async (t) => {
+	const today = { toISO: () => '2026-11-24T00:00:00.000+02:00' } as unknown as string;
+	const sent = async (operation: string, more: IDataObject) => {
+		const { mock, run } = await setup(t, { register: STOCK, ...more });
+		await run(operation);
+		return decodeURIComponent(dataRequests(mock)[0].url);
+	};
+	const turnovers = await sent('turnovers', { startPeriod: today, endPeriod: today });
+	assert.match(turnovers, /StartPeriod=datetime'2026-11-24T00:00:00'/);
+	assert.match(turnovers, /EndPeriod=datetime'2026-11-24T23:59:59'/);
+	// A balance leaves out what happens at its own moment, so the day ends at the next midnight.
+	assert.match(await sent('balance', { period: today }), /datetime'2026-11-25T00:00:00'/);
+});
+
 test('balance and turnovers of a period come with names', T, async (t) => {
 	const { run } = await setup(t, {
 		register: STOCK,

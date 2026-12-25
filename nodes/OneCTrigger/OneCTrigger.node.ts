@@ -168,6 +168,21 @@ function documentKey(
 	return NAIVE_DATE_TIME.test(date) ? { ref, version, date } : undefined;
 }
 
+// n8n 2 starts the next poll while a slow one still runs, and both would hand over the same records.
+const running = new Set<string>();
+
+async function pollOnce(fn: IPollFunctions): Promise<INodeExecutionData[] | OneCError> {
+	if (fn.getMode() === 'manual') return await poll(fn);
+	const id = `${String(fn.getWorkflow().id)}\n${fn.getNode().id}`;
+	if (running.has(id)) return [];
+	running.add(id);
+	try {
+		return await poll(fn);
+	} finally {
+		running.delete(id);
+	}
+}
+
 async function poll(fn: IPollFunctions): Promise<INodeExecutionData[] | OneCError> {
 	const client: ClientContext = { fn, creds: await readCredentials(fn), toolMode: false };
 	const model = await getModel(client);
@@ -507,7 +522,7 @@ export class OneCTrigger implements INodeType {
 	async poll(this: IPollFunctions): Promise<INodeExecutionData[][] | null> {
 		let failure: unknown;
 		try {
-			const outcome = await poll(this);
+			const outcome = await pollOnce(this);
 			if (!(outcome instanceof OneCError)) return outcome.length > 0 ? [outcome] : null;
 			failure = outcome;
 		} catch (error) {

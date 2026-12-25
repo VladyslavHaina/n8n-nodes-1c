@@ -448,6 +448,9 @@ begin "12. Polling trigger"
 api_get "executions?workflowId=e2e1cPoll0000001" poll-executions-before.json
 assert_js "baseline at activation emitted nothing" "$RUN/poll-executions-before.json" '[Array.isArray(d.data) && d.data.length === 0, (d.data || []).length + " execution(s)"]'
 reset_mocks
+# n8n 3 takes the first look up to a minute after publishing, and a document created before it counts as old.
+polled() { curl -s "$CTL/odata-log" | node -e 'process.exit(JSON.parse(require("fs").readFileSync(0,"utf8")).some((x)=>x.method==="GET"&&x.path.endsWith("/Document_ЗаказКлиента"))?0:1)'; }
+if wait_for 90 polled; then ok "the trigger has looked at 1C"; else bad "the trigger did not look at 1C within 90 s"; fi
 NOW_LOCAL=$(TZ=Europe/Chisinau date +%Y-%m-%dT%H:%M:%S)
 ORDERS=$(node -p 'encodeURIComponent("Document_ЗаказКлиента")')
 printf '{"Date":"%s","Контрагент_Key":"00000802-1c4a-11ef-80c4-00155d0a0b00","Склад_Key":"00000501-1c4a-11ef-80c4-00155d0a0b00","СуммаДокумента":1299,"Комментарий":"Comanda e2e poll"}' "$NOW_LOCAL" >"$RUN/new-order.json"

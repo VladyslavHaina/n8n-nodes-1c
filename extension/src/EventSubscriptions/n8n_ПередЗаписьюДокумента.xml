@@ -7,7 +7,7 @@
 				<v8:TypeSet>cfg:DocumentObject</v8:TypeSet>
 			</Source>
 			<Event>BeforeWrite</Event>
-			<Handler>CommonModule.n8n_События.ПередЗаписьюДокумента</Handler>
+			<Handler>CommonModule.n8n_Обработчики.ПередЗаписьюДокумента</Handler>
 		</Properties>
 	</EventSubscription>
 </MetaDataObject>

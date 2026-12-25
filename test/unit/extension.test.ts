@@ -299,11 +299,62 @@ test("the reason of 1C for a refused query is shown with its number in 1C's log"
 	const { message, description, httpCode } = await failure(
 		run(mock, query({ queryText: `${TEXT} ГДЕ Т.Артикул = &Артикул` })),
 	);
-	assert.equal(message, '{(1, 1)}: Не задано значение параметра "Артикул"');
-	assert.equal(description, `Request ${REQUEST_ID} in 1C's event log.`);
+	const log = `Request ${REQUEST_ID} in 1C's event log.`;
+	assert.equal(message, '1C could not run this query.');
+	assert.equal(description, `{(1, 1)}: Не задано значение параметра "Артикул" ${log}`);
 	assert.equal(httpCode, '400');
-	const change = await failure(run(mock, query({ queryText: 'УДАЛИТЬ Справочник.Склады' })));
-	assert.equal(change.message, '{(1, 1)}: Синтаксическая ошибка');
+	// Whoever shows only `error` to a customer shows none of 1C's words.
+	const change = query({ queryText: 'УДАЛИТЬ Справочник.Склады' });
+	assert.deepEqual(await run(mock, change, { continueOnFail: true }), [
+		{
+			error: '1C could not run this query.',
+			details: `{(1, 1)}: Синтаксическая ошибка ${log}`,
+		},
+	]);
+});
+
+test(
+	'Return All reads a query and a report whole, or says that they are too long',
+	T,
+	async (t) => {
+		const mock = await start(t, {
+			table: { columns: ['N'], rows: Array.from({ length: 1200 }, (_, i) => [i]) },
+		});
+		for (const parameters of [query(), report()]) {
+			const items = await run(mock, { ...parameters, returnAll: true });
+			assert.equal(items.length, 1200);
+			assert.ok(items.every((item) => !('truncated' in item)));
+			assert.equal(body(mock.log[mock.log.length - 1]).limit, 100_000);
+		}
+		mock.set({ table: { columns: ['N'], rows: Array.from({ length: 100_001 }, (_, i) => [i]) } });
+		for (const parameters of [query(), report()]) {
+			const { message } = await failure(run(mock, { ...parameters, returnAll: true }));
+			assert.equal(message, 'More than 100000 rows match. Add a filter.');
+		}
+	},
+);
+
+test('a report that ends on {{ $today }} has the whole day in it', T, async (t) => {
+	const mock = await start(t);
+	// What n8n gives for {{ $today }} and for {{ $now }}: Luxon's DateTime with the zone of the workflow.
+	const luxon = (iso: string | null) => ({ toISO: () => iso }) as unknown as string;
+	const cases: Array<[string, string]> = [
+		['2026-12-24T00:00:00.000+02:00', '2026-12-24T23:59:59'],
+		['2026-12-24T14:30:00.123+02:00', '2026-12-24T14:30:00'],
+	];
+	for (const [iso, end] of cases) {
+		for (const value of [luxon(iso), iso, new Date(iso)]) {
+			await run(mock, report({ reportStart: value as string, reportEnd: value as string }));
+			const sent = body(mock.log[mock.log.length - 1]);
+			assert.equal(sent.periodEnd, end);
+			assert.equal(sent.periodStart, end.replace('23:59:59', '00:00:00'));
+		}
+	}
+	// {{ DateTime.fromISO('25.12.2026') }} is no date, and must not run the report for another period.
+	const asked = mock.log.length;
+	const { message } = await failure(run(mock, report({ reportEnd: luxon(null) })));
+	assert.match(message, /^Dates must look like/);
+	assert.equal(mock.log.length, asked);
 });
 
 test('with Continue On Fail the good items keep their place beside a failed one', T, async (t) => {
@@ -316,8 +367,8 @@ test('with Continue On Fail the good items keep their place beside a failed one'
 		{ json: { N: 2 }, pairedItem: { item: 0 } },
 		{
 			json: {
-				error: '{(1, 1)}: Не задано значение параметра "Код"',
-				details: `Request ${REQUEST_ID} in 1C's event log.`,
+				error: '1C could not run this query.',
+				details: `{(1, 1)}: Не задано значение параметра "Код" Request ${REQUEST_ID} in 1C's event log.`,
 			},
 			pairedItem: { item: 1 },
 		},
@@ -480,7 +531,7 @@ test('what a report cannot do is told in the words of the extension', T, async (
 		[
 			{ report: 'СписокСкладов', reportEnd: '2026-12-31' },
 			'422',
-			'The report has no period of its own. Set its dates under Parameters or Filters.',
+			"The end of the report's period cannot be set here. Set its dates under Parameters or Filters.",
 		],
 		[
 			{ reportParameters: { parameters: [{ name: 'Курс', value: '1' }] } },
@@ -601,7 +652,7 @@ test('1C says why a document cannot be printed', T, async (t) => {
 		[
 			{ printKeys: [IDS.orderPosted, IDS.orderDraft] },
 			'422',
-			'1C prints this form only for posted documents, and Заказ 000000001 is not posted.',
+			`1C prints this form only for posted documents, and ${IDS.orderDraft} is not posted.`,
 		],
 		[{ printKeys: MISSING }, '404', `1C has no record ${MISSING} in ${ORDERS}.`],
 		[{ printForm: 'Чек' }, '404', `${ORDERS} has no print form Чек.`],
@@ -935,12 +986,53 @@ test('when 1C refuses to look up a link, nothing is saved', T, async (t) => {
 	);
 });
 
+test('an item cannot link to a record of an earlier item that 1C refused', T, async (t) => {
+	const mock = await start(t);
+	const order = {
+		object: ORDERS,
+		sourceId: 'shop-1042',
+		data: { Контрагент: { sourceId: 'shop-client-7' } },
+	};
+	const itemParameters = [
+		{ records: [client('shop-client-7', { data: {} }), order] },
+		{ records: [order] },
+	] as unknown as IDataObject[];
+	const [first, second] = await run(mock, together([]), {
+		items: [{ json: {} }, { json: {} }],
+		itemParameters,
+		continueOnFail: true,
+	});
+	assert.match(String(first.error), /check of required fields failed/);
+	assert.match(
+		String(second.error),
+		/no record of .* was created with the sourceId "shop-client-7"/,
+	);
+	assert.equal(mock.log.filter((entry) => entry.action === 'batch').length, 1);
+});
+
+test('post: true also posts a document that an earlier run saved unposted', T, async (t) => {
+	const mock = await start(t);
+	const order = (post?: boolean) =>
+		together([{ object: ORDERS, sourceId: 'shop-9', data: { Комментарий: 'x' }, post }]);
+	const results = [];
+	for (const post of [undefined, true, true]) {
+		const [{ result, Posted }] = await run(mock, order(post));
+		results.push([result, Posted]);
+	}
+	assert.deepEqual(results, [
+		['created', false],
+		['posted', true],
+		['unchanged', true],
+	]);
+});
+
 test('1C checks the required fields unless the option turns that off', T, async (t) => {
 	const mock = await start(t);
 	const records = [client('c-1', { data: {} })];
-	const { message, httpCode } = await failure(run(mock, together(records)));
+	const { message, description, httpCode } = await failure(run(mock, together(records)));
 	assert.equal(httpCode, '422');
-	assert.match(message, /^Record 1 .*check of required fields failed: Поле "Наименование"/);
+	assert.match(message, /^Record 1 .*check of required fields failed\.$/);
+	assert.match(String(description), /^Поле "Наименование" не заполнено Request /);
 	const [json] = await run(mock, together(records, { options: { checkRequired: false } }));
 	assert.equal(json.result, 'created');
 	const [item] = body(mock.log[1]).items as IDataObject[];
@@ -1627,6 +1719,23 @@ test(
 		assert.equal(mock.log.length, 0);
 	},
 );
+
+test('the model cannot widen a condition of a query with wildcards', T, async (t) => {
+	const mock = await start(t);
+	const row = (value: string) => withParameters({ name: 'Номер', type: 'text', value });
+	for (const like of ['ПОДОБНО', 'like']) {
+		const queryText = `${TEXT} ГДЕ Т.Номер ${like} &Номер`;
+		for (const value of ['%', '1_', '[0-9]', '%%%']) {
+			const [output] = await run(mock, { ...row(value), queryText }, TOOL);
+			assert.equal(output?.error, 'INVALID_INPUT', value);
+		}
+	}
+	assert.equal(mock.log.length, 0);
+	// Without such a condition they are plain text, and in a normal workflow they are the author's.
+	await run(mock, { ...row('AB_1'), queryText: `${TEXT} ГДЕ Т.Likes = &Номер` }, TOOL);
+	await run(mock, { ...row('%'), queryText: `${TEXT} ГДЕ Т.Номер ПОДОБНО &Номер` });
+	assert.equal(mock.log.length, 2);
+});
 
 test('the model may fill values of a query and a report, never what they read', T, async (t) => {
 	const mock = await start(t);

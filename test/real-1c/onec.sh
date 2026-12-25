@@ -21,7 +21,7 @@ case "$cmd" in
   restore) designer /RestoreIB "$3" ;;
   load) designer /LoadConfigFromFiles "$3" /UpdateDBCfg ;;
   extension) designer /LoadConfigFromFiles "$3" -Extension "$4" && designer /UpdateDBCfg -Extension "$4" ;;
-  check) designer /CheckModules -Server -ThinClient -Extension "$3" ;;
+  check) designer /CheckModules -Server -ExternalConnection -ThickClientOrdinaryApplication -Extension "$3" ;;
   dump) rm -rf "$3"; designer /DumpConfigToFiles "$3" ;;
   publish)
     mkdir -p /var/www/1c

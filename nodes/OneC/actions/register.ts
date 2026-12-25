@@ -11,9 +11,9 @@ import { buildFilter } from '../../shared/odata/filter';
 import {
 	guidLiteral,
 	literalFor,
-	localTime,
 	nowLocal,
 	periodArg,
+	periodTime,
 	stringLiteral,
 } from '../../shared/odata/literals';
 import {
@@ -456,7 +456,7 @@ export const runRegister: ActionRunner = async (ctx, operation) => {
 };
 
 function periodArgs(ctx: ActionContext, table: string): TableArg[] {
-	const read = (name: string) => textOf(localTime(param(ctx, name, ''), ctx.timeZone));
+	const read = (name: string) => textOf(periodTime(param(ctx, name, ''), ctx.timeZone));
 	if (table === 'Turnovers' || table === 'BalanceAndTurnovers') {
 		const start = read('startPeriod');
 		const end = read('endPeriod');

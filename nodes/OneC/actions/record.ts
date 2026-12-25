@@ -10,7 +10,7 @@ import {
 	PUBLISH_HINT,
 } from '../../shared/odata/errors';
 import { andAll } from '../../shared/odata/filter';
-import { expectRecord } from '../../shared/odata/links';
+import { expectRecords } from '../../shared/odata/links';
 import { assertCleanText, booleanLiteral, EMPTY_DATE, nowLocal } from '../../shared/odata/literals';
 import type { SetKind } from '../../shared/odata/metadata';
 import {
@@ -76,6 +76,7 @@ export const NOT_WRITABLE = new Set([
 	'DeletionMark',
 ]);
 // After these errors the record may be in 1C, from this request or another run, so a read by its key decides.
+const NO_ANSWER = new Set<OneCErrorCode>(['TIMEOUT', 'UNREACHABLE', 'UNAVAILABLE']);
 const MAYBE_WRITTEN = new Set<OneCErrorCode>([
 	'TIMEOUT',
 	'UNREACHABLE',
@@ -554,7 +555,9 @@ async function update(ctx: ActionContext): Promise<INodeExecutionData[]> {
 		const restored =
 			!repost ||
 			(await setPosted(ctx, t, key, true).then(
-				() => true,
+				// After a lost answer 1C may still be unposting it, so "it is posted" proves nothing then.
+				({ _changed }) =>
+					_changed !== false || !(error instanceof OneCError && NO_ANSWER.has(error.code)),
 				() => false,
 			));
 		if (!restored && error instanceof OneCError) {
@@ -591,10 +594,12 @@ async function saveTogether(ctx: ActionContext): Promise<INodeExecutionData[]> {
 	const checkOnly = yes(param(ctx, 'checkOnly', false));
 	const checkRequired = yes(param(ctx, 'checkRequired', true));
 	// Any record of the list may link to any other before 1C has it.
-	for (const { object, sourceId } of records) {
-		if (sourceId !== undefined)
-			expectRecord(ctx, uuidFromKey(`${String(object)}\n${String(sourceId)}`));
-	}
+	expectRecords(
+		ctx,
+		records
+			.filter(({ sourceId }) => sourceId !== undefined)
+			.map(({ object, sourceId }) => uuidFromKey(`${String(object)}\n${String(sourceId)}`)),
+	);
 	const items: Row[] = [];
 	for (const [index, record] of records.entries()) {
 		const place = `Record ${index + 1}`;

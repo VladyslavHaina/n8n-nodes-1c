@@ -23,6 +23,8 @@ import type { ClientContext } from '../shared/types';
 const COMPARE_MAX = 20000;
 /** Records read and emitted by one poll; the next poll goes on with the rest. */
 const PER_POLL = 500;
+// n8n 3 gives a poll 45 seconds, and the records of the events are read ten at a time.
+const EVENTS_WITH_RECORDS = 100;
 
 function watched(model: ODataModel, set: unknown): string {
 	if (set === '' || set === undefined) throw invalid('Choose what to watch.');
@@ -238,7 +240,7 @@ export async function pollExtension(
 			types,
 			confirm: known && Array.isArray(data.received) ? data.received : [],
 			ignoreOwn: fn.getNodeParameter('ignoreOwn', true) === true,
-			limit: PER_POLL,
+			limit: includeRecord ? EVENTS_WITH_RECORDS : PER_POLL,
 		},
 	});
 	if (!Array.isArray(answer.events) || !answer.events.every(isRow)) throw oneCError('BAD_RESPONSE');

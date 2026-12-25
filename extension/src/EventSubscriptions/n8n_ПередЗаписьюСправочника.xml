@@ -7,7 +7,7 @@
 				<v8:TypeSet>cfg:CatalogObject</v8:TypeSet>
 			</Source>
 			<Event>BeforeWrite</Event>
-			<Handler>CommonModule.n8n_События.ПередЗаписьюСправочника</Handler>
+			<Handler>CommonModule.n8n_Обработчики.ПередЗаписьюСправочника</Handler>
 		</Properties>
 	</EventSubscription>
 </MetaDataObject>

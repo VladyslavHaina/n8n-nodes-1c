@@ -42,7 +42,7 @@ const NO_ROLE =
 	'The 1C user may not use the extension. Give the user the role "Access to the n8n service" (n8n_Доступ).';
 const SAFE_MODE =
 	'The extension runs in safe mode. An administrator can clear Safe mode for it in Configuration extensions.';
-const LOGGED = /^Request [0-9a-f-]{36} in 1C's event log\.$/;
+const LOGGED = /(?:^| )Request [0-9a-f-]{36} in 1C's event log\.$/;
 
 // The tests write to the base and load the extension, so the base is rebuilt before and after (12 seconds each).
 const SCRIPTS = path.resolve(__dirname, '../../../test/real-1c/trade');
@@ -562,7 +562,9 @@ test(
 		];
 		for (const [text, message] of cases) {
 			const error = await failure(run(query(text)));
-			assert.match(error.message, message, text);
+			const own = message === rows || message === lock;
+			assert.match(own ? error.message : String(error.description), message, text);
+			if (!own) assert.equal(error.message, '1C could not run this query.');
 			assert.match(String(error.description), LOGGED, text);
 		}
 	},
@@ -602,8 +604,8 @@ test('Query runs for each item, and a failed one does not stop the others', T, a
 	);
 	const [first, second, third, fourth] = results.map(({ json }) => json);
 	assert.deepEqual([first, fourth], [{ A: 1 }, { A: 4 }]);
-	assert.match(String(second.error), /Поле не найдено "Нет"/);
-	assert.match(String(second.details), LOGGED);
+	assert.equal(second.error, '1C could not run this query.');
+	assert.match(String(second.details), /Поле не найдено "Нет"/);
 	assert.deepEqual(third, { error: 'Enter the query.' });
 });
 
@@ -658,8 +660,9 @@ test('Query shows each user only what the roles allow', T, async () => {
 
 	const orders = 'Т.Номер КАК Number, Т.Контрагент КАК Client ИЗ Документ.ЗаказКлиента КАК Т';
 	const denied = async (user: string, text: string) => {
-		const { message } = await failure(run(query(text), { user }));
-		assert.match(message, /недостаточно прав/i, `${user}: ${text}`);
+		const { message, description } = await failure(run(query(text), { user }));
+		assert.match(message, /^The 1C user has no right to this data\./, `${user}: ${text}`);
+		assert.match(String(description), /недостаточно прав/i, `${user}: ${text}`);
 		return message;
 	};
 	await denied('limited', `ВЫБРАТЬ РАЗРЕШЕННЫЕ ${orders}`);
@@ -688,8 +691,9 @@ test('the queue of the trigger is closed to users without full rights', T, async
 	for (const table of ['n8n_Подписки', 'n8n_Очередь']) {
 		const read = query(`ВЫБРАТЬ Т.Подписка ИЗ РегистрСведений.${table} КАК Т`);
 		for (const user of ['reader', 'limited', 'bigorders']) {
-			const { message } = await failure(run(read, { user }));
-			assert.match(message, /^Недостаточно прав для работы с таблицей/, `${user}: ${table}`);
+			const { description } = await failure(run(read, { user }));
+			const denied = /^Недостаточно прав для работы с таблицей/;
+			assert.match(String(description), denied, `${user}: ${table}`);
 		}
 	}
 });
@@ -701,9 +705,10 @@ test('1C refuses to save for users who may only read, also with Check Only', T, 
 	for (const user of ['reader', 'limited', 'bigorders']) {
 		for (const records of [item, order]) {
 			for (const checkOnly of [false, true]) {
-				const { message } = await failure(run(together(records, { checkOnly }), { user }));
-				const denied = /^Record 1 \([^)]+\): (?:Нарушение прав доступа!|Недостаточно прав)/;
-				assert.match(message, denied, `${user}: ${records[0].object}`);
+				const error = await failure(run(together(records, { checkOnly }), { user }));
+				const denied = /^Record 1 \([^)]+\): The 1C user has no right to this data\.$/;
+				assert.match(error.message, denied, `${user}: ${records[0].object}`);
+				assert.match(String(error.description), /Нарушение прав доступа!|Недостаточно прав/);
 			}
 		}
 	}
@@ -807,13 +812,29 @@ test('Save Several Together: when a later record fails, none of the list stays',
 	];
 	const shortage = 'Не хватает товара "Телевизор LG 43UR78006LK" на складе: в наличии 1, нужно 500';
 	const order = await failure(run(together(list(ORDERS))));
-	assert.equal(order.message, `Record 3 (${ORDERS}): ${shortage}`);
-	assert.match(String(order.description), LOGGED);
+	assert.equal(order.message, `Record 3 (${ORDERS}): 1C refused the operation.`);
+	assert.ok(String(order.description).startsWith(`${shortage} Request `));
 	// The sale's 1C code sets Cancel and shows a message. Over OData that reason is lost; here it arrives.
 	const sale = await failure(run(together(list(SALES))));
-	assert.match(sale.message, /^Record 3 \(Document_РеализацияТоваровУслуг\): Не удалось провести/);
-	assert.ok(String(sale.description).startsWith(`${shortage} Request `));
+	assert.equal(sale.message, `Record 3 (${SALES}): 1C refused the operation.`);
+	assert.ok(String(sale.description).startsWith(`${shortage} Не удалось провести`));
 	assert.deepEqual(await snapshot(), before);
+});
+
+test('Save Several Together posts a document that an earlier run saved unposted', T, async () => {
+	const goods = [{ Номенклатура: '000000011', Количество: 1, Цена: 100, Сумма: 100 }];
+	const data = { Контрагент: 'Alfa-Trade SRL', Склад: '000000001', Товары: goods };
+	const seen = [];
+	for (const post of [undefined, true, true]) {
+		const record = { object: ORDERS, sourceId: 'ext-post-later', data, post };
+		const [{ result, Posted }] = await run(together([record]));
+		seen.push([result, Posted]);
+	}
+	assert.deepEqual(seen, [
+		['created', false],
+		['posted', true],
+		['unchanged', true],
+	]);
 });
 
 test('Save Several Together: each input item is a transaction of its own', T, async () => {
@@ -919,8 +940,11 @@ test("Save Several Together refuses what 1C cannot keep, with the field's name",
 		],
 	];
 	for (const [object, data, reason] of cases) {
-		const { message } = await failure(run(together([{ object, sourceId: 'ext-refused', data }])));
-		assert.ok(message.startsWith(`Record 1 (${object}): ${reason}`), message);
+		const refused = failure(run(together([{ object, sourceId: 'ext-refused', data }])));
+		const { message, description } = await refused;
+		const own = !/(?:1C refused the operation|check of required fields failed)\.$/.test(message);
+		const said = own ? message : `Record 1 (${object}): ${String(description)}`;
+		assert.ok(said.startsWith(`Record 1 (${object}): ${reason}`), said);
 	}
 	const posted = {
 		object: CLIENTS,
@@ -1627,4 +1651,20 @@ test('Comparing Records needs an object with records that the user may read', T,
 	assert.equal(await message(''), 'Choose what to watch.');
 	assert.match(await message(RATES), /is not a catalog, a document or another object/);
 	assert.match(await message(`${ORDERS}_Товары`), /is not a catalog, a document or another object/);
+});
+
+// Last, because it leaves no place for another trigger.
+test('1C refuses a trigger beyond the hundredth, and the others go on', T, async () => {
+	await setSafeMode('unsafe');
+	const state: IDataObject = {};
+	await poll(state, EVENTS);
+	let refused: Failure | undefined;
+	for (let n = 0; n < 100 && refused === undefined; n++) {
+		await poll({}, EVENTS).catch((error: Failure) => {
+			refused = error;
+		});
+	}
+	assert.match(String(refused?.message), /^1C already serves 100 event triggers\./);
+	await other('POST', CLIENTS, { Description: 'With a hundred triggers' });
+	assert.deepEqual(events(await poll(state, EVENTS)), ['saved new']);
 });

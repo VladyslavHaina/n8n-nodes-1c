@@ -227,8 +227,14 @@ A Basic licence allows no extensions.
 An administrator turns it off in the list of extensions. Do that only for the trigger or for attaching files.
 
 **How the trigger by events works.** 1C writes each change to a queue in the same transaction as the change, so none
-is lost, and n8n fetches and confirms them. A queue that nobody asks for seven days is deleted, and the trigger then
-says so in the log of n8n. On the test base the queue added less than one millisecond to a save.
+is lost, and n8n fetches and confirms them. After seven days in which nobody asks for a queue, 1C stops writing to it.
+The next poll of any trigger, or Metadata > Check Connection, then deletes it, so run that once after you switch the
+last trigger off. A trigger that comes back later says in the log of n8n that it missed changes. One base serves at
+most 100 triggers. On the test base the queue added less than one millisecond to a save.
+
+1C calls the event handlers where the object is saved: on the server, in a COM connection or in the ordinary
+application. The extension is built for all three, and 1C's syntax check passes for each, but only saves on the server
+have been tested. If other programs write to your base over COM, try the extension on a copy first.
 
 ## Security checklist
 
@@ -256,6 +262,8 @@ says so in the log of n8n. On the test base the queue added less than one millis
   Two words written as one, such as `Lastname` or `CODFISCAL`, are refused too. The check goes by name only, so a
   field with another name passes. For such data, call a sub-workflow with a 1C node (Call n8n Workflow Tool): there
   the node runs in normal mode, and you decide what the agent gets.
+- **A query as a tool:** the model can fill only the parameters. When the query has ПОДОБНО (LIKE), the node refuses
+  `%`, `_` and `[` in their text, because a lone `%` would match every row.
 - **Treat 1C text as untrusted.** The node removes HTML markup, links and invisible characters from what the model
   sees. Links are any `scheme://`; `mailto:`, `tg:`, `tel:`, `sms:`, `viber:`, `whatsapp:` and `javascript:`; `data:`
   URIs; `www.`; a host with a path, also with a port, such as `t.me:443/bot`; Telegram @names, an @ and five or more
@@ -291,6 +299,8 @@ says so in the log of n8n. On the test base the queue added less than one millis
   included: a read still waiting for one of its credential's 2 request slots then gets BUSY, and one still waiting
   for 1C gets TIMEOUT. Loading 1C's object list, once an hour per credential, is not inside those 30 seconds, so the
   first tool call in an hour can take longer.
+- **File > Upload stores what it is given.** It refuses the file types that the 1C base forbids in its own settings,
+  if that setting is on. Check files that come from customers before you attach them.
 - **Execution data keeps tool inputs and outputs.** For bots that read customer data, prune executions and turn off
   saving manual executions.
 - **The credential stays inside its publication.** It sends requests only to `/odata/standard.odata/` and `/hs/`
@@ -309,13 +319,18 @@ with data:
 
 - **Data goes only to your 1C.** The nodes call no other service and send no telemetry. What they read stays in the
   workflow and in n8n's execution data.
-- **Nothing on disk.** The Polling Trigger keeps only document keys and dates in the workflow's static data. The
+- **Nothing on disk.** The Polling Trigger keeps only record keys with their dates or versions in the workflow's
+  static data, for up to 20,000 records with Comparing Records. The
   Exchange Trigger keeps uploaded files in memory and drops them when the exchange ends, after 30 minutes without a
   request, or when the workflow is deactivated.
 - **The Exchange Trigger takes catalogs only.** It refuses orders from 1C, so no customer orders pass through it. To
   stop password guessing it keeps client IP addresses with a hash of the login name, in memory only: failed logins
   for 15 minutes, and the last 64 successful logins until the workflow is deactivated or n8n restarts.
-- **Logs hold no personal data.** The only line the nodes log is an exchange set-up warning.
+- **Logs hold no personal data.** The nodes log two warnings: about the set-up of an exchange, and about a trigger
+  whose queue 1C had dropped.
+- **The 1C extension keeps a queue in the 1C base** for the trigger by events: the key of each changed record, the
+  time and the name of the 1C user who changed it. A row goes when n8n confirms it, and an unused queue as described
+  under The 1C extension. 1C's event log gets one line for each other call of the extension.
 
 What stays with you:
 
@@ -467,7 +482,7 @@ What only version 2 does:
   Values, empty means the first values ever recorded. A balance at a moment leaves out the movements of that very
   second; latest values and turnovers include theirs. A date without a time means the whole day: Get Balance and
   Get Latest Values answer as of its end, Get First Values from its start, Start Period begins at 00:00:00 and End
-  Period ends at 23:59:59.
+  Period ends at 23:59:59. `{{ $today }}`, the first moment of a day with a time zone, means that day too.
 - **Balances, turnovers and slices** return at most Limit rows unless Return All is on. Return All keeps up to
   100,000 rows; above that, the node asks for a condition. When Limit cuts rows, the last item has
   `truncated: true`. 1C computes the whole table before the node cuts it, so narrow it with Conditions.
@@ -526,7 +541,8 @@ What only version 2 does:
 - Operational posting needs a document dated now and a configuration that allows it. 1C refuses it for a document
   dated days ago. Keep it off unless you need it.
 - **Save Several Together** (needs the extension) saves all its records or none, up to 200. Each record has `object`,
-  `data` and either `sourceId`, the same as the Idempotency Key, or `Ref_Key`. `post: true` posts a document. Check
+  `data` and either `sourceId`, the same as the Idempotency Key, or `Ref_Key`. `post: true` posts a document, also one
+  that an earlier run saved unposted; nothing else in an existing record changes when it has a `sourceId`. Check
   Only lets 1C do all its checks and then takes everything back. 1C also checks the fields it marks as required,
   which it does not do over OData.
 - Never build Raw Filter from untrusted input (webhooks, chat messages). Use filter rows, which quote values.
@@ -623,8 +639,15 @@ deactivated; importing a 128 MiB file needs about 0.5 to 1 GB of RAM.
   | Needs in 1C | Nothing | Nothing | The extension with Safe mode off |
   | Watches | One document type | One catalog, document type or other object | Many documents and catalogs |
   | Reports | New documents, changes while the date is recent | New, changed, deleted | Created, saved, posted, unposted, marked for deletion, deleted |
-  | Limit | See below | 20,000 records; each poll reads all their keys | None |
-  | Good for | Orders of a busy base | Clients, products, prices lists | Everything else |
+  | Limit | See below | 20,000 records; each poll reads all their keys | 100 changes with their records in one poll, 500 without |
+  | Good for | Orders of a busy base | Clients, products | Everything else |
+
+  None of them watches a register, such as prices or stock. Watch the document that sets the prices, or read the
+  register on a schedule.
+- **The first look only remembers what exists,** whatever Watch By says. n8n 2 takes it when the workflow is activated.
+  n8n 3 counts from the first scheduled poll, so what is saved between the activation and that poll is not reported: up to a minute
+  with Every Minute, up to a day with Every Day.
+- When a poll is still running at the time of the next one, the next one does nothing.
 
 - **1C Extension:** each event comes once, with `_event`, `_isNew`, `_object`, `_time` and `_user`. A new order that is
   posted at once is one event `posted` with `_isNew: true`; Created matches it too. The record is read when the event
@@ -639,7 +662,6 @@ The rest of this section is about **Document Dates**.
 
 - Set 1C Time Zone in the credential, usually Europe/Chisinau, or the workflow time zone. n8n's default is
   America/New_York.
-- n8n runs the trigger's first poll when the workflow is activated. That poll records what exists and emits nothing.
 - A manual run (Execute workflow) is different: it returns the five newest documents that already exist, as new.
 - An item has Ref_Key, DataVersion, Number, Date, Posted, DeletionMark and the Fields you choose, not the whole
   document, and `_event`: new or changed. Read the rows of a document with Record > Get and Tabular Sections. To
@@ -710,6 +732,8 @@ The rest of this section is about **Document Dates**.
 
 ## Known limits
 
+- **Query, and Report as rows or cells,** return 50 rows unless you change the Limit, at most 1,000. The last row has
+  `truncated: true` when there are more. Return All gives up to 100,000 rows, and an answer of up to 32 MB.
 - Not in 0.3.0: orders from n8n to 1C over CommerceML, zip exchange, pictures, EnterpriseData, e-Factura, physical
   deletion of records, writes to registers that documents write to, writes to constants, a stand-alone MCP server.
   n8n's MCP Server Trigger can expose the 1C tool.
@@ -753,11 +777,11 @@ The rest of this section is about **Document Dates**.
 
 ## How it was tested
 
-- **Unit tests:** 870 tests with Node's test runner against a simulated 1C OData server, a mock of the extension and
+- **Unit tests:** 880 tests with Node's test runner against a simulated 1C OData server, a mock of the extension and
   a mock exchange server. The simulator was built from 1C's documentation, then corrected where the real 1C answered
   differently and the node depends on the answer. Every fixed bug has a test that fails without the fix. CI runs them
   on every push.
-- **A real 1C:** 164 tests run the nodes against 1C:Enterprise 8.3.27.1688, the free Training version, on Linux in
+- **A real 1C:** 166 tests run the nodes against 1C:Enterprise 8.3.27.1688, the free Training version, on Linux in
   Docker: file bases behind Apache 2.4, with Russian messages. They use the fake n8n context of the unit tests,
   not n8n itself. There are two bases. `trade` is a twin of the simulator's base with Russian names: catalogs
   with folders, orders and sales that post, stock, prices, an accounting register, HTTP services, five users, one of
@@ -784,7 +808,7 @@ The rest of this section is about **Document Dates**.
   the polling trigger, a 1C that sends its answer a byte at a time (the tool read stops with TIMEOUT after 30
   seconds), and the Telegram example against mock Telegram, model and 1C servers, also when the model returns
   nothing or fails.
-- **Not yet tested:** a licensed 1C, a client/server base, PDF and Excel files, a Moldovan configuration, 1C's lock
+- **Not yet tested:** a licensed 1C, a client/server base, saves over COM or in the ordinary application, PDF and Excel files, a Moldovan configuration, 1C's lock
   after failed logins, 1C messages in a language other than Russian, a repeatable test of n8n against a real 1C, a real
   exchange from 1C, the Telegram example with a real bot and model, and n8n versions other than 2.48.4 and 3.8.2.
 
@@ -848,7 +872,7 @@ or whose rebuild fails, leaves a base changed or half built: run its `build.sh` 
 4. Start the container. Keep the port on 127.0.0.1: this 1C has no passwords.
 
    ```bash
-   docker run -d --name onec-real --platform linux/amd64 -p 127.0.0.1:18080:80 -v onec-bases:/bases -v "$PWD/.real-1c/data:/data" onec-training:8.3.27.1688 bash -c "grep -q '^ServerName' /etc/apache2/apache2.conf || echo 'ServerName localhost' >> /etc/apache2/apache2.conf; apache2ctl start; exec sleep infinity"
+   docker run -d --name onec-real --platform linux/amd64 -p 127.0.0.1:18080:80 -v onec-bases:/bases -v "$PWD/.real-1c/data:/data" --entrypoint bash onec-training:8.3.27.1688 -c "grep -q '^ServerName' /etc/apache2/apache2.conf || echo 'ServerName localhost' >> /etc/apache2/apache2.conf; apache2ctl start; exec sleep infinity"
    ```
 
 5. Build the two bases, 13 and 20 seconds, then run the tests:

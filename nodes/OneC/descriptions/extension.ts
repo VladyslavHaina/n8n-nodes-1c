@@ -100,7 +100,7 @@ export const queryProperties: INodeProperties[] = [
 			},
 		],
 	},
-	...limit('query', ['run'], false),
+	...limit('query', ['run'], true),
 ];
 
 export const reportProperties: INodeProperties[] = [
@@ -229,7 +229,7 @@ export const reportProperties: INodeProperties[] = [
 			},
 		],
 	},
-	...limit('report', ['run'], false, { reportFormat: ['rows', 'cells'] }),
+	...limit('report', ['run'], true, { reportFormat: ['rows', 'cells'] }),
 	fileField(showFor('report', ['run'], { reportFormat: ['pdf', 'xlsx'] })),
 ];
 

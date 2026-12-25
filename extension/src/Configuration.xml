@@ -50,6 +50,8 @@
 			<CommonModule>n8n_Отчеты</CommonModule>
 			<CommonModule>n8n_Библиотека</CommonModule>
 			<CommonModule>n8n_События</CommonModule>
+			<CommonModule>n8n_Обработчики</CommonModule>
+			<CommonModule>n8n_ЗаписьСобытия</CommonModule>
 			<EventSubscription>n8n_ПередЗаписьюДокумента</EventSubscription>
 			<EventSubscription>n8n_ПриЗаписиДокумента</EventSubscription>
 			<EventSubscription>n8n_ПередУдалениемДокумента</EventSubscription>

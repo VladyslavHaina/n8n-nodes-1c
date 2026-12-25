@@ -18,6 +18,7 @@ const T = { timeout: 30_000 };
 const CLIENTS = 'Catalog_Контрагенты';
 const ORDERS = 'Document_ЗаказКлиента';
 const PER_POLL = 500;
+const EVENTS_WITH_RECORDS = 100;
 const COMPARE_MAX = 20_000;
 
 type FailNext = NonNullable<MockSettings['failNext']>;
@@ -663,7 +664,7 @@ test('the first poll subscribes to the chosen objects and starts nothing', T, as
 		types: [ORDERS, CLIENTS],
 		confirm: [],
 		ignoreOwn: true,
-		limit: PER_POLL,
+		limit: EVENTS_WITH_RECORDS,
 	});
 	assert.equal(state.subscription, subscription);
 	assert.deepEqual(warnings, [], 'a new subscription is not a dropped one');
@@ -900,14 +901,14 @@ test('several objects keep the order of 1C, and each record is read once', T, as
 
 test('more events than one poll takes come in order over several polls', T, async (t) => {
 	const { mock, extension, next } = await subscribe(t);
-	const keys = Array.from({ length: PER_POLL + 12 }, (_, i) => ref(i + 1));
+	const keys = Array.from({ length: EVENTS_WITH_RECORDS + 12 }, (_, i) => ref(i + 1));
 	for (const key of keys) {
 		mock.addRow(ORDERS, { Ref_Key: key, Number: key.slice(-4), Date: '2026-12-25T10:00:00' });
 		extension.changed('posted', ORDERS, key);
 	}
 	const first = await next();
 	const second = await next();
-	assert.deepEqual([first?.length, second?.length], [PER_POLL, 12]);
+	assert.deepEqual([first?.length, second?.length], [EVENTS_WITH_RECORDS, 12]);
 	const seen = [...(first ?? []), ...(second ?? [])];
 	assert.deepEqual(
 		seen.map((item) => [item.Ref_Key, item.Number]),
@@ -915,6 +916,29 @@ test('more events than one poll takes come in order over several polls', T, asyn
 	);
 	assert.equal(await next(), null);
 	assert.equal(extension.queue.length, 0);
+});
+
+test('without the records one poll takes more events', T, async (t) => {
+	const { extension } = await subscribe(t, watching([ORDERS], { includeRecord: false }));
+	assert.equal(extension.asked[0].limit, PER_POLL);
+});
+
+test('a poll that starts while a slow one still runs does nothing', T, async (t) => {
+	const { extension, next } = await subscribe(t);
+	extension.changed('posted', ORDERS, IDS.orderPosted);
+	extension.delayMs = 150;
+	const polls = await Promise.all([next(), next()]);
+	assert.deepEqual(
+		polls.map((items) => items?.length),
+		[1, undefined],
+	);
+	extension.delayMs = 0;
+	assert.equal(await next(), null, 'the event came once');
+	// A failed poll does not block the next one.
+	extension.loseNext = true;
+	await assert.rejects(next());
+	extension.changed('posted', ORDERS, IDS.orderPosted);
+	assert.equal((await next())?.length, 1);
 });
 
 test(

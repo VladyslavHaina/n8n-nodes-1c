@@ -38,15 +38,16 @@ export async function linkKey(
 	const known = cache.get(id);
 	if (known !== undefined) return known;
 	const key = await findKey(ctx, model, set, link === 'Parent', value, label);
-	cache.set(id, key);
+	// A record that only this item creates is not there for the next item if 1C refuses this one.
+	if (!expected.get(ctx.fn)?.has(key)) cache.set(id, key);
 	return key;
 }
 
 const expected = new WeakMap<object, Set<string>>();
 
-/** Tells that this execution creates the record with this key in the same transaction as the links to it. */
-export function expectRecord(ctx: ActionContext, key: string): void {
-	expected.set(ctx.fn, (expected.get(ctx.fn) ?? new Set<string>()).add(key));
+/** Tells which records the current item creates in the same transaction as the links to them. */
+export function expectRecords(ctx: ActionContext, keys: string[]): void {
+	expected.set(ctx.fn, new Set(keys));
 }
 
 /** The key of the record that this node created, or creates in the same transaction, with that source ID. */

@@ -11,16 +11,21 @@ import { cleanRecord } from '../../shared/output';
 import type { ActionContext, ActionRunner } from '../../shared/types';
 import type { Row } from './common';
 import { guidOf } from './values';
-import { cut, limitsOf, readRows, readText, textOf } from './common';
+import { cut, limitsOf, readRows, readText, textOf, tooManyRows } from './common';
 
+const LIKE = /(?<![\p{L}\p{N}_])(?:ПОДОБНО|LIKE)(?![\p{L}\p{N}_])/iu;
 const PARAMETER_NAME = /^[\p{L}_][\p{L}\p{N}_]{0,79}$/u;
 
-function valueFor(ctx: ActionContext, type: string, value: unknown): unknown {
+function valueFor(ctx: ActionContext, type: string, value: unknown, like: boolean): unknown {
 	switch (type) {
 		case 'text':
 			if (typeof value === 'object' && value !== null) throw invalid('Expected text.');
 			// An empty text from an AI model would match everything in a condition such as ПОДОБНО.
 			if (ctx.toolMode && textOf(value) === '') throw invalid('A value is required.');
+			// So would its wildcards.
+			if (ctx.toolMode && like && /[%_[]/.test(textOf(value))) {
+				throw invalid('The value may not have %, _ or [ in it. Leave them out.');
+			}
 			return String(value ?? '');
 		case 'number':
 			return Number(numberLiteral(value as number | string));
@@ -34,7 +39,7 @@ function valueFor(ctx: ActionContext, type: string, value: unknown): unknown {
 }
 
 /** The parameters of the query text, written there as &Name. */
-function parameters(ctx: ActionContext): Row[] {
+function parameters(ctx: ActionContext, like: boolean): Row[] {
 	return readRows(ctx, 'queryParameters', 'parameters', 'Query Parameters').map((row) => {
 		const name = textOf(row.name).replace(/^&/, '');
 		if (!PARAMETER_NAME.test(name)) {
@@ -49,7 +54,7 @@ function parameters(ctx: ActionContext): Row[] {
 		// A list, for conditions such as Ссылка В (&Список).
 		const convert = (value: unknown) => {
 			try {
-				return valueFor(ctx, type, value);
+				return valueFor(ctx, type, value, like);
 			} catch (error) {
 				throw invalid(`Query parameter ${name}: ${(error as Error).message}`);
 			}
@@ -67,10 +72,11 @@ export const runQuery: ActionRunner = async (ctx, operation) => {
 		throw oneCError('INVALID_INPUT', { message: 'Unknown query operation.' });
 	const text = readText(ctx, 'queryText', 'Query').trim();
 	if (text === '') throw invalid('Enter the query.');
-	const { max } = limitsOf(ctx);
+	const { max, returnAll } = limitsOf(ctx);
 	const answer = await extensionRequest(ctx.client, 'POST', 'query', {
-		body: { text, parameters: parameters(ctx), limit: max },
+		body: { text, parameters: parameters(ctx, LIKE.test(text)), limit: max },
 	});
+	if (returnAll && answer.truncated === true) throw tooManyRows();
 	const items = rowsOf(answer, ctx.toolMode).map((row) => ({
 		json: cleanRecord(row, { toolMode: ctx.toolMode }) as IDataObject,
 	}));

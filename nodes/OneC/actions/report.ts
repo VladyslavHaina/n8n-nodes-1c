@@ -2,15 +2,15 @@ import type { IDataObject, INodeExecutionData } from 'n8n-workflow';
 import { TOOL_MIN_SEARCH_LENGTH } from '../../shared/constants';
 import { extensionCall, extensionRequest, rowsOf } from '../../shared/extension';
 import { invalid, isRow, oneCError } from '../../shared/odata/errors';
-import { localTime, periodArg } from '../../shared/odata/literals';
+import { localTime, periodArg, periodTime } from '../../shared/odata/literals';
 import { cleanRecord } from '../../shared/output';
 import type { ActionContext, ActionRunner } from '../../shared/types';
 import type { Row } from './common';
-import { cut, limitsOf, param, readRows, readText, textOf } from './common';
+import { cut, limitsOf, param, readRows, readText, textOf, tooManyRows } from './common';
 import { cellItems, toFile } from './file';
 
 function periodOf(ctx: ActionContext, name: string, bound: 'start' | 'end'): string | null {
-	const value = textOf(localTime(param(ctx, name, ''), ctx.timeZone));
+	const value = textOf(periodTime(param(ctx, name, ''), ctx.timeZone));
 	return value === '' ? null : periodArg(value, bound).slice("datetime'".length, -1);
 }
 
@@ -34,7 +34,7 @@ async function run(ctx: ActionContext, name: string): Promise<INodeExecutionData
 		throw oneCError('TOOL_REFUSED', { message: 'An AI agent gets reports only as rows.' });
 	}
 	const file = format === 'pdf' || format === 'xlsx';
-	const { max } = limitsOf(ctx);
+	const { max, returnAll } = limitsOf(ctx);
 	const body = {
 		name,
 		variant: textOf(param(ctx, 'reportVariant', '')) || null,
@@ -56,6 +56,7 @@ async function run(ctx: ActionContext, name: string): Promise<INodeExecutionData
 	};
 	if (file) return [await toFile(ctx, await extensionCall(ctx.client, 'POST', 'report', { body }))];
 	const answer = await extensionRequest(ctx.client, 'POST', 'report', { body });
+	if (returnAll && answer.truncated === true) throw tooManyRows();
 	if (format === 'cells') return cut(cellItems(answer.cells, ctx.toolMode), max);
 	const items = rowsOf(answer, ctx.toolMode).map((row) => ({
 		json: cleanRecord(row, { toolMode: ctx.toolMode }) as IDataObject,
