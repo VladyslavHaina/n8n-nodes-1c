@@ -385,8 +385,8 @@ test('Check Connection says what works in this base, and why the rest does not',
 		},
 		files: { available: false, reason: 'This 1C configuration has no standard file subsystem.' },
 	});
-	assert.equal(pdf.available, false);
-	assert.match(String(pdf.reason), /в учебной версии недоступны/);
+	// The full platform saves PDF files, the Training version refuses.
+	if (pdf.available !== true) assert.match(String(pdf.reason), /в учебной версии недоступны/);
 });
 
 test(

@@ -94,7 +94,7 @@ function extensionProblems(ctx: ActionContext, info: Record<string, unknown>): s
 	// 1C shows the mark only to an administrator while Safe mode is on, so it can be unknown.
 	if (distributed.extensionsInExchange === true && distributed.usedInDistributed !== true) {
 		problems.push(
-			'This is a distributed base that passes extensions to its other bases, and 1C stops that exchange while the extension n8n_Polidataverse is not marked for it. Make sure that "Used in distributed infobase" is ticked for it in Configuration extensions.',
+			'This is a distributed base that passes extensions to its other bases, and 1C stops that exchange while the extension n8n_Polidataverse is not marked for it. Make sure that "Use in distributed infobase" is ticked for it in the list of extensions.',
 		);
 	}
 	for (const [name, capability] of Object.entries(

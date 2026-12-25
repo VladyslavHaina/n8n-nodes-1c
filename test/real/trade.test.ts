@@ -795,7 +795,10 @@ test('the user limited reads the items catalog only, and an AI agent is told so'
 	const search = record('search', ITEMS, { searchText: 'samsung', fields: ['Description'] });
 	assert.equal((await read(search, limited)).length, 1);
 	const denied = await failure(read(record('getMany', WAREHOUSES), limited));
-	assert.equal(denied.message, MESSAGES.ACCESS_DENIED);
+	assert.match(
+		denied.message,
+		/^The 1C user has no right to this data, or only to some of its records\./,
+	);
 	assert.equal(denied.description, '1C error code 20: Доступ запрещен');
 	// The product check finds the item, then stops at the stock register.
 	assert.equal((await failure(read(product('samsung'), limited))).message, MESSAGES.ACCESS_DENIED);

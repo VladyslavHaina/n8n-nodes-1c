@@ -215,12 +215,12 @@ test('Check Connection says each problem and what to do about it in one sentence
 		[{ userInList: false }, /not in the list Users.*Create the user there, not in Designer/],
 		[
 			{ distributed: { extensionsInExchange: true, usedInDistributed: false } },
-			/distributed base.*"Used in distributed infobase" is ticked/,
+			/distributed base.*"Use in distributed infobase" is ticked/,
 		],
 		// What 1C does not tell a limited user in Safe mode is no reason to say nothing.
 		[
 			{ distributed: { extensionsInExchange: true, usedInDistributed: null } },
-			/distributed base.*"Used in distributed infobase" is ticked/,
+			/distributed base.*"Use in distributed infobase" is ticked/,
 		],
 		[
 			{ capabilities: { batch: { available: true, reason: safe } } },

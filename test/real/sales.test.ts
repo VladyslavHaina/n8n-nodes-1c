@@ -648,9 +648,10 @@ test('T9: without the read right ACCESS_DENIED, and the product check stops', T,
 	const limited = { user: 'limited' };
 	const denied = await failure({ ...WAREHOUSES, operation: 'getMany' }, limited);
 	assert.deepEqual(
-		[denied.code, denied.status, denied.message, denied.description],
-		['ACCESS_DENIED', '401', MESSAGES.ACCESS_DENIED, '1C error code 20: Доступ запрещен'],
+		[denied.code, denied.status, denied.description],
+		['ACCESS_DENIED', '401', '1C error code 20: Доступ запрещен'],
 	);
+	assert.match(denied.message, /, or only to some of its records\. .* add a filter/);
 	// The user may read the catalog, but not the stock register.
 	const stopped = await failure({ ...PRODUCT, searchText: 'hammer' }, limited);
 	assert.equal(stopped.code, 'ACCESS_DENIED');
