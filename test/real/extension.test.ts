@@ -39,7 +39,7 @@ const TOOL = { nodeType: 'oneCTool' as const };
 
 const NOT_INSTALLED = /^This needs the Polidataverse extension in 1C, and 1C did not answer/;
 const NO_ROLE =
-	'The 1C user may not use the extension. Give the user the role "Access to the n8n service" (n8n_Доступ).';
+	'The 1C user may not use the extension. Give the user the role "Access to the n8n service" (n8n_Доступ). A user with full rights needs it too.';
 const SAFE_MODE =
 	'The extension runs in safe mode. An administrator can clear Safe mode for it in Configuration extensions.';
 const PARTLY = / Until then 1C may refuse /;
@@ -178,11 +178,18 @@ const COMPARE = {
 interface Poll {
 	user?: string;
 	mode?: 'manual';
+	/** Collects the failed executions that a poll reports while it goes on. */
+	gaps?: string[];
 }
 
-async function poll(state: IDataObject, parameters: IDataObject, { user, mode }: Poll = {}) {
+async function poll(state: IDataObject, parameters: IDataObject, { user, mode, gaps }: Poll = {}) {
 	const options = { credentials: credentials(user), parameters, staticData: state, mode };
-	const items = await new OneCTrigger().poll.call(createPollContext(options));
+	const fn = createPollContext(options);
+	fn.__emitError = (error) => {
+		if (gaps === undefined) throw error;
+		gaps.push(error.message);
+	};
+	const items = await new OneCTrigger().poll.call(fn);
 	return items === null ? [] : items[0].map((item) => item.json);
 }
 
@@ -1249,7 +1256,7 @@ test('a save that 1C takes back leaves no event', T, async () => {
 	assert.deepEqual(events(await poll(state, EVENTS)), ['saved new']);
 });
 
-test('600 changes arrive in two polls, each once', T, async () => {
+test('600 changes arrive in one poll, each once', T, async () => {
 	const state: IDataObject = {};
 	const keysOnly = { ...EVENTS, includeRecord: false };
 	await poll(state, keysOnly);
@@ -1264,9 +1271,8 @@ test('600 changes arrive in two polls, each once', T, async () => {
 	}
 	const first = await poll(state, keysOnly);
 	const second = await poll(state, keysOnly);
-	assert.deepEqual([saved.size, first.length, second.length], [600, 500, 100]);
-	assert.deepEqual(new Set([...first, ...second].map((item) => item.Ref_Key)), saved);
-	assert.deepEqual(await poll(state, keysOnly), []);
+	assert.deepEqual([saved.size, first.length, second.length], [600, 600, 0]);
+	assert.deepEqual(new Set(first.map((item) => item.Ref_Key)), saved);
 });
 
 test('the trigger follows a new choice of objects at once', T, async () => {
@@ -1343,16 +1349,10 @@ test(
 
 test('the trigger warns when 1C no longer has its subscription, and goes on', T, async () => {
 	const state = { subscribed: BASE, subscription: randomUUID(), received: [randomUUID()] };
-	const fn = createPollContext({
-		credentials: credentials(),
-		parameters: EVENTS,
-		staticData: state,
-	});
-	assert.equal(await new OneCTrigger().poll.call(fn), null);
-	assert.deepEqual(
-		fn.logs.map(({ level, message }) => [level, message.slice(0, 56)]),
-		[['warn', '1C had dropped the subscription of this trigger, because']],
-	);
+	const gaps: string[] = [];
+	assert.deepEqual(await poll(state, EVENTS, { gaps }), []);
+	assert.equal(gaps.length, 1);
+	assert.match(gaps[0], /^1C no longer knew this trigger\./);
 	await other('POST', CLIENTS, { Description: 'After the gap' });
 	assert.deepEqual(events(await poll(state, EVENTS)), ['saved new']);
 });
@@ -1392,9 +1392,10 @@ test(
 		await poll(state, EVENTS);
 		const { Ref_Key: queued } = await other('POST', CLIENTS, { Description: 'Before Safe mode' });
 		await setSafeMode('safe');
-		const kept = structuredClone(state);
+		const gaps: string[] = [];
+		assert.deepEqual(await poll(state, EVENTS, { gaps }), []);
+		assert.deepEqual(gaps, [SAFE_MODE]);
 		assert.equal((await failure(poll(state, EVENTS))).message, SAFE_MODE);
-		assert.deepEqual(state, kept);
 		const [{ extension }] = await run(CHECK);
 		const { safeMode, capabilities } = extension as IDataObject;
 		const { query: queries, batch, events: queue } = capabilities as IDataObject;
@@ -1411,8 +1412,9 @@ test(
 		assert.equal(own._warnings, undefined);
 
 		await setSafeMode('unsafe');
-		const items = await poll(state, EVENTS);
+		const items = await poll(state, EVENTS, { gaps });
 		assert.deepEqual([items.length, items[0].Ref_Key], [1, queued]);
+		assert.match(gaps[1], /^1C answered without the extension for a while\./);
 	},
 );
 
@@ -1557,10 +1559,14 @@ test('Record > Create says that a document stays saved when its posting fails', 
 test(
 	'Record > Update with Post Again changes a posted order and never leaves it unposted in silence',
 	T,
-	async () => {
+	async (t) => {
 		const [{ Ref_Key: key }] = await run(create(ORDERS, 'ext-repost', {}, { postDocument: true }));
-		const update = (data: IDataObject, options: IDataObject = { repost: true }) => {
-			return run(record('update', ORDERS, { key, dataMode: 'json', data, options }));
+		const update = (
+			data: IDataObject,
+			options: IDataObject = { repost: true },
+			call: Call = {},
+		) => {
+			return run(record('update', ORDERS, { key, dataMode: 'json', data, options }), call);
 		};
 		const state = async () => {
 			const [order] = await run(record('get', ORDERS, { key }));
@@ -1572,15 +1578,25 @@ test(
 		assert.deepEqual([changed.Posted, changed['Контрагент_Key']], [true, IDS.alfaTrade]);
 		assert.deepEqual(await state(), [true, 'schimbat']);
 
-		// 1C refuses the change itself: the order goes back to posted.
+		// Without Safe mode it is one transaction: what 1C refuses changes nothing.
 		const kind = { ДокументОснование: IDS.orderDraft, ДокументОснование_Type: 'StandardODATA.Нет' };
-		const refused = await failure(update({ Комментарий: 'refused', ...kind }));
+		const tooMany = { Склад: '000000001', Товары: [{ Номенклатура: '000000018', Количество: 50 }] };
+		await failure(update({ Комментарий: 'refused', ...kind }));
+		const atOnce = await failure(update({ Комментарий: 'too many', ...tooMany }));
+		assert.equal(atOnce.message, `Record 1 (${ORDERS}): 1C refused the operation.`);
+		assert.deepEqual(await state(), [true, 'schimbat']);
+
+		// In Safe mode the steps go one by one. 1C refuses the change itself: the order goes back to posted.
+		t.after(() => setSafeMode('unsafe'));
+		await setSafeMode('safe');
+		const inSteps = { user: 'Интеграция' };
+		const again = { repost: true };
+		const refused = await failure(update({ Комментарий: 'refused', ...kind }, again, inSteps));
 		assert.equal(refused.message, MESSAGES.INVALID_VALUE);
 		assert.deepEqual(await state(), [true, 'schimbat']);
 		// 1C takes the change and refuses the posting: the message says how the order was left.
-		const tooMany = { Склад: '000000001', Товары: [{ Номенклатура: '000000018', Количество: 50 }] };
-		const unposted = await failure(update({ Комментарий: 'too many', ...tooMany }));
-		assert.match(unposted.message, /The document is saved in 1C but not posted\.$/);
+		const unposted = await failure(update({ Комментарий: 'too many', ...tooMany }, again, inSteps));
+		assert.match(unposted.message, /The document is saved in 1C but not posted\. Post it yourself/);
 		assert.deepEqual(await state(), [false, 'too many']);
 		// An order that was not posted stays so.
 		const [draft] = await update({ Комментарий: 'draft' });
