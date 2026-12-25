@@ -213,7 +213,9 @@ test('without the extension, all that needs it says how to get it', T, async () 
 });
 
 test('Check Connection counts the published objects, and says why the rest is off', T, async () => {
-	const [{ extension, ...checked }] = await run(CHECK, { access: 'read' });
+	const [{ extension, problems, nodeVersion, ...checked }] = await run(CHECK, { access: 'read' });
+	assert.match(String(nodeVersion), /^\d+\.\d+\.\d+$/);
+	assert.match((problems as string[])[0], /^Queries, reports, .* do not work\./);
 	assert.deepEqual(checked, {
 		access: 'read',
 		publishedObjects: {

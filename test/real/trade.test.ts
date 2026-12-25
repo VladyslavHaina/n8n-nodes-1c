@@ -204,15 +204,15 @@ test('Test on an address with no OData service says so', T, async () => {
 		return (await pressTest({ baseUrl, username: 'n8n', password: '' })).shown;
 	};
 	// Apache's own 404 page for no publication; 1C's bare 404 for an address inside one that it does not serve.
-	assert.equal(await shown(`${REAL}/shop`), MESSAGES.NOT_PUBLISHED);
-	assert.equal(await shown(`${REAL}${TRADE_BASE}/x`), MESSAGES.NOT_PUBLISHED);
+	assert.match(await shown(`${REAL}/shop`), /^No OData service at this address\./);
+	assert.match(await shown(`${REAL}${TRADE_BASE}/x`), /^No OData service at this address\./);
 });
 
 test('an address with one part too many is "no OData service", told at once', T, async () => {
 	// The web client shows such an address, with its language part. 1C answers 404 in the body of an exception.
 	const fn = context(`${REAL}${TRADE_BASE}/ru_RU`, { parameters: record('getMany', WAREHOUSES) });
 	const error = await failure(items(fn));
-	assert.equal(error.message, MESSAGES.NOT_PUBLISHED);
+	assert.match(error.message, /OData is off.*check that the address ends with the name/);
 	assert.match(String(error.description), /^HTTP: Not found /);
 	assert.equal(fn.requests.length, 1);
 });
@@ -768,7 +768,10 @@ test('HTTP Service > Call returns the PDF as a file and refuses the 33 MB answer
 	const bytes = Buffer.from(file?.data ?? '', 'base64');
 	assert.deepEqual([bytes.length, bytes.subarray(0, 8).toString('latin1')], [199, '%PDF-1.4']);
 	const big = await failure(write(service('GET', 'test/big')));
-	assert.match(big.message, /^The 1C answer is larger than this node accepts\. Ask your 1C partner/);
+	assert.match(
+		big.message,
+		/^The 1C answer is larger than this node accepts\. Ask your 1C partner/,
+	);
 });
 
 test('HTTP Service > Call: a wrong path, no handler, a handler that fails', T, async () => {
