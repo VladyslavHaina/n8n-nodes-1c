@@ -56,33 +56,6 @@ const COLLECTED = new Set([
 	'FunctionImport',
 ]);
 
-const RESOURCE = /(Balance|BalanceDr|BalanceCr|Turnover|TurnoverDr|TurnoverCr|Receipt|Expense)$/;
-// An accounting turnover table also has the corresponding account and its analytics: BalancedExtDimension1.
-const EXT_DIMENSION = /^(Balanced)?ExtDimension\d+$/;
-// Real 1C adds SecondPeriod to YearPeriod to turnover tables, and Recorder_Key for a single recorder type.
-const NOT_DIMENSIONS = new Set([
-	'Period',
-	'Recorder',
-	'Recorder_Type',
-	'Recorder_Key',
-	'LineNumber',
-	'Active',
-	'RecordType',
-	'Account',
-	'Account_Key',
-	'BalancedAccount_Key',
-	'SecondPeriod',
-	'MinutePeriod',
-	'HourPeriod',
-	'DayPeriod',
-	'WeekPeriod',
-	'TenDaysPeriod',
-	'MonthPeriod',
-	'QuarterPeriod',
-	'HalfYearPeriod',
-	'YearPeriod',
-]);
-
 function unreadable(reason: string) {
 	return oneCError('BAD_RESPONSE', {
 		message: `Could not read the 1C $metadata document: ${reason}`,
@@ -443,21 +416,4 @@ export function functionFields(model: ODataModel, fn: EdmFunction): EdmProperty[
 	throw oneCError('NAME_NOT_FOUND', {
 		message: `The result type of the 1C function ${fn.name} is not in the 1C metadata.`,
 	});
-}
-
-export function registerDimensions(model: ODataModel, set: string, fn?: EdmFunction): string[] {
-	const fields = fn
-		? functionFields(model, fn)
-		: entityTypeOf(model, registerRecordSet(model, set)).properties;
-	const names = new Set(fields.map((f) => f.name));
-	return fields
-		.filter(
-			({ name, type }) =>
-				!isCollection(type) &&
-				!RESOURCE.test(name) &&
-				!(name.endsWith('_Type') && names.has(name.slice(0, -'_Type'.length))) &&
-				!NOT_DIMENSIONS.has(name) &&
-				!EXT_DIMENSION.test(name),
-		)
-		.map(({ name }) => name.replace(/_Key$/, ''));
 }

@@ -110,7 +110,7 @@ async function findKey(
 	if (rows.length !== 1 || typeof rows[0].Ref_Key !== 'string') {
 		throw invalid(
 			rows.length === 0
-				? `${label}: 1C has no record in ${set} for ${shown}. Create it first, or give its key.`
+				? `${label}: 1C has no record in ${set} for ${shown}${isRow(value) ? '' : ' by name or code'}. Create it first, or give its key.`
 				: `${label}: more than one record in ${set} matches ${shown}. Give its key, or fields that only one has.`,
 		);
 	}

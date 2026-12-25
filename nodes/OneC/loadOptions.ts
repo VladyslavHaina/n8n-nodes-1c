@@ -24,6 +24,7 @@ import {
 	setKind,
 	TABLES,
 	tabularSections,
+	withFreshNames,
 } from '../shared/odata/metadata';
 import { linksOf, NAME_SUFFIX } from '../shared/odata/names';
 import { fetchRows } from '../shared/odata/paging';
@@ -36,7 +37,7 @@ import type {
 	OneCCredentials,
 } from '../shared/types';
 
-import { NOT_WRITABLE } from './actions/record';
+import { isWritableField } from './actions/record';
 import { isWritable, totalsDimensions } from './actions/register';
 
 type Option = INodePropertyOptions & { name: string; value: string; description: string };
@@ -97,7 +98,10 @@ async function load(
 ): Promise<INodePropertyOptions[]> {
 	try {
 		const client: ClientContext = { fn, creds: await readCredentials(fn), toolMode: false };
-		const options = await list(await getModel(client), client);
+		const options = await withFreshNames(
+			client,
+			async () => await list(await getModel(client), client),
+		);
 		return options.sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name));
 	} catch (error) {
 		// Tool-mode rendering: our fixed message only, no 1C free text and no request options.
@@ -408,6 +412,8 @@ export async function getPrintForms(this: ILoadOptionsFunctions): Promise<INodeP
 
 /** The form opens with this many fields; the others, and those that 1C fills itself, are under Add Field. */
 const FORM_FIELDS = 12;
+/** The label of a table names so many of its columns. */
+const TABLE_COLUMNS = 8;
 const FILLED_BY_1C = new Set(['Number', 'Code']);
 
 function formType(type: string): FieldType {
@@ -421,8 +427,19 @@ export async function getRecordColumns(this: ILoadOptionsFunctions): Promise<Res
 	if (set === undefined) return { fields: [] };
 	try {
 		const client: ClientContext = { fn: this, creds: await readCredentials(this), toolMode: false };
-		const model = await getModel(client);
-		const tables = new Set(tabularSections(model, set).map((section) => section.name));
+		const model = await withFreshNames(client, async () => {
+			const fresh = await getModel(client);
+			entityTypeOf(fresh, set);
+			return fresh;
+		});
+		const tables = new Map(
+			tabularSections(model, set).map((section) => [
+				section.name,
+				section.fields
+					.filter(({ name }) => name !== 'Ref_Key' && name !== 'LineNumber')
+					.map(({ name }) => name.replace(/_Key$/, '')),
+			]),
+		);
 		const column = (id: string, displayName: string, type: FieldType): ResourceMapperField => ({
 			id,
 			displayName,
@@ -432,11 +449,16 @@ export async function getRecordColumns(this: ILoadOptionsFunctions): Promise<Res
 			display: true,
 		});
 		const properties = entityTypeOf(model, set).properties.filter(
-			({ name }) => !NOT_WRITABLE.has(name) && name !== 'IsFolder',
+			({ name }) => isWritableField(setKind(set), name) && name !== 'IsFolder',
 		);
 		const names = new Set(properties.map(({ name }) => name));
 		const fields = properties.map(({ name, type }) => {
-			if (tables.has(name)) return column(name, `${name} (list of rows)`, 'array');
+			const columns = tables.get(name);
+			if (columns !== undefined) {
+				const shown = columns.slice(0, TABLE_COLUMNS).join(', ');
+				const more = columns.length > TABLE_COLUMNS ? ' …' : '';
+				return column(name, `${name} (list of rows: ${shown}${more})`, 'array');
+			}
 			if (type === 'Edm.Guid' && name.endsWith('_Key')) {
 				return column(name, `${name.slice(0, -4)} (name or code)`, 'string');
 			}

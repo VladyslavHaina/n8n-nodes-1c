@@ -194,7 +194,7 @@ test('a link to nothing says where and what, and nothing is written', T, async (
 		create(mock, { Контрагент: 'Ștefan și Fiii SRL' }),
 		fails(
 			'INVALID_INPUT',
-			/^Data field Контрагент: 1C has no record in Catalog_Контрагенты for "Ștefan și Fiii SRL"\. Create it first, or give its key\.$/,
+			/^Data field Контрагент: 1C has no record in Catalog_Контрагенты for "Ștefan și Fiii SRL" by name or code\. Create it first, or give its key\.$/,
 		),
 	);
 	const rows = [{ Номенклатура: 'Tricou din bumbac' }, { Номенклатура: { Артикул: 'НЕТ-1' } }];
@@ -522,6 +522,20 @@ test('the links of many records are found ten at a time', T, async (t) => {
 	await assert.rejects(find('V99'), fails('INVALID_INPUT', /^Marfa: 1C has no record/));
 });
 
+test('Create looks up the links of its rows in one request', T, async (t) => {
+	const mock = await start(t);
+	const goods = Array.from({ length: 5 }, (_, i) =>
+		mock.addRow(ITEMS, { Code: `V${i}`, Description: `Marfă ${i}` }),
+	);
+	await create(mock, { Товары: goods.map(({ Code }) => ({ Номенклатура: Code })) });
+	assert.equal(lookups(mock).length, 1);
+	const rows = lastBody(mock).Товары as IDataObject[];
+	assert.deepEqual(
+		rows.map((row) => row.Номенклатура_Key),
+		goods.map((row) => row.Ref_Key),
+	);
+});
+
 test('a failed lookup is not remembered for the next item', T, async (t) => {
 	const mock = await start(t);
 	const data = { Контрагент: 'Client nou SRL' };
@@ -632,7 +646,7 @@ test('one item with a bad link does not stop the others, and says why', T, async
 	assert.deepEqual(rest, []);
 	assert.deepEqual(unknown.json, {
 		error:
-			'Data field Контрагент: 1C has no record in Catalog_Контрагенты for "Client necunoscut". Create it first, or give its key.',
+			'Data field Контрагент: 1C has no record in Catalog_Контрагенты for "Client necunoscut" by name or code. Create it first, or give its key.',
 	});
 	assert.match(String(two.json.error), /more than one record in Catalog_Контрагенты matches/);
 	assert.deepEqual([order.json.Контрагент_Key, order.pairedItem], [IDS.alfaTrade, { item: 2 }]);

@@ -193,18 +193,23 @@ export async function pollByComparing(
 ): Promise<INodeExecutionData[]> {
 	const set = watched(model, fn.getNodeParameter('compareSet', ''));
 	const events = chosen(fn, 'compareEvents', ['new', 'changed']);
+	// All in one answer: between two pages a record could move from one to the other.
 	const { json } = await odataRequest(client, {
 		method: 'GET',
 		path: entityPath(set),
 		query: [
-			['$select', 'Ref_Key'],
-			['$top', '0'],
+			['$select', 'Ref_Key,DataVersion'],
+			['$orderby', 'Ref_Key asc'],
+			['$top', String(COMPARE_MAX)],
 			['$inlinecount', 'allpages'],
 		],
 		kind: 'data',
 	});
-	const count = Number(isRow(json) ? json['odata.count'] : undefined);
-	if (!Number.isInteger(count)) throw oneCError('BAD_RESPONSE');
+	const { value: rows, 'odata.count': total } = isRow(json) ? json : {};
+	const count = Number(total);
+	if (!Array.isArray(rows) || !rows.every(isRow) || !Number.isInteger(count)) {
+		throw oneCError('BAD_RESPONSE');
+	}
 	if (count > COMPARE_MAX) {
 		throw oneCError('CONFIGURATION', {
 			message: `${set} has ${count} records, and at most ${COMPARE_MAX} can be compared. Watch it with the 1C extension, or documents by their date.`,
@@ -212,15 +217,6 @@ export async function pollByComparing(
 	}
 	if (fn.getMode() === 'manual') return await sample(client, model, set, 'new');
 
-	const rows = await fetchRows(
-		client,
-		entityPath(set),
-		[
-			['$select', 'Ref_Key,DataVersion'],
-			['$orderby', 'Ref_Key asc'],
-		],
-		COMPARE_MAX,
-	);
 	const now = new Map(
 		rows.map((row) => [String(row.Ref_Key).toLowerCase(), String(row.DataVersion)]),
 	);
@@ -259,7 +255,7 @@ export async function pollByComparing(
 		const record = records.get(key);
 		if (record) items.push({ json: { ...record, _event: event, _object: set } });
 	}
-	// A record saved while the pages were read can slip between two of them, so an absent one is asked for by its key.
+	// An absent record is asked for by its key, so that none is reported as deleted by mistake.
 	const still = await readRecords(client, model, set, absent);
 	for (const key of absent.filter((candidate) => !still.has(candidate))) {
 		known.delete(key);

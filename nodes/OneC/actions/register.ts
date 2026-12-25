@@ -71,6 +71,7 @@ import {
 	tooManyRows,
 	typesOf,
 } from './common';
+import { unanswered } from './record';
 import { differences, fieldFor, valueOf } from './values';
 
 export interface TableArg extends FunctionArg {
@@ -366,9 +367,9 @@ async function saveRow(ctx: ActionContext, model: ODataModel, register: string) 
 			path: entityPath(register),
 			body: row,
 			kind: 'data',
-		}).catch((error: unknown) => {
-			throw hasCode(error, 'ALREADY_EXISTS') ? invalid(KEY_NOT_IN_ADDRESS) : error;
-		});
+		}).catch((error: unknown) =>
+			unanswered(hasCode(error, 'ALREADY_EXISTS') ? invalid(KEY_NOT_IN_ADDRESS) : error),
+		);
 	const change = async (address: string) =>
 		await odataRequest(ctx.client, {
 			method: 'PATCH',
@@ -378,7 +379,7 @@ async function saveRow(ctx: ActionContext, model: ODataModel, register: string) 
 		}).catch(async (error: unknown) => {
 			// 1C changes only a row that is there; a new one is sent to the register itself.
 			if (hasCode(error, 'NOT_FOUND') || isAddressRefused(error, address)) return await add();
-			throw error;
+			return unanswered(error);
 		});
 	const response = path === undefined ? await add() : await change(path);
 	if (!isRow(response.json)) return [{ json: toJson(ctx, types)(row) as IDataObject }];
@@ -397,7 +398,7 @@ async function deleteRow(ctx: ActionContext, model: ODataModel, register: string
 		() => true,
 		(error: unknown) => {
 			if (hasCode(error, 'NOT_FOUND')) return false;
-			throw isAddressRefused(error, path) ? invalid(KEY_NOT_IN_ADDRESS) : error;
+			return unanswered(isAddressRefused(error, path) ? invalid(KEY_NOT_IN_ADDRESS) : error);
 		},
 	);
 	return [{ json: { deleted } }];

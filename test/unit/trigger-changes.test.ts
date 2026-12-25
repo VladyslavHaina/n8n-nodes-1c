@@ -88,11 +88,8 @@ function last<V>(list: V[]): V {
 	return list[list.length - 1];
 }
 
-/** Requests for records: neither the metadata nor the count that a comparison asks for first. */
 function dataRequests(mock: MockOData): RequestLog[] {
-	return mock.log.filter(
-		(r) => !r.path.endsWith('$metadata') && option(r, '$inlinecount') === undefined,
-	);
+	return mock.log.filter((r) => !r.path.endsWith('$metadata'));
 }
 
 /** One poll as n8n 3 does it: with its own copy of the state, which is kept only when the poll does not fail. */
@@ -290,28 +287,19 @@ test('the state survives being stored as JSON, as n8n stores it', T, async (t) =
 	]);
 });
 
-test('a record that slips between two pages is not reported as deleted', T, async (t) => {
+test('all versions come in one answer, so no record can slip between two pages', T, async (t) => {
 	const mock = await startMockOData();
 	t.after(() => mock.close());
 	const keys = addMany(mock, CLIENTS, PAGE_SIZE + 100);
 	const state: IDataObject = {};
 	const parameters = comparing(CLIENTS, ['new', 'changed', 'deleted']);
-	const next = async (more: PollOptions = {}) =>
-		await poll(mock.url, { parameters, state, ...more });
-	assert.equal(await next(), null);
-	// Someone deletes the first record while the pages are read, so the second page starts one record too late.
-	let deleted = false;
-	const before = (url: string) => {
-		if (deleted || !url.includes(`$skip=${PAGE_SIZE}`)) return;
-		deleted = true;
-		remove(mock, CLIENTS, keys[0]);
-	};
-	assert.equal(await next({ before }), null);
-	assert.ok(deleted);
+	assert.equal(await poll(mock.url, { parameters, state }), null);
+	assert.equal(dataRequests(mock).length, 1);
+	assert.equal(Object.keys(state.versions as object).length, PAGE_SIZE + 104);
+	remove(mock, CLIENTS, keys[0]);
+	assert.deepEqual(brief(await poll(mock.url, { parameters, state })), [['deleted', keys[0]]]);
 	const recheck = last(dataRequests(mock));
-	assert.match(option(recheck, '$filter') ?? '', new RegExp(keys[PAGE_SIZE]));
-	assert.deepEqual(brief(await next()), [['deleted', keys[0]]]);
-	assert.equal(await next(), null);
+	assert.match(option(recheck, '$filter') ?? '', new RegExp(keys[0]));
 });
 
 test('a record that is deleted before it can be read starts nothing as new', T, async (t) => {
@@ -439,7 +427,6 @@ test(
 		assert.equal(Object.keys(state.versions as object).length, COMPARE_MAX);
 		const same = keeps(state);
 		rows.push({ Ref_Key: ref(COMPARE_MAX + 1), DataVersion: 'v1' });
-		const read = dataRequests(mock).length;
 		for (const mode of ['trigger', 'manual'] as const) {
 			await assert.rejects(poll(mock.url, { parameters, state, mode }), (error: unknown) => {
 				assert.ok(error instanceof NodeOperationError);
@@ -450,7 +437,7 @@ test(
 				return true;
 			});
 		}
-		assert.equal(dataRequests(mock).length, read, 'the count is enough to refuse');
+		assert.equal(dataRequests(mock).length, 3, 'one request each');
 		same();
 	},
 );

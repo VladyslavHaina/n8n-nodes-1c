@@ -10,9 +10,9 @@ const ROOT = 'n8n-polidataverse/v1/';
 
 export const EXTENSION_DOCS = 'https://github.com/VladyslavHaina/n8n-nodes-1c#the-1c-extension';
 
-const NOT_INSTALLED = `This needs the Polidataverse extension in 1C, and 1C did not answer at its address. Install the extension and publish it, or give the 1C web server the setting for extension services: ${EXTENSION_DOCS}`;
+const NOT_INSTALLED = `This needs the Polidataverse extension in 1C, and 1C did not answer at its address. Install the extension, switch it on in the list of extensions, and let the publication serve extension services: ${EXTENSION_DOCS}`;
 const NO_ROLE =
-	'The 1C user may not use the extension. Give the user the role "Access to the n8n service" (n8n_Доступ).';
+	'The 1C user may not use the extension. Give the user the role "Access to the n8n service" (n8n_Доступ). A user with full rights needs it too.';
 
 // The error codes of the extension; its own messages are in English and say what to change.
 const CODES: Record<string, OneCErrorCode> = {

@@ -10,7 +10,7 @@ import {
 	PUBLISH_HINT,
 } from '../../shared/odata/errors';
 import { andAll } from '../../shared/odata/filter';
-import { expectRecords } from '../../shared/odata/links';
+import { expectRecords, findLinks } from '../../shared/odata/links';
 import { assertCleanText, booleanLiteral, EMPTY_DATE, nowLocal } from '../../shared/odata/literals';
 import type { SetKind } from '../../shared/odata/metadata';
 import {
@@ -67,7 +67,7 @@ interface Selection {
 
 const COMPACT_FIELDS = ['Description', 'Code', 'Number', 'Date', 'Posted'];
 // 1C sets these itself, and the deletion mark and posting have their own operations.
-export const NOT_WRITABLE = new Set([
+const NOT_WRITABLE = new Set([
 	'Ref_Key',
 	'DataVersion',
 	'Predefined',
@@ -87,6 +87,7 @@ const MAYBE_WRITTEN = new Set<OneCErrorCode>([
 	'UNEXPECTED_HTML',
 	'BAD_RESPONSE',
 	'ALREADY_EXISTS',
+	'CONFLICT',
 	'REFUSED_BY_1C',
 	'SERVER_ERROR',
 ]);
@@ -299,7 +300,7 @@ async function search(ctx: ActionContext): Promise<INodeExecutionData[]> {
 }
 
 /** Whether 1C lets this field of an object of this kind be written. */
-export function isWritable(kind: SetKind, name: string): boolean {
+export function isWritableField(kind: SetKind, name: string): boolean {
 	const process = kind === 'businessProcess' || kind === 'task';
 	return (
 		!NOT_WRITABLE.has(name) &&
@@ -309,7 +310,7 @@ export function isWritable(kind: SetKind, name: string): boolean {
 }
 
 function writable(t: Target, name: string): boolean {
-	return t.fields.has(name) && isWritable(t.kind, name);
+	return t.fields.has(name) && isWritableField(t.kind, name);
 }
 
 /** The names that a wrong one can be corrected to: the fields of a table, or those of the object with its tables. */
@@ -444,6 +445,7 @@ async function prepare(
 			`Data has fields that cannot be written to ${t.set}: ${[...refused].join(', ').slice(0, 300)}. Use field names from the 1C metadata. ${[...places].map((place) => namesFor(t, place)).join(' ')} 1C sets Ref_Key, DataVersion, Predefined and PredefinedDataName itself.${state} To post a document use the Post operation, not Posted, and for DeletionMark use Set Deletion Mark. IsFolder can be written only on catalogs.`,
 		);
 	}
+	if (lookUp) await findLinks(ctx, await ctx.model(), [{ set: t.set, data }]);
 	const body: Row = {};
 	for (const [name, value] of Object.entries(data)) {
 		const rowFields = t.sections.get(name);
@@ -712,6 +714,13 @@ async function saveTogether(ctx: ActionContext): Promise<INodeExecutionData[]> {
 		records
 			.filter(({ sourceId }) => sourceId !== undefined)
 			.map(({ object, sourceId }) => uuidFromKey(`${String(object)}\n${String(sourceId)}`)),
+	);
+	await findLinks(
+		ctx,
+		await ctx.model(),
+		records.flatMap(({ object, data }) =>
+			typeof object === 'string' && isRow(data) ? [{ set: object, data }] : [],
+		),
 	);
 	const items: Row[] = [];
 	for (const [index, record] of records.entries()) {

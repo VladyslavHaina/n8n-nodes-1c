@@ -1082,6 +1082,21 @@ test('a record of the list with Ref_Key is changed, its links found by name', T,
 	assert.equal((item.data as IDataObject).Контрагент_Key, IDS.alfaTrade);
 });
 
+test('the links of all records of the list are looked up in one request', T, async (t) => {
+	const mock = await start(t);
+	const names = ['Alfa-Trade SRL', 'ÎI Popescu Ion', 'ООО «Северный ветер»'];
+	await run(
+		mock,
+		together(names.map((name, i) => ({ object: ORDERS, sourceId: i, data: { Контрагент: name } }))),
+	);
+	assert.equal(mock.odata.log.filter(({ path }) => path.endsWith(`/${CLIENTS}`)).length, 1);
+	const items = body(mock.log[0]).items as Array<{ data: IDataObject }>;
+	assert.deepEqual(
+		items.map(({ data }) => data.Контрагент_Key),
+		[IDS.alfaTrade, IDS.popescu, IDS.veter],
+	);
+});
+
 test('a failure in the middle names the record and saves none of them', T, async (t) => {
 	const mock = await start(t);
 	const records = [
@@ -1458,7 +1473,10 @@ test('without the extension every resource that needs it says so', T, async (t) 
 	mock.set({ service: 'noRole' });
 	for (const [parameters, call] of needing) {
 		const { message, httpCode } = await failure(run(mock, parameters, call));
-		assert.match(message, /^The 1C user may not use the extension\. .*\(n8n_Доступ\)\.$/);
+		assert.match(
+			message,
+			/^The 1C user may not use the extension\. .*\(n8n_Доступ\)\. A user with full rights/,
+		);
 		assert.equal(httpCode, '403');
 	}
 });

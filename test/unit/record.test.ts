@@ -12,6 +12,7 @@ import {
 } from '../../nodes/shared/constants';
 import { odataRequest } from '../../nodes/shared/odata/client';
 import { OneCError } from '../../nodes/shared/odata/errors';
+import type { OneCErrorCode } from '../../nodes/shared/types';
 import { uuidFromKey } from '../../nodes/shared/uuid';
 import { createActionContext } from '../helpers/action-context';
 import type { MockOData, RequestLog } from '../mock/odata-server';
@@ -659,13 +660,21 @@ test(
 
 test('create reads the key back after a refusal by 1C, whatever its wording', T, async (t) => {
 	const mock = await start(t);
+	// A base that words the duplicate key as its database does, which the node does not know, and the lock of the
+	// other run that is creating the record.
+	const refusals: Array<[string, OneCErrorCode]> = [
+		['Cannot insert duplicate key row in object dbo._Reference57', 'REFUSED_BY_1C'],
+		['Конфликт блокировок при выполнении транзакции', 'CONFLICT'],
+	];
+	for (const [text, code] of refusals) await readsBack(mock, text, code);
+});
+
+async function readsBack(mock: MockOData, text: string, code: OneCErrorCode): Promise<void> {
 	const parameters = {
 		entitySet: CLIENTS,
-		idempotencyKey: 'shop-1045',
+		idempotencyKey: `shop-1045-${code}`,
 		data: { Description: 'Alt SRL' },
 	};
-	// A base that words the duplicate key as its database does, which the node does not know.
-	const text = 'Cannot insert duplicate key row in object dbo._Reference57';
 	const refusal = { 'odata.error': { code: '-1', message: { lang: 'en', value: text } } };
 	const refusing = () => {
 		const { ctx, fn } = context(mock, parameters);
@@ -680,7 +689,7 @@ test('create reads the key back after a refusal by 1C, whatever its wording', T,
 		return ctx;
 	};
 	// No record at the key: the refusal stands.
-	await assert.rejects(runRecord(refusing(), 'create'), fails('REFUSED_BY_1C'));
+	await assert.rejects(runRecord(refusing(), 'create'), fails(code));
 	// Another run stores the record between this run's check and its POST.
 	const [first] = await run(mock, 'create', parameters);
 	const ctx = refusing();
@@ -689,7 +698,7 @@ test('create reads the key back after a refusal by 1C, whatever its wording', T,
 	mock.set({ failNext: { status: 404, body: notFound } });
 	const [second] = (await runRecord(ctx, 'create')).map((item) => item.json);
 	assert.deepEqual([second._replayed, second.Ref_Key], [true, first.Ref_Key]);
-});
+}
 
 test(
 	'create warns when 1C stores the record under its own Ref_Key, since a re-run then duplicates it',

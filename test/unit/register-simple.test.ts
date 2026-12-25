@@ -928,7 +928,7 @@ test(
 			run('saveRow'),
 			code(
 				'INVALID_INPUT',
-				/^Row field Номенклатура: 1C has no record in Catalog_Номенклатура for "Чайник электрический Tefal"\./,
+				/^Row field Номенклатура: 1C has no record in Catalog_Номенклатура for "Чайник электрический Tefal" by name or code\./,
 			),
 		);
 		mock.addRow('Catalog_Номенклатура', { Code: 'A1', Description: 'Чайник электрический Tefal' });
@@ -1255,7 +1255,7 @@ test(
 			{
 				json: {
 					error:
-						'Row field Валюта: 1C has no record in Catalog_Валюты for "Leu". Create it first, or give its key.',
+						'Row field Валюта: 1C has no record in Catalog_Валюты for "Leu" by name or code. Create it first, or give its key.',
 				},
 				pairedItem: { item: 2 },
 			},
@@ -1402,5 +1402,18 @@ test('what is neither a register, a journal nor a constant is refused', T, async
 			await assert.rejects(run(operation), code(expected, message), String(register));
 		}
 		assert.equal(dataRequests(mock).length, 0);
+	}
+});
+
+test('a lost answer to Save Row or Delete Row says that it may run again', T, async (t) => {
+	for (const [operation, method] of [
+		['saveRow', 'PATCH'],
+		['deleteRow', 'DELETE'],
+	]) {
+		const row = { Period: '2026-11-20T00:00', Валюта: '978', Курс: 19.77 };
+		const { mock, fn, run } = await setup(t, { register: RATES, row });
+		failOn(mock, fn, method, { status: 504, body: '' });
+		const message = /It is not known whether 1C did this\. Running it again is safe\.$/;
+		await assert.rejects(run(operation), code('UNAVAILABLE', message));
 	}
 });

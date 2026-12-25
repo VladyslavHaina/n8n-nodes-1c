@@ -17,6 +17,7 @@ import {
 	isTabularSection,
 	setKind,
 	tabularSections,
+	withFreshNames,
 } from '../shared/odata/metadata';
 import type { ODataModel } from '../shared/odata/metadata';
 import { fetchRows } from '../shared/odata/paging';
@@ -172,7 +173,7 @@ function documentKey(
 // state object there. n8n 3 gives each poll its own and abandons one after 45 seconds: that one must block nothing.
 const running = new WeakSet<object>();
 
-async function pollOnce(fn: IPollFunctions): Promise<INodeExecutionData[] | OneCError> {
+async function pollOnce(fn: IPollFunctions): Promise<INodeExecutionData[]> {
 	if (fn.getMode() === 'manual') return await poll(fn);
 	const state = fn.getWorkflowStaticData('node');
 	if (running.has(state)) return [];
@@ -184,17 +185,22 @@ async function pollOnce(fn: IPollFunctions): Promise<INodeExecutionData[] | OneC
 	}
 }
 
-async function poll(fn: IPollFunctions): Promise<INodeExecutionData[] | OneCError> {
+async function poll(fn: IPollFunctions): Promise<INodeExecutionData[]> {
 	const client: ClientContext = { fn, creds: await readCredentials(fn), toolMode: false };
-	const model = await getModel(client);
-	switch (fn.getNodeParameter('watch', 'dates')) {
-		case 'compare':
-			return await pollByComparing(fn, client, model);
-		case 'extension':
-			return await pollExtension(fn, client, model);
-		default:
-			return await pollDocuments(fn, client, model);
-	}
+	return await withFreshNames(client, async () => {
+		const model = await getModel(client);
+		switch (fn.getNodeParameter('watch', 'dates')) {
+			case 'compare':
+				return await pollByComparing(fn, client, model);
+			case 'extension':
+				return await pollExtension(fn, client, model);
+			default: {
+				const outcome = await pollDocuments(fn, client, model);
+				if (outcome instanceof OneCError) throw outcome;
+				return outcome;
+			}
+		}
+	});
 }
 
 async function pollDocuments(
@@ -527,14 +533,11 @@ export class OneCTrigger implements INodeType {
 	methods = { loadOptions: { getDocumentSets, getFields, getObjectSets } };
 
 	async poll(this: IPollFunctions): Promise<INodeExecutionData[][] | null> {
-		let failure: unknown;
 		try {
-			const outcome = await pollOnce(this);
-			if (!(outcome instanceof OneCError)) return outcome.length > 0 ? [outcome] : null;
-			failure = outcome;
+			const items = await pollOnce(this);
+			return items.length > 0 ? [items] : null;
 		} catch (error) {
-			failure = error;
+			throw toNodeError(this, error, 0, false);
 		}
-		throw toNodeError(this, failure, 0, false);
 	}
 }

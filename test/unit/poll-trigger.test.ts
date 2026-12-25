@@ -6,6 +6,8 @@ import { OneCTrigger, windowStart } from '../../nodes/OneCTrigger/OneCTrigger.no
 import { MANUAL_SAMPLE, PAGE_SIZE, POLL_MAX_ROWS, SEEN_MAX } from '../../nodes/shared/constants';
 import { nowLocal } from '../../nodes/shared/odata/literals';
 import { createPollContext } from '../helpers/fake-context';
+import { edmx } from '../mock/odata-edmx';
+import { MODEL } from '../mock/odata-model';
 import type { MockOData, RequestLog } from '../mock/odata-server';
 import { IDS, startMockOData, TRADE_BASE } from '../mock/odata-server';
 
@@ -1338,4 +1340,14 @@ test('a stored window start that is not a 1C date is ignored', { timeout: 20_000
 	assert.deepEqual(refs(await poll(odata, { staticData })), [IDS.orderPosted]);
 	assert.equal(staticData.from, '2026-11-21T12:00:00');
 	assert.equal(staticData.cursor, null);
+});
+
+test('a document type published a minute ago is found without a restart', async (t) => {
+	const odata = await startMockOData();
+	t.after(() => odata.close());
+	const old = edmx(MODEL).replace(new RegExp(SET, 'g'), 'Document_Другой');
+	odata.set({ failNext: { status: 200, body: old } });
+	const staticData = {};
+	await assert.rejects(poll(odata, { staticData }), /is not in the 1C metadata/);
+	assert.equal(await poll(odata, { staticData, now: '2026-11-22T10:01:00Z' }), null);
 });

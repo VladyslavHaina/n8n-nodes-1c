@@ -1515,17 +1515,17 @@ test('a link by name must mean one record that can be used there', T, async () =
 		[
 			ORDERS,
 			goods('Чайник электрический Tefal'),
-			`Data field Товары.Номенклатура: 1C has no record in ${ITEMS} for "Чайник электрический Tefal". ${none}`,
+			`Data field Товары.Номенклатура: 1C has no record in ${ITEMS} for "Чайник электрический Tefal" by name or code. ${none}`,
 		],
 		[
 			ORDERS,
 			goods('Телефоны'),
-			`Data field Товары.Номенклатура: 1C has no record in ${ITEMS} for "Телефоны". ${none}`,
+			`Data field Товары.Номенклатура: 1C has no record in ${ITEMS} for "Телефоны" by name or code. ${none}`,
 		],
 		[
 			ITEMS,
 			{ Description: 'x', Parent: '000000011' },
-			`Data field Parent: 1C has no record in ${ITEMS} for "000000011". ${none}`,
+			`Data field Parent: 1C has no record in ${ITEMS} for "000000011" by name or code. ${none}`,
 		],
 	];
 	const before = await snapshot();
