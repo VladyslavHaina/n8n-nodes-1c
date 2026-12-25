@@ -228,7 +228,7 @@ test('only these fields are new in version 2, and version 1 shows none of them',
 		const extra = second.filter((name) => name !== 'options' && !first.includes(name));
 		if (extra.length > 0) added[`${resource}.${operation}`] = extra;
 	}
-	const lists = ['includeTables', 'names', 'skip'];
+	const lists = ['allowedOnly', 'includeTables', 'names', 'skip'];
 	assert.deepEqual(added, {
 		'record.create': ['columns', 'dataMode', 'postDocument'],
 		'record.get': ['includeTables', 'names'],
@@ -236,12 +236,12 @@ test('only these fields are new in version 2, and version 1 shows none of them',
 		'record.saveTogether': ['checkRequired'],
 		'record.search': lists,
 		'record.update': ['columns', 'dataMode', 'repost'],
-		'register.balance': ['names'],
-		'register.balanceAndTurnovers': ['names'],
-		'register.getRecords': ['names', 'skip'],
-		'register.sliceFirst': ['names'],
-		'register.sliceLast': ['names'],
-		'register.turnovers': ['names'],
+		'register.balance': ['allowedOnly', 'names'],
+		'register.balanceAndTurnovers': ['allowedOnly', 'names'],
+		'register.getRecords': ['allowedOnly', 'names', 'skip'],
+		'register.sliceFirst': ['allowedOnly', 'names'],
+		'register.sliceLast': ['allowedOnly', 'names'],
+		'register.turnovers': ['allowedOnly', 'names'],
 	});
 });
 
@@ -281,7 +281,7 @@ test('with the same choices both versions keep the same values at run time', () 
 		),
 	);
 	const isNew = new Set([
-		...['options', 'names', 'skip', 'includeTables', 'postDocument', 'repost'],
+		...['options', 'names', 'allowedOnly', 'skip', 'includeTables', 'postDocument', 'repost'],
 		...['checkRequired', 'dataMode', 'columns'],
 	]);
 	let compared = 0;

@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import type { TestContext } from 'node:test';
 import { test } from 'node:test';
 import type { IDataObject } from 'n8n-workflow';
 import { OneCODataApi } from '../../credentials/OneCODataApi.credentials';
-import { parametersNotApplied, runRegister, virtualTable } from '../../nodes/OneC/actions/register';
+import {
+	parametersNotApplied,
+	runRegister,
+	totalsDimensions,
+	virtualTable,
+} from '../../nodes/OneC/actions/register';
 import { registerProperties } from '../../nodes/OneC/descriptions/register';
 import {
 	MAX_ACCOUNTS,
@@ -12,6 +18,7 @@ import {
 	TOOL_MAX_LIMIT,
 } from '../../nodes/shared/constants';
 import { OneCError } from '../../nodes/shared/odata/errors';
+import { parseMetadata } from '../../nodes/shared/odata/metadata';
 import { createActionContext } from '../helpers/action-context';
 import type { ConditionStyle, MockOData, RequestLog } from '../mock/odata-server';
 import { IDS, startMockOData, TRADE_BASE } from '../mock/odata-server';
@@ -81,7 +88,10 @@ test(
 		});
 		const items = await runRegister(ctx, 'getRecords');
 		const [request] = calls(mock, `${STOCK}_RecordType`);
-		assert.equal(param(request, '$select'), 'Номенклатура_Key,ВНаличии,RecordType');
+		assert.equal(
+			param(request, '$select'),
+			'Номенклатура_Key,ВНаличии,RecordType,Recorder,LineNumber,Recorder_Type',
+		);
 		assert.equal(param(request, '$filter'), `((Номенклатура_Key eq ${guid(IDS.samsung)}))`);
 		assert.equal(
 			param(request, '$orderby'),
@@ -131,8 +141,8 @@ test(
 		);
 		assert.equal(new Set(keys).size, items.length);
 		assert.deepEqual(
-			calls(mock, `${STOCK}_RecordType`).map((r) => param(r, '$skip')),
-			['0', String(PAGE_SIZE)],
+			calls(mock, `${STOCK}_RecordType`).map((r) => param(r, '$select')),
+			['**', 'Recorder,LineNumber,Recorder_Type', '**'],
 		);
 	},
 );
@@ -153,7 +163,9 @@ test(
 		const [request] = calls(mock, `${PRICES}_RecordType/SliceLast`);
 		assert.equal(param(request, 'Period'), "datetime'2026-10-01T23:59:59'");
 		assert.equal(param(request, 'Condition'), `(Номенклатура_Key eq ${guid(IDS.samsung)})`);
-		assert.equal(param(request, '$top'), undefined);
+		// Only what is needed leaves 1C: the chosen fields, and one row more than the limit. Period is for the check.
+		assert.equal(param(request, '$top'), '51');
+		assert.equal(param(request, '$select'), 'Номенклатура_Key,ВидЦены_Key,Цена,Period');
 		assert.deepEqual(
 			items.map((item) => item.json),
 			[{ Номенклатура_Key: IDS.samsung, ВидЦены_Key: IDS.priceRetail, Цена: 3199 }],
@@ -338,6 +350,25 @@ test('a slice row dated exactly at the Period passes', TIMEOUT, async (t) => {
 	);
 });
 
+test('the dimensions of an accounting register are found under both sides of its records', () => {
+	const model = parseMetadata(readFileSync('test/fixtures/edmx/ut-shape.xml', 'utf8'));
+	const { fn } = virtualTable(model, LEDGER, 'Balance');
+	assert.deepEqual(totalsDimensions(model, LEDGER, fn), ['Организация', 'Валюта']);
+	// Turnovers also have a currency of the other side, and a field of 1C itself that is no dimension.
+	const result = model.complexTypes.get(String(fn.returnType).slice('Collection('.length, -1));
+	for (const [name, type] of [
+		['ВалютаBalanced_Key', 'Edm.Guid'],
+		['PeriodAdjustment', 'Edm.Boolean'],
+	]) {
+		result?.push({ name, type, nullable: true });
+	}
+	assert.deepEqual(totalsDimensions(model, LEDGER, fn), [
+		'Организация',
+		'Валюта',
+		'ВалютаBalanced',
+	]);
+});
+
 test('the CONFIGURATION message names the credential setting and the two other styles', () => {
 	const setting = new OneCODataApi().properties.find((p) => p.name === 'virtualTableParameters');
 	const options = (setting?.options ?? []).flatMap((option) =>
@@ -354,13 +385,13 @@ test('the CONFIGURATION message names the credential setting and the two other s
 });
 
 test(
-	'balance cuts the rows to the limit on our side and marks the last one truncated',
+	'balance asks for one row more than the limit and marks the last one truncated',
 	TIMEOUT,
 	async (t) => {
 		const { mock, ctx } = await setup(t, { register: STOCK, limit: 2 });
 		const items = await runRegister(ctx, 'balance');
 		const [request] = calls(mock, `${STOCK}/Balance`);
-		assert.equal(param(request, '$top'), undefined);
+		assert.equal(param(request, '$top'), '3');
 		assert.deepEqual(
 			items.map((item) => item.json.truncated),
 			[undefined, true],
@@ -584,7 +615,10 @@ for (const style of ['query', 'path', 'pathDoubled'] as const) {
 		if (style === 'query') {
 			assert.ok(request.path.endsWith('/SliceLast'));
 		} else {
-			assert.deepEqual(request.params, [['$format', 'json']]);
+			assert.deepEqual(
+				request.params.filter(([name]) => !name.startsWith('$')),
+				[],
+			);
 			assert.equal(request.path.includes("guid''"), style === 'pathDoubled');
 		}
 	});

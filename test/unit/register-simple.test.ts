@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import type { IDataObject, IExecuteFunctions, IHttpRequestOptions } from 'n8n-workflow';
 import { NodeApiError, NodeOperationError } from 'n8n-workflow';
 import { runRegister } from '../../nodes/OneC/actions/register';
+import { registerProperties } from '../../nodes/OneC/descriptions/register';
 import { OneC } from '../../nodes/OneC/OneC.node';
 import { MESSAGES, OneCError } from '../../nodes/shared/odata/errors';
 import { createActionContext } from '../helpers/action-context';
@@ -201,7 +202,8 @@ test(
 		]);
 		assert.equal(
 			option(dataRequests(mock)[0], '$select'),
-			'Номенклатура_Key,Номенклатура____Presentation,Характеристика____Presentation,Цена',
+			// The other keys of the register find each row once; they are not in the result.
+			'Номенклатура_Key,Номенклатура____Presentation,Характеристика____Presentation,Цена,Period,ВидЦены_Key,Характеристика_Key',
 		);
 	},
 );
@@ -226,7 +228,7 @@ test('Get Records reads its less used parameters from the Options list', T, asyn
 	});
 	assert.deepEqual(await run('getRecords'), [{ Курс: 19.35 }, { Курс: 19.4 }]);
 	const [request] = dataRequests(mock);
-	assert.equal(option(request, '$select'), 'Курс');
+	assert.equal(option(request, '$select'), 'Курс,Period,Валюта_Key');
 	assert.equal(option(request, '$skip'), '1');
 	assert.equal(option(request, '$orderby'), 'Курс asc,Period asc,Валюта_Key asc');
 	assert.equal(
@@ -270,7 +272,10 @@ test(
 		]);
 		const [request] = dataRequests(mock);
 		assert.ok(request.path.endsWith(`/${PRICES}_RecordType/SliceLast`));
-		assert.equal(option(request, '$select'), '*,*____Presentation');
+		assert.equal(
+			option(request, '$select'),
+			'Номенклатура_Key,Номенклатура____Presentation,ВидЦены____Presentation,Характеристика_Key,Характеристика____Presentation,Цена,Period',
+		);
 		assert.equal(option(request, 'Period'), "datetime'2026-11-24T23:59:59'");
 	},
 );
@@ -401,11 +406,13 @@ test('grouping by a dimension that is no link asks for no name', T, async (t) =>
 	const balance = 'AccumulationRegister_Серии_Balance';
 	const table = type(balance, [], { Серия: 'Edm.String', ОстатокBalance: 'Edm.Double' });
 	const fields = { Recorder: 'Edm.String', Recorder_Type: 'Edm.String' };
+	const records = { ...fields, Серия: 'Edm.String', Остаток: 'Edm.Double' };
 	await publish(
 		mock,
 		ctx.model,
 		[
 			type('AccumulationRegister_Серии', ['Recorder', 'Recorder_Type'], fields),
+			type('AccumulationRegister_Серии_RecordType', ['Recorder', 'Recorder_Type'], records),
 			{ ...table, complex: true },
 		],
 		[
@@ -428,6 +435,83 @@ test('grouping by a dimension that is no link asks for no name', T, async (t) =>
 	const [request] = dataRequests(mock);
 	assert.equal(option(request, 'Dimensions'), 'Серия');
 	assert.equal(option(request, '$select'), undefined);
+});
+
+test('a dimension is known by the records of the register, whatever its name is', T, async (t) => {
+	const register = 'AccumulationRegister_Costs';
+	const { mock, ctx, run } = await setup(t, {
+		register,
+		dimensions: ['KindOfExpense', 'Account'],
+		options: { names: false },
+	});
+	const dimensions = { KindOfExpense: 'Edm.String', Account_Key: 'Edm.Guid' };
+	const keys = ['Recorder', 'Recorder_Type'];
+	const recorder = { Recorder: 'Edm.String', Recorder_Type: 'Edm.String' };
+	const records = { ...recorder, Active: 'Edm.Boolean', ...dimensions, Sum: 'Edm.Double' };
+	const table = type(`${register}_Balance`, [], { ...dimensions, SumBalance: 'Edm.Double' });
+	await publish(
+		mock,
+		ctx.model,
+		[
+			type(register, keys, recorder),
+			type(`${register}_RecordType`, keys, records),
+			{ ...table, complex: true },
+		],
+		[
+			{
+				name: 'Balance',
+				binding: register,
+				returnType: `${register}_Balance`,
+				params: ['Dimensions', 'Period'].map((name) => ({ name, type: 'Edm.String' })),
+				sideEffecting: false,
+			},
+		],
+	);
+	const row = { KindOfExpense: 'Rent', Account_Key: IDS.bosch, SumBalance: 4 };
+	mock.set({ failNext: { status: 200, body: { value: [row] } } });
+	assert.deepEqual(await run('balance'), [row]);
+	assert.equal(option(dataRequests(mock)[0], 'Dimensions'), 'KindOfExpense,Account');
+});
+
+test('totals ask only for the names of the chosen links, and keep every dimension', T, async (t) => {
+	const { mock, run } = await setup(t, {
+		register: STOCK,
+		...eq('Номенклатура', IDS.samsung),
+		options: { fields: ['Номенклатура_Key', 'ВНаличииBalance'] },
+	});
+	for (const row of await run('balance')) assert.equal(row.Номенклатура_Name, SAMSUNG);
+	assert.equal(option(dataRequests(mock)[0], '$select'), '*,Номенклатура____Presentation');
+});
+
+test('Only Records the User May Read asks 1C for those alone', T, async (t) => {
+	const lists = await setup(t, { register: STOCK, options: { allowedOnly: true } });
+	await lists.run('getRecords');
+	await lists.run('balance');
+	assert.deepEqual(
+		dataRequests(lists.mock).map((r) => option(r, 'allowedOnly')),
+		['true', 'true'],
+	);
+	const refused = async (options: IDataObject, version: 1 | 2, tool = false) => {
+		const { mock, ctx, run } = await setup(
+			t,
+			{ register: STOCK, fields: ['ВНаличииBalance'], options },
+			{ version, tool },
+		);
+		await ctx.model();
+		mock.set({ failNext: { status: 401, body: odataError('20', 'Доступ запрещен') } });
+		return await run('balance').catch((error: OneCError) => error.message);
+	};
+	assert.match(String(await refused({}, 2)), /add the option Only Records the User May Read/);
+	assert.match(String(await refused({}, 1)), /use a filter that matches no others/);
+	for (const message of [await refused({ allowedOnly: true }, 2), await refused({}, 1, true)]) {
+		assert.equal(message, MESSAGES.ACCESS_DENIED);
+	}
+	const listed = registerProperties.some(
+		({ displayOptions, options }) =>
+			displayOptions?.show?.operation?.[0] === 'balance' &&
+			options?.some(({ name }) => name === 'allowedOnly'),
+	);
+	assert.ok(listed);
 });
 
 test(
@@ -574,7 +658,7 @@ test('version 1 gets chosen names of records and totals, and no others', T, asyn
 	]);
 	assert.equal(
 		option(dataRequests(records.mock)[0], '$select'),
-		'Номенклатура_Key,ВидЦены____Presentation',
+		'Номенклатура_Key,ВидЦены____Presentation,Period,ВидЦены_Key,Характеристика_Key',
 	);
 	const totals = await setup(
 		t,
@@ -991,6 +1075,17 @@ test(
 		}
 	},
 );
+
+test('a server base that reads an address only up to the ? is explained too', T, async (t) => {
+	const { mock, ctx, fn, run } = await setup(t, { register: BARCODES, row: { Штрихкод: 'A?B' } });
+	await ctx.model();
+	const body = odataError('7', 'Не хватает элемента ключа Штрихкод');
+	mock.set({ failNext: { status: 400, body } });
+	await assert.rejects(run('deleteRow'), { code: 'INVALID_INPUT', message: NO_KEY_IN_ADDRESS });
+	// A row that is not there yet is added.
+	failOn(mock, fn, 'PATCH', { status: 400, body });
+	assert.deepEqual(await run('saveRow'), [{ Штрихкод: 'A?B', Номенклатура_Key: null }]);
+});
 
 test('a new row whose key holds a + is added, as one with a / is', T, async (t) => {
 	const { mock, run } = await setup(t, { register: BARCODES, row: { Штрихкод: 'A+B' } });

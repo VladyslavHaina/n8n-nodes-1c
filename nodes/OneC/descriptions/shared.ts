@@ -156,6 +156,15 @@ export const SKIP: INodeProperties = {
 	description: 'How many results to leave out from the start, to read a long list in parts',
 };
 
+export const ALLOWED_ONLY: INodeProperties = {
+	displayName: 'Only Records the User May Read',
+	name: 'allowedOnly',
+	type: 'boolean',
+	default: true,
+	description:
+		'Whether to leave out the records that the 1C user may not read. Without this option 1C refuses the whole list when a role limits the user to some of its records.',
+};
+
 /** Return All with Limit, or Limit alone where a list cannot be returned whole. */
 export function limit(
 	resource: string,
