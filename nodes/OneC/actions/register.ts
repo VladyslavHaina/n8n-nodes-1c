@@ -338,7 +338,7 @@ async function rowOf(ctx: ActionContext, model: ODataModel, register: string) {
 }
 
 const KEY_NOT_IN_ADDRESS =
-	'The key of this row is too long, or holds a character such as /, for the web server of 1C to accept it in an address, so the node cannot change or delete the row. Do it in 1C.';
+	'The key of this row is too long, or holds a character such as / or ?, for the web server of 1C to accept it in an address, so the node cannot change or delete the row. Do it in 1C.';
 
 /**
  * The web server refused the address itself: IIS with its page 404 for + ? \\ and %, or 400 for one too long. A 1C on

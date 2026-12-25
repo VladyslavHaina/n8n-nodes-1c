@@ -29,7 +29,7 @@ const SAMSUNG = 'Смартфон Samsung Galaxy A15';
 const CENTRAL = 'Depozitul central Chișinău';
 const RATE = { Period: '2026-12-25', Валюта: 'EUR', Курс: 19.5, Кратность: 1 };
 const NO_KEY_IN_ADDRESS =
-	'The key of this row is too long, or holds a character such as /, for the web server of 1C to accept it in an address, so the node cannot change or delete the row. Do it in 1C.';
+	'The key of this row is too long, or holds a character such as / or ?, for the web server of 1C to accept it in an address, so the node cannot change or delete the row. Do it in 1C.';
 
 type FailNext = NonNullable<MockSettings['failNext']>;
 

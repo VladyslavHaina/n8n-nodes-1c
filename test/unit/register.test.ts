@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import type { IDataObject } from 'n8n-workflow';
 import { OneCODataApi } from '../../credentials/OneCODataApi.credentials';
 import {
+	accountCodes,
 	parametersNotApplied,
 	runRegister,
 	totalsDimensions,
@@ -536,6 +537,21 @@ test(
 		);
 	},
 );
+
+test('an account code may have letters of any alphabet', () => {
+	assert.deepEqual(accountCodes('МЦ.04, 211.1,УСН, MC1 ', 'Account Codes'), [
+		'МЦ.04',
+		'211.1',
+		'УСН',
+		'MC1',
+	]);
+	for (const wrong of ["211' or 1 eq 1", '211;216', 'x'.repeat(21)]) {
+		assert.throws(
+			() => accountCodes(wrong, 'Account Codes'),
+			code('INVALID_INPUT', /^Account Codes: enter at most 10 account codes/),
+		);
+	}
+});
 
 test('more accounts than MAX_ACCOUNTS are refused, never truncated', TIMEOUT, async (t) => {
 	const { mock, ctx } = await setup(t, { register: LEDGER, accountCodes: '211, 216, 217' });
