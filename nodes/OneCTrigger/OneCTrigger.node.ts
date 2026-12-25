@@ -380,7 +380,7 @@ export class OneCTrigger implements INodeType {
 			},
 			{
 				displayName:
-					'This needs the free Polidataverse extension in 1C with its Safe mode off. <a href="https://github.com/VladyslavHaina/n8n-nodes-1c#the-1c-extension" target="_blank">How to install it</a>. A test run shows records that exist already and does not check the extension.',
+					'This needs the free Polidataverse extension in 1C with its Safe mode off. <a href="https://github.com/VladyslavHaina/n8n-nodes-1c#the-1c-extension" target="_blank">How to install it</a>. A test run checks the extension and shows records that exist already.',
 				name: 'extensionNotice',
 				type: 'notice',
 				default: '',
@@ -415,7 +415,8 @@ export class OneCTrigger implements INodeType {
 					{ name: 'Unposted', value: 'unposted' },
 				],
 				default: ['created', 'posted'],
-				description: 'What starts the workflow',
+				description:
+					'What starts the workflow. A document that is saved first and posted later gives an event for each. For one run per document choose Posted alone.',
 				displayOptions: { show: { watch: ['extension'] } },
 			},
 			{
