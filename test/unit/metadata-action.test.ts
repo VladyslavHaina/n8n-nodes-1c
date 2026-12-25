@@ -226,6 +226,7 @@ test('Check Connection says each problem and what to do about it in one sentence
 			{ capabilities: { batch: { available: true, reason: safe } } },
 			/^Save Several Together: The extension runs/,
 		],
+		[{ capabilities: { printForms: { available: true, reason: safe } } }, /^Print forms: The/],
 		[
 			{ capabilities: { events: { available: false, reason: safe } } },
 			/^The trigger by events: The extension/,

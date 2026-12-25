@@ -27,7 +27,9 @@ const CLOCK_TOLERANCE_MS = 5 * 60_000;
 const CAPABILITY_NAMES: Record<string, string> = {
 	batch: 'Save Several Together',
 	events: 'The trigger by events',
+	files: 'Files',
 	pdf: 'PDF files',
+	printForms: 'Print forms',
 };
 
 /** What works with this 1C, read from 1C at this moment, and in `problems` what does not and what to do about it. */
