@@ -7,6 +7,7 @@ import { runRecord } from '../../nodes/OneC/actions/record';
 import { OneC } from '../../nodes/OneC/OneC.node';
 import { PAGE_SIZE } from '../../nodes/shared/constants';
 import { MESSAGES, OneCError } from '../../nodes/shared/odata/errors';
+import type { ActionContext, EdmProperty } from '../../nodes/shared/types';
 import { uuidFromKey } from '../../nodes/shared/uuid';
 import { createActionContext } from '../helpers/action-context';
 import type { ExecuteContextOptions, FakeExecuteContext } from '../helpers/fake-context';
@@ -203,6 +204,73 @@ test('a wrong table or field on the form is refused and nothing is written', T, 
 		await assert.rejects(create(columns), fails('INVALID_INPUT', message));
 	}
 	assert.equal(writes(mock).length, 0);
+});
+
+test('the error for a wrong name lists the right ones, at most 30', T, async (t) => {
+	const mock = await start(t);
+	const create = (data: IDataObject) => {
+		return run(mock, 'create', { entitySet: ORDERS, idempotencyKey: 'names', ...json(data) });
+	};
+	const columns = 'Товары takes Номенклатура_Key, Количество, Цена, Сумма.';
+	await assert.rejects(create({ Date: DATE, Товары: [{ Товар: 'Tricou' }] }), (err: unknown) => {
+		const { message } = err as OneCError;
+		assert.ok(message.includes(`${ORDERS}: Товары.Товар. `), message);
+		assert.ok(message.includes(columns), message);
+		assert.doesNotMatch(message, /ЗаказКлиента takes/);
+		return true;
+	});
+	await assert.rejects(
+		create({ Сума: 1 }),
+		fails('INVALID_INPUT', /ЗаказКлиента takes Number, Date, .*СуммаДокумента, .*Товары\. /),
+	);
+	const { ctx } = context(mock, {
+		parameters: { entitySet: CLIENTS, idempotencyKey: 'n', ...json({ X: 1 }) },
+	});
+	const properties = Array.from({ length: 35 }, (_, i) => field(`Поле${i + 1}`, 'Edm.String'));
+	await withType(ctx, CLIENTS, properties);
+	await assert.rejects(
+		runRecord(ctx, 'create'),
+		fails(
+			'INVALID_INPUT',
+			/takes Поле1, .*Поле30 and 5 more, which Metadata > Describe Object lists\./,
+		),
+	);
+});
+
+const field = (name: string, type: string) => ({ name, type, nullable: false });
+
+/** Gives the 1C base one more object, or another set of fields. */
+async function withType(ctx: ActionContext, set: string, properties: EdmProperty[]) {
+	const model = await ctx.model();
+	const type = { name: set, keys: ['Ref_Key'], properties, navigation: [] };
+	const changed = {
+		...model,
+		entitySets: new Map([...model.entitySets, [set, set]]),
+		entityTypes: new Map([...model.entityTypes, [set, type]]),
+	};
+	ctx.model = async () => changed;
+}
+
+test('the state of a process or a task cannot be written, a field so named can', T, async (t) => {
+	const mock = await start(t);
+	const key = IDS.alfaTrade;
+	for (const [entitySet, name, refused] of [
+		['BusinessProcess_Задание', 'Started', true],
+		['BusinessProcess_Задание', 'Completed', true],
+		['Task_ЗадачаИсполнителя', 'Executed', true],
+		[CLIENTS, 'Completed', false],
+	] as Array<[string, string, boolean]>) {
+		const parameters = { entitySet, key, ...json({ [name]: true }) };
+		const { ctx } = context(mock, { parameters });
+		await withType(ctx, entitySet, [field('Ref_Key', 'Edm.Guid'), field(name, 'Edm.Boolean')]);
+		const written = writes(mock).length;
+		const result = runRecord(ctx, 'update');
+		if (refused) {
+			const message = /Started, Completed and Executed change when a user starts the process/;
+			await assert.rejects(result, fails('INVALID_INPUT', message));
+		} else await result;
+		assert.equal(writes(mock).length, written + (refused ? 0 : 1), name);
+	}
 });
 
 test('rows read by this node can be put into the table of a form', T, async (t) => {

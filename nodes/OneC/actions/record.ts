@@ -75,6 +75,8 @@ export const NOT_WRITABLE = new Set([
 	'Posted',
 	'DeletionMark',
 ]);
+// Writing these changes only the record: 1C starts no process with them and gives the next user no task.
+const PROCESS_STATE = new Set(['Started', 'Completed', 'Executed']);
 // After these errors the record may be in 1C, from this request or another run, so a read by its key decides.
 const NO_ANSWER = new Set<OneCErrorCode>(['TIMEOUT', 'UNREACHABLE', 'UNAVAILABLE']);
 const MAYBE_WRITTEN = new Set<OneCErrorCode>([
@@ -91,6 +93,7 @@ const POSTING_FIELDS = ['Posted', 'DeletionMark', 'DataVersion'];
 const MAX_KEY_LENGTH = 200;
 // One transaction holds locks in 1C for all its records.
 const MAX_TOGETHER = 200;
+const MAX_NAMES = 30;
 
 function asRow(value: unknown): Row {
 	if (!isRow(value)) throw oneCError('BAD_RESPONSE');
@@ -273,10 +276,28 @@ async function search(ctx: ActionContext): Promise<INodeExecutionData[]> {
 	return await list(ctx, t, filter, 'Ref_Key asc');
 }
 
-function writable(t: Target, name: string): boolean {
+/** Whether 1C lets this field of an object of this kind be written. */
+export function isWritable(kind: SetKind, name: string): boolean {
+	const process = kind === 'businessProcess' || kind === 'task';
 	return (
-		t.fields.has(name) && !NOT_WRITABLE.has(name) && (name !== 'IsFolder' || t.kind === 'catalog')
+		!NOT_WRITABLE.has(name) &&
+		!(process && PROCESS_STATE.has(name)) &&
+		(name !== 'IsFolder' || kind === 'catalog')
 	);
+}
+
+function writable(t: Target, name: string): boolean {
+	return t.fields.has(name) && isWritable(t.kind, name);
+}
+
+/** The names that a wrong one can be corrected to: the fields of a table, or those of the object with its tables. */
+function namesFor(t: Target, place: string): string {
+	const columns = t.sections.get(place);
+	const names = columns
+		? [...columns.keys()].filter((name) => name !== 'Ref_Key' && name !== 'LineNumber')
+		: [...[...t.fields.keys()].filter((name) => writable(t, name)), ...t.sections.keys()];
+	const more = names.length - MAX_NAMES;
+	return `${place} takes ${names.slice(0, MAX_NAMES).join(', ')}${more > 0 ? ` and ${more} more, which Metadata > Describe Object lists` : ''}.`;
 }
 
 async function tableRows(
@@ -371,26 +392,34 @@ async function prepare(
 	const fieldIn = (types: Map<string, string>, name: string) =>
 		lookUp || types.has(name) ? fieldFor(types, name) : undefined;
 	const refused = new Set<string>();
+	const places = new Set<string>();
 	for (const [name, value] of Object.entries(data)) {
 		const rowFields = t.sections.get(name);
 		const field = fieldIn(t.fields, name);
 		if (rowFields === undefined) {
 			if (field === undefined || !writable(t, field) || (field !== name && field in data)) {
 				refused.add(name);
+				places.add(t.set);
 			}
 		} else if (Array.isArray(value)) {
 			for (const row of value.filter(isRow)) {
 				for (const cell of Object.keys(row)) {
 					const column = fieldIn(rowFields, cell);
 					const twice = column !== undefined && column !== cell && column in row;
-					if ((column === undefined && cell !== 'Ref_Key') || twice) refused.add(`${name}.${cell}`);
+					if ((column === undefined && cell !== 'Ref_Key') || twice) {
+						refused.add(`${name}.${cell}`);
+						places.add(name);
+					}
 				}
 			}
 		}
 	}
 	if (refused.size > 0) {
+		const state = [...refused].some((name) => PROCESS_STATE.has(name) && t.fields.has(name))
+			? ' Started, Completed and Executed change when a user starts the process or completes the task in 1C.'
+			: '';
 		throw invalid(
-			`Data has fields that cannot be written to ${t.set}: ${[...refused].join(', ').slice(0, 300)}. Use field names from the 1C metadata. 1C sets Ref_Key, DataVersion, Predefined and PredefinedDataName itself. To post a document use the Post operation, not Posted, and for DeletionMark use Set Deletion Mark. IsFolder can be written only on catalogs.`,
+			`Data has fields that cannot be written to ${t.set}: ${[...refused].join(', ').slice(0, 300)}. Use field names from the 1C metadata. ${[...places].map((place) => namesFor(t, place)).join(' ')} 1C sets Ref_Key, DataVersion, Predefined and PredefinedDataName itself.${state} To post a document use the Post operation, not Posted, and for DeletionMark use Set Deletion Mark. IsFolder can be written only on catalogs.`,
 		);
 	}
 	const body: Row = {};
