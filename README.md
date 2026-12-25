@@ -630,7 +630,8 @@ deactivated; importing a 128 MiB file needs about 0.5 to 1 GB of RAM.
   posted at once is one event `posted` with `_isNew: true`; Created matches it too. The record is read when the event
   arrives, so it shows the record as it is now. Events reach n8n at least once: if n8n stops in the middle of a poll,
   they come again. By default changes made with the 1C user of the credential are left out, so that a workflow does
-  not start itself. The trigger shows only records that this 1C user may read.
+  not start itself. The trigger shows only records that this 1C user may read; of a deleted record it always shows
+  the key, the time and the user who deleted it.
 - **Comparing Records:** the first poll remembers what exists. A poll hands over at most 500 records; the next one goes
   on with the rest.
 
@@ -752,11 +753,11 @@ The rest of this section is about **Document Dates**.
 
 ## How it was tested
 
-- **Unit tests:** 869 tests with Node's test runner against a simulated 1C OData server, a mock of the extension and
+- **Unit tests:** 870 tests with Node's test runner against a simulated 1C OData server, a mock of the extension and
   a mock exchange server. The simulator was built from 1C's documentation, then corrected where the real 1C answered
   differently and the node depends on the answer. Every fixed bug has a test that fails without the fix. CI runs them
   on every push.
-- **A real 1C:** @REAL@ tests run the nodes against 1C:Enterprise 8.3.27.1688, the free Training version, on Linux in
+- **A real 1C:** 164 tests run the nodes against 1C:Enterprise 8.3.27.1688, the free Training version, on Linux in
   Docker: file bases behind Apache 2.4, with Russian messages. They use the fake n8n context of the unit tests,
   not n8n itself. There are two bases. `trade` is a twin of the simulator's base with Russian names: catalogs
   with folders, orders and sales that post, stock, prices, an accounting register, HTTP services, five users, one of

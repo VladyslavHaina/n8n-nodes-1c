@@ -1142,16 +1142,17 @@ test('Check Connection tells what is published and what the extension can do', T
 
 test('Check Connection says why the extension does not answer, and does not fail', T, async (t) => {
 	const mock = await start(t);
-	const reasons: Array<[ExtensionSettings, RegExp]> = [
-		[{ service: 'missing' }, /^This needs the Polidataverse extension in 1C/],
-		[{ service: 'unpublished' }, /^This needs the Polidataverse extension in 1C/],
-		[{ service: 'noRole' }, /n8n_Доступ/],
-		[{ service: 'ready', failNext: { status: 503 } }, /^1C is unavailable right now/],
+	// Without the role, or while 1C is away, the extension may well be there.
+	const reasons: Array<[ExtensionSettings, RegExp, boolean | undefined]> = [
+		[{ service: 'missing' }, /^This needs the Polidataverse extension in 1C/, false],
+		[{ service: 'unpublished' }, /^This needs the Polidataverse extension in 1C/, false],
+		[{ service: 'noRole' }, /n8n_Доступ/, undefined],
+		[{ service: 'ready', failNext: { status: 503 } }, /^1C is unavailable right now/, undefined],
 	];
-	for (const [settings, reason] of reasons) {
+	for (const [settings, reason, installed] of reasons) {
 		mock.set(settings);
 		const [{ extension }] = await run(mock, CHECK);
-		assert.equal((extension as IDataObject).installed, false);
+		assert.equal((extension as IDataObject).installed, installed);
 		assert.match(String((extension as IDataObject).reason), reason);
 	}
 });
@@ -1265,10 +1266,6 @@ test('an answer that is not the expected JSON is an error, not data', T, async (
 
 test('a failure around the extension keeps its meaning and is not repeated', T, async (t) => {
 	const mock = await start(t);
-	const platform = {
-		'#exception': '{http://v8.1c.ru/8.1/data/core}Exception',
-		exception: { descr: 'Достигнуто предельное количество подключений к ИБ' },
-	};
 	const cases: Array<[ExtensionSettings, string]> = [
 		[
 			{ failNext: { status: 500, body: '<html><body>Runtime Error</body></html>' } },
@@ -1277,7 +1274,6 @@ test('a failure around the extension keeps its meaning and is not repeated', T, 
 		[{ failNext: { status: 500, body: '{"error": "boom"}' } }, 'SERVER_ERROR'],
 		[{ failNext: { status: 503 } }, 'UNAVAILABLE'],
 		[{ failNext: { status: 429 } }, 'RATE_LIMITED'],
-		[{ failNext: { status: 400, body: platform } }, 'BUSY'],
 		[{ failNext: { status: 302, headers: { Location: 'https://x.md' } } }, 'REDIRECT_BLOCKED'],
 		[{ dropNext: true }, 'UNREACHABLE'],
 	];
@@ -1291,6 +1287,35 @@ test('a failure around the extension keeps its meaning and is not repeated', T, 
 	const password = await failure(run(mock, query(), { password: 'gresit' }));
 	assert.equal(password.message, MESSAGES.AUTH_FAILED);
 });
+
+test(
+	'a 1C without a free session is asked again, also for a write, but not for ever',
+	T,
+	async (t) => {
+		const mock = await start(t);
+		const said = 'Достигнуто предельное количество подключений к ИБ';
+		const platform = {
+			'#exception': '{http://v8.1c.ru/8.1/data/core}Exception',
+			exception: { descr: said },
+		};
+		// In front of an HTTP service real 1C sends the sentence as plain text; it refuses before any code runs.
+		for (const failNext of [
+			{ status: 500, body: said },
+			{ status: 400, body: platform },
+		]) {
+			mock.set({ failNext });
+			const before = mock.log.length;
+			const [client1] = await run(mock, together([client('c-1')]));
+			assert.equal(client1.saved, true);
+			assert.equal(mock.log.length, before + 2);
+		}
+		mock.set({ failNext: { status: 500, body: said, times: 9 } });
+		const before = mock.log.length;
+		assert.equal((await failure(run(mock, query()))).message, MESSAGES.BUSY);
+		assert.equal(mock.log.length, before + 4);
+		mock.set({ failNext: undefined });
+	},
+);
 
 test('1C that does not answer in time is a time-out, asked once', T, async (t) => {
 	const mock = await start(t, { slowMs: 2_000 });

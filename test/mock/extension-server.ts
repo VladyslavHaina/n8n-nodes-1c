@@ -35,7 +35,13 @@ export interface ExtensionSettings {
 	/** What the configuration's own code tells the user while it saves. */
 	messages?: string[];
 	/** Answers the next request with this, text and buffers as they are and objects as JSON. */
-	failNext?: { status: number; body?: unknown; headers?: Record<string, string> };
+	failNext?: {
+		status: number;
+		body?: unknown;
+		headers?: Record<string, string>;
+		/** How many answers, 1 when left out. */
+		times?: number;
+	};
 	/** Closes the connection instead of the next answer. */
 	dropNext?: boolean;
 	slowMs?: number;
@@ -510,8 +516,8 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 			headers: type ? { 'Content-Type': type } : {},
 		});
 		if (settings.failNext) {
-			const { status, body = '', headers } = settings.failNext;
-			settings.failNext = undefined;
+			const { status, body = '', headers, times = 1 } = settings.failNext;
+			settings.failNext = times > 1 ? { ...settings.failNext, times: times - 1 } : undefined;
 			const raw = typeof body === 'string' || Buffer.isBuffer(body);
 			const failed = raw ? plain(status, body) : json(body, status);
 			return { ...failed, headers: headers ?? failed.headers };

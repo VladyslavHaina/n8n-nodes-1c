@@ -11,6 +11,7 @@ import {
 	NUMERIC_TYPES,
 } from '../../shared/odata/literals';
 import type { ActionContext } from '../../shared/types';
+import type { Row } from './common';
 
 const INTEGER_TYPES = new Set(['Edm.Int16', 'Edm.Int32', 'Edm.Int64', 'Edm.Byte', 'Edm.SByte']);
 
@@ -73,4 +74,29 @@ export async function valueOf(
 		return await linkKey(ctx, await ctx.model(), owner, link, value, label);
 	}
 	return coerce(label, type, type === 'Edm.DateTime' ? localTime(value, ctx.timeZone) : value);
+}
+
+function sameValue(type: string | undefined, sent: unknown, back: unknown): boolean {
+	if (Array.isArray(sent)) return Array.isArray(back) && back.length === sent.length;
+	// Int64 values come back as text.
+	if (typeof sent === 'number') return Number(back) === sent;
+	if (typeof sent !== 'string' || typeof back !== 'string') return back === sent;
+	if (type === 'Edm.Guid') return back.toLowerCase() === sent;
+	if (type === 'Edm.DateTime') return back.slice(0, 19) === sent;
+	return back === sent;
+}
+
+/** Real 1C ignores unknown fields, cuts long texts and rounds numbers without an error, so its answer is compared. */
+export function differences(
+	sent: Row,
+	stored: Row,
+	types: Map<string, string>,
+	place = '',
+): string[] {
+	return Object.entries(sent)
+		.filter(([name, value]) => !sameValue(types.get(name), value, stored[name]))
+		.map(
+			([name]) =>
+				`Field ${place}${name}: 1C stored a different value (possibly truncated or ignored)`,
+		);
 }

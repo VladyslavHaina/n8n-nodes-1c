@@ -327,6 +327,9 @@ export function mapHttpError(
 	} else if (parsed.isPlatform && !PLAIN_STATUSES.includes(status)) {
 		// Whatever else the platform refuses with, 1C is not serving now, so a read tries again.
 		code = SESSION_LIMIT.test(said) ? 'BUSY' : 'UNAVAILABLE';
+	} else if (ownText && status === 500 && SESSION_LIMIT.test(said)) {
+		// The same refusal in front of an HTTP service comes as plain text.
+		code = 'BUSY';
 	} else {
 		code = httpErrorCode(status, parsed, body, headers.location, kind, method);
 		message = ownMessage(code, status, body, said, kind);

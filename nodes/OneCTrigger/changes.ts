@@ -104,10 +104,18 @@ async function readWhole(
 }
 
 /** The newest records, to build the workflow with. Nothing is remembered. */
-async function sample(client: ClientContext, model: ODataModel, set: string, event: string) {
+async function sample(
+	client: ClientContext,
+	model: ODataModel,
+	set: string,
+	event: string,
+	allowedOnly = false,
+) {
 	const fields = entityTypeOf(model, set).properties.map((p) => p.name);
 	const order = fields.includes('Date') ? 'Date desc,Ref_Key asc' : 'Ref_Key asc';
-	const records = await readWhole(client, model, set, [['$orderby', order]], MANUAL_SAMPLE);
+	const query: Array<[string, string]> = [['$orderby', order]];
+	if (allowedOnly) query.push(['allowedOnly', 'true']);
+	const records = await readWhole(client, model, set, query, MANUAL_SAMPLE);
 	return records.map((record) => ({ json: { ...record, _event: event, _object: set } }));
 }
 
@@ -118,7 +126,7 @@ async function extensionSample(
 	set: string,
 	includeRecord: boolean,
 ) {
-	const items = await sample(client, model, set, 'saved');
+	const items = await sample(client, model, set, 'saved', true);
 	return items.map(({ json }) => {
 		const record: IDataObject = json;
 		return {

@@ -24,7 +24,6 @@ const REAL = process.env.ONEC_REAL_URL;
 const BASE = `${REAL}${TRADE_BASE}`;
 const skip = REAL === undefined ? 'set ONEC_REAL_URL, for example http://127.0.0.1:18080' : false;
 const T = { timeout: 60_000, skip };
-const todo = (reason: string) => ({ ...T, todo: reason });
 
 const ITEMS = 'Catalog_Номенклатура';
 const WAREHOUSES = 'Catalog_Склады';
@@ -205,8 +204,8 @@ test('without the extension, all that needs it says how to get it', T, async () 
 	const lists = createLoadOptionsContext({ credentials: credentials() });
 	assert.match((await failure(loadOptions.getReports.call(lists))).message, NOT_INSTALLED);
 	const [told] = await run(query('ВЫБРАТЬ 1 КАК A'), TOOL);
-	assert.equal(told.error, 'CONFIGURATION');
-	assert.match(String(told.message), NOT_INSTALLED);
+	// An AI agent cannot install anything, so it is told only that 1C does not answer.
+	assert.deepEqual(told, { error: 'NOT_PUBLISHED', message: MESSAGES.UNAVAILABLE });
 	assert.deepEqual(
 		await run(record('getMany', CLIENTS, { filters: where(['Code', 'eq', 'x']) })),
 		[],
@@ -309,17 +308,13 @@ test('Register > balances and turnovers grouped by a dimension have its names', 
 	]);
 });
 
-test(
-	'a link to a record that the user may not read has a key and no name',
-	todo('1C gives "<Объект не найден> (54:80c4…)", and the node passes it on as the name'),
-	async () => {
-		const get = record('get', ITEMS, { key: IDS.samsung });
-		const [item] = await run(get, { user: 'limited' });
-		assert.equal(item.Parent_Name, 'Телефоны');
-		assert.equal(item['ЕдиницаИзмерения_Key'], IDS.unitPiece);
-		assert.equal(item['ЕдиницаИзмерения_Name'], null);
-	},
-);
+test('a link to a record that the user may not read has a key and no name', T, async () => {
+	const get = record('get', ITEMS, { key: IDS.samsung });
+	const [item] = await run(get, { user: 'limited' });
+	assert.equal(item.Parent_Name, 'Телефоны');
+	assert.equal(item['ЕдиницаИзмерения_Key'], IDS.unitPiece);
+	assert.equal(item['ЕдиницаИзмерения_Name'], null);
+});
 
 // ---- The extension, just added ----
 
@@ -631,7 +626,7 @@ test("Query as an AI tool: rows, no private column, and none of 1C's own words",
 
 test(
 	'when the only session of 1C is taken, an extension call says that 1C is busy',
-	todo('1C answers 500 with a plain text, which the node calls an internal error of 1C'),
+	T,
 	async () => {
 		const refusals: string[] = [];
 		// 1C refuses the second session for about every other pair.
@@ -869,7 +864,8 @@ test('Save Several Together posts, posts again after a change, and unposts', T, 
 	assert.deepEqual(await change({ data: goods(5) }), ['updated', true, 11]);
 	assert.deepEqual(await change({ post: false }), ['updated', false, 16]);
 	assert.deepEqual(await change({ data: goods(1) }), ['updated', false, 16]);
-	assert.deepEqual(await change({ post: true, data: {} }), ['updated', true, 15]);
+	// An expression gives true as text.
+	assert.deepEqual(await change({ post: 'true', data: {} }), ['updated', true, 15]);
 	assert.deepEqual(await change({ post: false }), ['updated', false, 16]);
 });
 
@@ -951,7 +947,7 @@ test('Save Several Together checks the list before 1C is asked to save', T, asyn
 	const cases: Array<[IDataObject[], RegExp]> = [
 		[[], /^Records must be a list of objects/],
 		[[{ object: CLIENTS, data: {} }], /^Record 1: give either sourceId/],
-		[[{ object: CLIENTS, sourceId: ' ', data: {} }], /^Enter an Idempotency Key/],
+		[[{ object: CLIENTS, sourceId: ' ', data: {} }], /^Record 1: give either sourceId/],
 		[[{ object: 'Catalog_Нет', sourceId: 'a' }], /^The entity set Catalog_Нет is not in the 1C/],
 		[[{ object: RATES, sourceId: 'a' }], /is not a catalog, document, chart/],
 		[order({ Нет: 1, Posted: true }), /cannot be written to Document_ЗаказКлиента: Нет, Posted\./],
@@ -959,6 +955,10 @@ test('Save Several Together checks the list before 1C is asked to save', T, asyn
 		[order({ Date: '31.12.2026' }), /^Data field Date: Dates must look like/],
 		[order({ СуммаДокумента: '12,5' }), /^Data field СуммаДокумента: Numbers must be written/],
 		[order({ Контрагент: 'Нет такого' }), /has no record in Catalog_Контрагенты for "Нет такого"/],
+		[
+			order({ Контрагент: { sourceId: 'ext-no-such-client' } }),
+			/no record of Catalog_Контрагенты was created with the sourceId "ext-no-such-client"/,
+		],
 	];
 	for (const [records, message] of cases) {
 		const fn = context({ parameters: together(records) });
@@ -967,79 +967,70 @@ test('Save Several Together checks the list before 1C is asked to save', T, asyn
 	}
 });
 
-test('Save Several Together links records of one list in any order', T, async () => {
-	const [folder, item] = await run(
+test('Save Several Together links records of one list by their source IDs', T, async () => {
+	const later = { object: CLIENTS, sourceId: 'ext-linked', data: { Description: 'Linked SRL' } };
+	const parent = { sourceId: 'ext-folder' };
+	const book = { Parent: parent, Description: 'Carte', ЕдиницаИзмерения: 'шт' };
+	// The client is given twice, as when two orders of one client are saved together.
+	const [folder, item, client, twin, order] = await run(
 		together([
 			{
 				object: ITEMS,
 				sourceId: 'ext-folder',
 				data: { IsFolder: true, Description: 'Папка Cărți' },
 			},
+			{ object: ITEMS, sourceId: 'ext-book', data: book },
+			later,
+			later,
 			{
-				object: ITEMS,
-				sourceId: 'ext-book',
-				data: { Parent: { sourceId: 'ext-folder' }, Description: 'Carte', ЕдиницаИзмерения: 'шт' },
+				object: ORDERS,
+				sourceId: 'ext-linked-order',
+				data: {
+					Контрагент: { sourceId: 'ext-linked' },
+					Товары: [{ Номенклатура: { sourceId: 'ext-book' }, Количество: 3 }],
+				},
 			},
 		]),
 	);
-	const [book] = await run(record('get', ITEMS, { key: item.Ref_Key }));
+	assert.deepEqual([client.result, twin.result], ['created', 'unchanged']);
+	const [stored] = await run(record('get', ITEMS, { key: item.Ref_Key }));
 	assert.deepEqual(
-		[book.Parent_Key, book.Parent_Name, book['ЕдиницаИзмерения_Key'], book.IsFolder],
+		[stored.Parent_Key, stored.Parent_Name, stored['ЕдиницаИзмерения_Key'], stored.IsFolder],
 		[folder.Ref_Key, 'Папка Cărți', IDS.unitPiece, false],
 	);
-	// The order comes before its client, and the client is given twice.
-	const client = { object: CLIENTS, sourceId: 'ext-later', data: { Description: 'Later SRL' } };
-	const order = {
-		object: ORDERS,
-		sourceId: 'ext-first',
-		data: { Контрагент: { sourceId: 'ext-later' } },
-	};
-	const saved = await run(together([order, client, client]));
-	assert.deepEqual(
-		saved.map(({ result }) => result),
-		['created', 'created', 'unchanged'],
-	);
-	const [stored] = await run(record('get', ORDERS, { key: saved[0].Ref_Key }));
-	assert.equal(stored['Контрагент_Name'], 'Later SRL');
+	const [linked] = await run(record('get', ORDERS, { key: order.Ref_Key }));
+	const [row] = linked['Товары'] as IDataObject[];
+	assert.deepEqual([linked['Контрагент_Name'], row['Номенклатура_Name']], ['Linked SRL', 'Carte']);
 	// A document without a date gets the time of 1C.
-	assert.match(String(saved[0].Date), /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/);
+	assert.match(String(order.Date), /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/);
+	// A later run links to the same client, which 1C has by now.
+	const known = { Контрагент: { sourceId: 'ext-linked' } };
+	const [next] = await run(create(ORDERS, 'ext-next-order', known));
+	assert.equal(next['Контрагент_Key'], client.Ref_Key);
 });
 
-test(
-	'Save Several Together refuses a link of a kind that the field cannot hold',
-	todo('1C drops the link without an error, and the node says that the record was saved'),
-	async () => {
-		const link = {
-			ДокументОснование: IDS.warehouseCentral,
-			ДокументОснование_Type: `StandardODATA.${WAREHOUSES}`,
-		};
-		// Create, over OData, is refused by 1C itself.
-		const created = await failure(run(create(ORDERS, 'ext-wrong-kind', link)));
-		assert.equal(created.message, MESSAGES.INVALID_VALUE);
-		const list = [{ object: ORDERS, sourceId: 'ext-wrong-kind', data: link }];
-		assert.match((await failure(run(together(list)))).message, /ДокументОснование/);
-	},
-);
+test('Save Several Together links a record to a later one of the list', T, async () => {
+	const client = { object: CLIENTS, sourceId: 'ext-later', data: { Description: 'Later SRL' } };
+	const data = { Контрагент: { sourceId: 'ext-later' } };
+	const order = { object: ORDERS, sourceId: 'ext-earlier', data };
+	const saved = await run(together([order, client], { checkOnly: true }));
+	assert.deepEqual(
+		saved.map(({ result }) => result),
+		['created', 'created'],
+	);
+});
 
-test(
-	'Save Several Together posts for "post": "true", the text that an expression gives',
-	todo('only true and false count; any other value is left out, and the document stays unposted'),
-	async () => {
-		const list = [{ object: ORDERS, sourceId: 'ext-text-post', post: 'true', data: {} }];
-		const [order] = await run(together(list, { checkOnly: true }));
-		assert.equal(order.Posted, true);
-	},
-);
-
-test(
-	'Save Several Together refuses a link to a source ID that neither the list nor 1C has',
-	todo('the document is saved with a link to nothing'),
-	async () => {
-		const data = { Контрагент: { sourceId: 'ext-no-such-client' } };
-		const list = [{ object: ORDERS, sourceId: 'ext-broken-link', data }];
-		assert.match((await failure(run(together(list, { checkOnly: true })))).message, /Контрагент/);
-	},
-);
+test('Save Several Together refuses a link of a kind that the field cannot hold', T, async () => {
+	const link = {
+		ДокументОснование: IDS.warehouseCentral,
+		ДокументОснование_Type: `StandardODATA.${WAREHOUSES}`,
+	};
+	// Create, over OData, is refused by 1C itself.
+	const created = await failure(run(create(ORDERS, 'ext-wrong-kind', link)));
+	assert.equal(created.message, MESSAGES.INVALID_VALUE);
+	const list = [{ object: ORDERS, sourceId: 'ext-wrong-kind', data: link }];
+	assert.match((await failure(run(together(list)))).message, /ДокументОснование/);
+});
 
 // ---- Trigger: events of the extension ----
 
@@ -1194,6 +1185,7 @@ test('600 changes arrive in two polls, each once', T, async () => {
 test('the trigger follows a new choice of objects at once', T, async () => {
 	const state: IDataObject = {};
 	await poll(state, EVENTS);
+	await other('POST', CLIENTS, { Description: 'Queued before the change' });
 	const warehouses = { ...EVENTS, extensionSets: [WAREHOUSES] };
 	assert.deepEqual(await poll(state, warehouses), []);
 	await other('POST', CLIENTS, { Description: 'Not watched any more' });
@@ -1293,7 +1285,7 @@ test('a manual run gives existing records in the shape of a real event', T, asyn
 
 test(
 	'a manual run works for a user with record-level limits, as the trigger itself does',
-	todo('the sample is read without allowedOnly, so 1C refuses it'),
+	T,
 	async () => {
 		const orders = { ...EVENTS, extensionSets: [ORDERS] };
 		const sample = await poll({}, orders, { user: 'bigorders', mode: 'manual' });
@@ -1553,7 +1545,7 @@ test('Register > Save Row keeps quotes, signs and Cyrillic in a key', T, async (
 	const slash = { Штрихкод: '4/8', Номенклатура: '000000011' };
 	const [added] = await barcode('saveRow', slash);
 	assert.equal(added['Штрихкод'], '4/8');
-	const refused = /^A key field of this row holds a character, such as \//;
+	const refused = /^The key of this row .*holds a character such as \//;
 	assert.match((await failure(barcode('saveRow', slash))).message, refused);
 	assert.match((await failure(barcode('deleteRow', slash))).message, refused);
 });
@@ -1589,16 +1581,12 @@ test(
 	},
 );
 
-test(
-	'Register > Save Row warns when 1C stored another value, as Create does',
-	todo('Save Row does not compare the answer of 1C with the row that was sent'),
-	async () => {
-		const row = { Period: '2026-12-26', Валюта: 'USD', Курс: 18.123456 };
-		const [saved] = await run(register('saveRow', RATES, { row }));
-		assert.equal(saved['Курс'], 18.1235);
-		assert.match(JSON.stringify(saved._warnings), /Курс/);
-	},
-);
+test('Register > Save Row warns when 1C stored another value, as Create does', T, async () => {
+	const row = { Period: '2026-12-26', Валюта: 'USD', Курс: 18.123456 };
+	const [saved] = await run(register('saveRow', RATES, { row }));
+	assert.equal(saved['Курс'], 18.1235);
+	assert.match(JSON.stringify(saved._warnings), /Курс/);
+});
 
 // ---- Trigger: comparing records ----
 

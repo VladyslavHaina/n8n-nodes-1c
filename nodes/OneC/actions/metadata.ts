@@ -29,7 +29,9 @@ async function checkConnection(ctx: ActionContext): Promise<IDataObject> {
 		(info) => ({ installed: true, ...info }),
 		(error: unknown) => {
 			if (!(error instanceof OneCError)) throw error;
-			return { installed: false, reason: error.message };
+			// Only a missing answer means that it is not there; without the role, for example, it is.
+			const absent = error.code === 'CONFIGURATION';
+			return { ...(absent ? { installed: false } : {}), reason: error.message };
 		},
 	);
 	return { access: ctx.creds.access, publishedObjects: kinds, extension };

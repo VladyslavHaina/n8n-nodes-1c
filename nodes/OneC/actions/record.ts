@@ -48,7 +48,7 @@ import {
 	readText,
 	typesOf,
 } from './common';
-import { coerce, fieldFor, guidOf, valueOf } from './values';
+import { coerce, differences, fieldFor, guidOf, valueOf } from './values';
 
 interface Target {
 	set: string;
@@ -409,16 +409,6 @@ async function prepare(
 	return body;
 }
 
-function sameValue(type: string | undefined, sent: unknown, back: unknown): boolean {
-	if (Array.isArray(sent)) return Array.isArray(back) && back.length === sent.length;
-	// Int64 values come back as text.
-	if (typeof sent === 'number') return Number(back) === sent;
-	if (typeof sent !== 'string' || typeof back !== 'string') return back === sent;
-	if (type === 'Edm.Guid') return back.toLowerCase() === sent;
-	if (type === 'Edm.DateTime') return back.slice(0, 19) === sent;
-	return back === sent;
-}
-
 // Real 1C ignores unknown fields and cuts long strings without an error, so the answer is compared.
 function written(
 	ctx: ActionContext,
@@ -434,21 +424,14 @@ function written(
 		};
 	}
 	const json = output(answer, t, ctx.toolMode);
-	const warnings: string[] = [];
-	const same = (label: string, type: string | undefined, value: unknown, back: unknown) => {
-		if (sameValue(type, value, back)) return true;
-		warnings.push(`Field ${label}: 1C stored a different value (possibly truncated or ignored)`);
-		return false;
-	};
-	for (const [name, value] of Object.entries(sent)) {
-		const types = t.sections.get(name);
+	const warnings = differences(sent, answer, t.fields);
+	for (const [name, types] of t.sections) {
+		const [lines, back] = [sent[name], answer[name]];
 		// A table that came back with all its rows is compared cell by cell.
-		if (!same(name, t.fields.get(name), value, answer[name]) || !types) continue;
-		(value as Row[]).forEach((line, i) => {
-			const back = (answer[name] as Row[])[i];
-			for (const [field, cell] of Object.entries(line)) {
-				same(`${name}, row ${i + 1}, ${field}`, types.get(field), cell, back?.[field]);
-			}
+		if (!Array.isArray(lines) || !Array.isArray(back) || back.length !== lines.length) continue;
+		lines.forEach((line: Row, row) => {
+			const stored = isRow(back[row]) ? back[row] : {};
+			warnings.push(...differences(line, stored, types, `${name}, row ${row + 1}, `));
 		});
 	}
 	const stored = typeof answer.Ref_Key === 'string' ? answer.Ref_Key.toLowerCase() : key;
@@ -607,6 +590,11 @@ async function saveTogether(ctx: ActionContext): Promise<INodeExecutionData[]> {
 	}
 	const checkOnly = yes(param(ctx, 'checkOnly', false));
 	const checkRequired = yes(param(ctx, 'checkRequired', true));
+	// Any record of the list may link to any other before 1C has it.
+	for (const { object, sourceId } of records) {
+		if (sourceId !== undefined)
+			expectRecord(ctx, uuidFromKey(`${String(object)}\n${String(sourceId)}`));
+	}
 	const items: Row[] = [];
 	for (const [index, record] of records.entries()) {
 		const place = `Record ${index + 1}`;
@@ -622,8 +610,6 @@ async function saveTogether(ctx: ActionContext): Promise<INodeExecutionData[]> {
 			);
 		}
 		const id = named ? uuidFromKey(`${t.set}\n${sourceKey(String(sourceId))}`) : guidOf(key);
-		// A later record of the list may link to this one before 1C has it.
-		if (named) expectRecord(ctx, id);
 		items.push({
 			type: t.set,
 			mode: named ? 'create' : 'update',

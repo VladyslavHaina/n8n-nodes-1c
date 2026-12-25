@@ -69,7 +69,7 @@ import {
 	tooManyRows,
 	typesOf,
 } from './common';
-import { fieldFor, valueOf } from './values';
+import { differences, fieldFor, valueOf } from './values';
 
 export interface TableArg extends FunctionArg {
 	/** Label of the node parameter the user set; a function without this argument is then an error. */
@@ -333,8 +333,13 @@ async function saveRow(ctx: ActionContext, model: ODataModel, register: string) 
 			throw error;
 		});
 	const response = path === undefined ? await add() : await change(path);
-	const stored = isRow(response.json) ? response.json : row;
-	return [{ json: toJson(ctx, types)(stored) as IDataObject }];
+	if (!isRow(response.json)) return [{ json: toJson(ctx, types)(row) as IDataObject }];
+	const json = toJson(ctx, types)(response.json) as IDataObject;
+	// 1C sets the Period of a register by day, month or quarter to its start; that is no loss.
+	const sent = { ...row };
+	delete sent.Period;
+	const warnings = differences(sent, response.json, types);
+	return [{ json: warnings.length > 0 ? { ...json, _warnings: warnings } : json }];
 }
 
 async function deleteRow(ctx: ActionContext, model: ODataModel, register: string) {

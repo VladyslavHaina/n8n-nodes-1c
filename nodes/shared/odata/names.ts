@@ -42,6 +42,13 @@ export function withNameFields(
 	});
 }
 
+// What 1C writes for a record that is gone, or that the user may not read: its table and key, of no use as a name.
+const NO_RECORD = /^<(?:Объект не найден|Object not found)>/;
+
+function nameOf(text: unknown): unknown {
+	return text === '' || (typeof text === 'string' && NO_RECORD.test(text)) ? null : text;
+}
+
 /** The row with <link>_Name after each link, and without the other texts 1C sent. */
 export function withNames(
 	row: Record<string, unknown>,
@@ -58,7 +65,7 @@ export function withNames(
 				: undefined;
 		const text = link === undefined ? undefined : row[nameField(link)];
 		if (text !== undefined && !fields.has(link + NAME_SUFFIX)) {
-			result[link + NAME_SUFFIX] = text === '' ? null : text;
+			result[link + NAME_SUFFIX] = nameOf(text);
 		}
 	}
 	// A name chosen without its key.
@@ -66,7 +73,7 @@ export function withNames(
 		const link = name.endsWith(PRESENTATION) ? name.slice(0, -PRESENTATION.length) : '';
 		const chosen = link + NAME_SUFFIX;
 		if (chosen in result || linkOfName(chosen, fields) === undefined) continue;
-		result[chosen] = value === '' ? null : value;
+		result[chosen] = nameOf(value);
 	}
 	return result;
 }

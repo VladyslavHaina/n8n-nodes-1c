@@ -50,7 +50,13 @@ export async function extensionCall(
 	try {
 		// A report or a big query answers only when it is ready.
 		const timeout = TIMEOUT_VIRTUAL_MS;
-		return await hsRequest(ctx, { method, path: ROOT + action, timeout, ...call });
+		return await hsRequest(ctx, {
+			method,
+			path: ROOT + action,
+			timeout,
+			repeatBusy: true,
+			...call,
+		});
 	} catch (error) {
 		throw error instanceof OneCError ? explain(error, ctx.toolMode) : error;
 	}
