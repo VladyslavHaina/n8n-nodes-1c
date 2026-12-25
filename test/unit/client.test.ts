@@ -316,6 +316,20 @@ test(
 	},
 );
 
+test('a read that breaks inside the answer is repeated', { timeout: 10000 }, async (t) => {
+	t.mock.method(Math, 'random', () => 0);
+	const server = await startServer((_req, res) => {
+		if (server.seen.length > 1) return reply(res, 200, '{"value":[]}');
+		res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': 1000 });
+		res.write('{"value":[');
+		setTimeout(() => res.destroy(), 50);
+	});
+	t.after(server.close);
+	const read = { method: 'GET', path: 'Catalog_A', kind: 'data' } as const;
+	assert.deepEqual((await odataRequest(clientFor(server.base).ctx, read)).json, { value: [] });
+	assert.equal(server.seen.length, 2);
+});
+
 test('a busy 1C gets one early repeat more, also as an AI tool', { timeout: 10000 }, async (t) => {
 	const times: number[] = [];
 	const server = await startServer((_req, res) => {

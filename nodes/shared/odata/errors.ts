@@ -7,7 +7,7 @@ export const MESSAGES: Record<OneCErrorCode, string> = {
 	ACCESS_DENIED: 'The 1C user has no right to this data.',
 	NOT_FOUND: 'The record was not found in 1C.',
 	NOT_PUBLISHED:
-		'No OData service at this address. Check the publication address and that the standard OData interface is published.',
+		'No OData service at this address. The web server has no 1C publication with this name: check it letter by letter, capital letters count.',
 	NAME_NOT_FOUND: '1C does not know this object, field or function.',
 	BAD_QUERY: '1C could not run this query.',
 	INVALID_VALUE: '1C rejected a value in the request.',
@@ -43,6 +43,10 @@ export const MESSAGES: Record<OneCErrorCode, string> = {
 
 export const PUBLISH_HINT =
 	'If it exists in 1C, ask your 1C partner to add it to the standard OData interface content.';
+export const NOTHING_PUBLISHED =
+	'OData is on but publishes no objects. Ask your 1C partner to add them in the standard OData interface settings.';
+export const PASSWORD_EXPIRED =
+	'The password of the 1C user has expired or must be changed. Set a new one in 1C, then in the credential.';
 
 export class OneCError extends Error {
 	code: OneCErrorCode;
@@ -150,8 +154,11 @@ export function parseODataError(text: string | undefined): {
 		return { oneCCode: codeOf(error.code), oneCMessage: messageOf(message), isOData: true };
 	}
 	if (json?.['#exception'] !== undefined) {
-		const descr = asRecord(json.exception)?.descr;
-		return { oneCMessage: messageOf(descr), isOData: false, isPlatform: true };
+		const exception = asRecord(json.exception);
+		const outer = textOf(exception?.descr);
+		// A text that ends in a colon only repeats the request; the reason is one level deeper.
+		const reason = outer?.trimEnd().endsWith(':') ? asRecord(exception?.inner)?.descr : undefined;
+		return { oneCMessage: messageOf(reason ?? outer), isOData: false, isPlatform: true };
 	}
 	const root = /<(?:[\w.-]+:)?(error|exception)[\s/>]/.exec(text);
 	if (!root) return { isOData: false };
@@ -200,16 +207,63 @@ export function isHtmlPage(text: string): boolean {
 	return /^\s*<(?:!doctype|html)/i.test(text);
 }
 
-// The Russian platform texts; an English platform's wording has not been seen.
-const NO_RIGHT = /Нарушение прав доступа/;
-const DUPLICATE_KEY = /неуникальным значением ссылки/;
-const SESSION_LIMIT = /предельное количество подключений/;
-const EMPTY_PASSWORDS_ONLY = /^При используемой лицензии допустимы только пустые пароли/;
-const CANNOT_COMPARE = /Нельзя сравнивать поля неограниченной длины/;
-const CANNOT_SORT = /Недопустимое поле для упорядочивания/;
+// 1C speaks the language of its server, whatever that of the 1C user: here the Russian, English and Romanian texts.
+const NO_RIGHT = /Нарушение прав доступа|Access violation|Încălcarea? drept/;
+const DUPLICATE_KEY =
+	/неуникальным значением ссылки|nonunique reference value|valoarea non-unică a referinței/;
+const CANNOT_COMPARE =
+	/Нельзя сравнивать поля неограниченной длины|Cannot compare fields of unbounded length|Câmpurile cu lungime nelimitată și cele de tipuri incompatibile/;
+const CANNOT_SORT =
+	/Недопустимое поле для упорядочивания|Field may not be ordered|Aranjarea în acest câmp este interzisă/;
+// "deadlock" and "lock request time out" are the words of the database behind a 1C server.
+const LOCKED = new RegExp(
+	[
+		'Конфликт блокировок|Не удалось заблокировать|Объект уже заблокирован|ожидания предоставления блокировки',
+		'несоответствия версии',
+		"Lock conflict|(?:Cannot|Could not|Couldn't) lock|Object already locked|Lock timeout|time for lock access",
+		'version mismatch|deadlock|lock request time out',
+		'Conflictul? blocărilor|Conflict de blocare|Eșec la blocarea|Blocarea tabelului|este blocat deja',
+		'prezentării blocării|necompatibilitatea versiunii',
+	].join('|'),
+	'i',
+);
+const LOCKED_MESSAGE = 'Another user or job holds this record. Nothing was saved. Run it again.';
 
-const EMPTY_PASSWORDS_ONLY_MESSAGE =
-	'1C refused the sign-in: this 1C licence allows only an empty password.';
+/** What the 1C platform says when it lets nobody in, or ends a call, before or instead of OData and HTTP services. */
+const PLATFORM_REFUSALS: Array<[RegExp, OneCErrorCode, string?]> = [
+	[
+		/предельное количество подключений|Infobase connections limitation reached|număr de conexiuni la BD/,
+		'BUSY',
+	],
+	[
+		/^(?:При используемой лицензии допустимы только пустые пароли|If the license is already in use, only empty|Cu licența utilizată sunt admise doar parole goale)/,
+		'AUTH_FAILED',
+		'1C refused the sign-in: this 1C licence allows only an empty password.',
+	],
+	[
+		/^(?:Истек срок действия пароля|Your password has expired|Password expired|Termenul de valabilitate a parolei a expirat)/,
+		'AUTH_FAILED',
+		PASSWORD_EXPIRED,
+	],
+	[
+		/^(?:Начало сеанса с информационной базой запрещено|Startup of infobase session is not allowed|Lansarea sesiunii cu baza informațională este interzisă|Ошибка разделенного доступа к|(?:Database|Infobase) shared access error|Eroarea? (?:a )?accesului separat la)/,
+		'UNAVAILABLE',
+		'1C is closed for other users right now, for example for an update or a backup. Try again when it is open.',
+	],
+	[
+		/сеанс (?:работы |был )?завершен администратором|session was (?:ended|closed) by the administrator|^Custom object is lost on server|^Sesiunea .*a fost (?:finalizată|încheiată) de (?:către )?administrator/i,
+		'UNAVAILABLE',
+		'An administrator ended the 1C session of this call. Try again shortly.',
+	],
+	[
+		/^(?:Информационная база не обнаружена|Infobase not found|Baza informațională n-a fost găsită)/,
+		'NOT_PUBLISHED',
+		'1C answered, but it cannot find the base of this publication. Ask your 1C partner to correct the path of the base in the publication.',
+	],
+];
+
+const ODATA_OFF_MESSAGE =
+	'1C answered, but OData is off at this address. Turn on the standard OData interface in the publication and restart the web server. If it is on, check that the address ends with the name of the publication.';
 const CANNOT_COMPARE_MESSAGE =
 	'1C cannot compare this field that way. For a text of unlimited length use Contains or Starts With. For a field that holds several types use cast() in a raw filter.';
 const CANNOT_SORT_MESSAGE =
@@ -290,6 +344,7 @@ function ownMessage(
 	body: string,
 	said: string,
 	kind: RequestKind,
+	isPlatform: boolean,
 ): string | undefined {
 	if (kind === 'hs') {
 		// A handler's own 4xx is not about OData; its body stays in oneCMessage.
@@ -300,6 +355,7 @@ function ownMessage(
 			: `The HTTP service answered ${status}.`;
 	}
 	if (code === 'UNEXPECTED_HTML') return ERROR_PAGE_MESSAGE;
+	if (code === 'NOT_PUBLISHED' && isPlatform) return ODATA_OFF_MESSAGE;
 	if (code !== 'BAD_QUERY') return undefined;
 	if (CANNOT_COMPARE.test(said)) return CANNOT_COMPARE_MESSAGE;
 	return CANNOT_SORT.test(said) ? CANNOT_SORT_MESSAGE : undefined;
@@ -319,22 +375,29 @@ export function mapHttpError(
 	const ownText = kind === 'hs' && !parsed.isOData && !parsed.isPlatform;
 	const oneCMessage = ownText ? messageOf(body) : parsed.oneCMessage;
 	const said = oneCMessage ?? '';
+	const failed = status === 500 && (ownText || parsed.oneCCode === '-1');
+	const refusal =
+		parsed.isPlatform || failed ? PLATFORM_REFUSALS.find(([words]) => words.test(said)) : undefined;
+	const locked = status === 500 && parsed.oneCCode === '-1' && LOCKED.test(said);
 	let code: OneCErrorCode;
 	let message: string | undefined;
-	if ((parsed.isPlatform || ownText) && EMPTY_PASSWORDS_ONLY.test(said)) {
+	if (refusal) {
+		[, code, message] = refusal;
+	} else if (parsed.isPlatform && status === 402) {
 		code = 'AUTH_FAILED';
-		message = EMPTY_PASSWORDS_ONLY_MESSAGE;
+		message = PASSWORD_EXPIRED;
 	} else if (parsed.isPlatform && !PLAIN_STATUSES.includes(status)) {
 		// Whatever else the platform refuses with, 1C is not serving now, so a read tries again.
-		code = SESSION_LIMIT.test(said) ? 'BUSY' : 'UNAVAILABLE';
-	} else if (ownText && status === 500 && SESSION_LIMIT.test(said)) {
-		// The same refusal in front of an HTTP service comes as plain text.
-		code = 'BUSY';
+		code = 'UNAVAILABLE';
+	} else if (locked) {
+		code = 'CONFLICT';
+		message = LOCKED_MESSAGE;
 	} else {
 		code = httpErrorCode(status, parsed, body, headers.location, kind, method);
-		message = ownMessage(code, status, body, said, kind);
+		message = ownMessage(code, status, body, said, kind, parsed.isPlatform === true);
 	}
 	const retryable =
+		locked ||
 		code === 'BUSY' ||
 		code === 'RATE_LIMITED' ||
 		(code === 'UNAVAILABLE' && !(status === 504 && isLongComputation(kind)));
@@ -373,7 +436,9 @@ export function mapNetworkError(err: unknown, kind: RequestKind): OneCError {
 	if (names.some((name) => typeof name === 'string' && SSRF_ERRORS.has(name))) {
 		return oneCError('BLOCKED_BY_N8N');
 	}
-	if (code !== undefined && RETRYABLE_UNREACHABLE.has(code)) {
+	// axios's words for a connection that broke inside the answer.
+	const cut = code === 'ERR_BAD_RESPONSE' && message === 'stream has been aborted';
+	if (cut || (code !== undefined && RETRYABLE_UNREACHABLE.has(code))) {
 		return oneCError('UNREACHABLE', { retryable: true });
 	}
 	if (code !== undefined && TLS_CODE.test(code)) return oneCError('TLS_ERROR');
