@@ -42,6 +42,7 @@ const NO_ROLE =
 	'The 1C user may not use the extension. Give the user the role "Access to the n8n service" (n8n_Доступ).';
 const SAFE_MODE =
 	'The extension runs in safe mode. An administrator can clear Safe mode for it in Configuration extensions.';
+const PARTLY = / Until then 1C may refuse /;
 const LOGGED = /(?:^| )Request [0-9a-f-]{36} in 1C's event log\.$/;
 
 // The tests write to the base and load the extension, so the base is rebuilt before and after (12 seconds each).
@@ -67,7 +68,7 @@ const headers = (user: string) => ({
 	Accept: 'application/json',
 });
 
-/** The last step of extension.sh: the role for reader, limited and bigorders, and Safe mode on or off. */
+/** The last step of extension.sh: the role for all five users, and Safe mode on or off. */
 async function setSafeMode(mode: 'safe' | 'unsafe'): Promise<void> {
 	const request = { method: 'POST', headers: headers('n8n'), body: mode };
 	assert.equal((await fetch(`${BASE}/hs/setup/extension`, request)).status, 204);
@@ -151,6 +152,12 @@ async function other(method: string, address: string, body?: IDataObject): Promi
 	const text = await response.text();
 	assert.ok(response.ok, `${method} ${address}: ${response.status} ${text}`);
 	return (text === '' ? {} : JSON.parse(text)) as IDataObject;
+}
+/** A call of the extension without the node, which may not know a new field yet. */
+async function extension(action: string, body: IDataObject, user = 'n8n') {
+	const request = { method: 'POST', headers: headers(user), body: JSON.stringify(body) };
+	const response = await fetch(`${BASE}/hs/n8n-polidataverse/v1/${action}`, request);
+	return { status: response.status, json: (await response.json()) as IDataObject };
 }
 const at = (set: string, key: unknown) => `${set}(guid'${String(key)}')`;
 
@@ -323,14 +330,15 @@ test(
 	{ ...T, timeout: 120_000 },
 	async () => {
 		install();
-		for (const user of ['reader', 'limited', 'bigorders']) {
+		// Also a user with full rights: the extension runs in the mode of old configurations, 8.3.11.
+		for (const user of ['reader', 'limited', 'bigorders', 'n8n']) {
 			assert.equal((await failure(run(query('ВЫБРАТЬ 1 КАК A'), { user }))).message, NO_ROLE, user);
 		}
 		const [{ extension }] = await run(CHECK, { user: 'reader' });
 		assert.equal((extension as IDataObject).reason, NO_ROLE);
 		assert.equal((await failure(poll({}, EVENTS, { user: 'reader' }))).message, NO_ROLE);
+		await setSafeMode('safe');
 		assert.equal((await failure(poll({}, EVENTS))).message, SAFE_MODE);
-		// Full rights include those of the extension.
 		assert.deepEqual(await run(query('ВЫБРАТЬ 1 КАК A')), [{ A: 1 }]);
 		await setSafeMode('unsafe');
 		assert.deepEqual(await run(query('ВЫБРАТЬ 1 КАК A'), { user: 'reader' }), [{ A: 1 }]);
@@ -343,12 +351,16 @@ test('Check Connection says what works in this base, and why the rest does not',
 	assert.deepEqual(rest, {
 		installed: true,
 		api: 1,
-		version: '1.0.0',
+		version: '1.1.0',
 		safeMode: false,
 		configuration: 'Торговля',
 		configurationVersion: '',
+		compatibilityMode: 'none',
 		library: null,
 		user: 'Интеграция',
+		userInList: null,
+		objects: { published: 21, readable: 21, writable: 21 },
+		distributed: { extensionsInExchange: false, usedInDistributed: false },
 	});
 	assert.match(String(time), /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/);
 	assert.match(String(platform), /^8\.3\.27\./);
@@ -367,6 +379,18 @@ test('Check Connection says what works in this base, and why the rest does not',
 	assert.equal(pdf.available, false);
 	assert.match(String(pdf.reason), /в учебной версии недоступны/);
 });
+
+test(
+	'Check Connection says what this user may read and change, and which right is missing',
+	T,
+	async () => {
+		const [{ extension: info }] = await run(CHECK, { user: 'limited' });
+		const { objects, capabilities } = info as IDataObject;
+		assert.deepEqual(objects, { published: 21, readable: 1, writable: 0 });
+		const { pdf } = capabilities as Record<string, IDataObject>;
+		assert.match(String(pdf.reason), /^The 1C user lacks the right Output \(Вывод\)/);
+	},
+);
 
 test('reports, print forms and files say what this base does not have', T, async () => {
 	assert.deepEqual(await run({ resource: 'report', operation: 'getMany' }), []);
@@ -687,6 +711,17 @@ test('Query shows each user only what the roles allow', T, async () => {
 	assert.deepEqual(await run(query(`ВЫБРАТЬ ${orders}`), { user: 'limited', ...TOOL }), [told]);
 });
 
+test(
+	'a link to an object that the user may not read is a missing right, not a wrong query',
+	T,
+	async () => {
+		const units = 'ВЫБРАТЬ Т.ЕдиницаИзмерения.Наименование КАК N ИЗ Справочник.Номенклатура КАК Т';
+		const { message, description } = await failure(run(query(units), { user: 'limited' }));
+		assert.match(message, /^The 1C user has no right to this data\./);
+		assert.match(String(description), /"Справочник\.ЕдиницыИзмерения"/);
+	},
+);
+
 test('the queue of the trigger is closed to users without full rights', T, async () => {
 	for (const table of ['n8n_Подписки', 'n8n_Очередь']) {
 		const read = query(`ВЫБРАТЬ Т.Подписка ИЗ РегистрСведений.${table} КАК Т`);
@@ -902,6 +937,27 @@ test('Save Several Together posts, posts again after a change, and unposts', T, 
 	assert.deepEqual(await change({ post: 'true', data: {} }), ['updated', true, 15]);
 	assert.deepEqual(await change({ post: false }), ['updated', false, 16]);
 });
+
+test(
+	'a change that expects another version of the record is refused and saves nothing',
+	T,
+	async () => {
+		const { Ref_Key: id, DataVersion: version } = await other('POST', CLIENTS, {
+			Description: 'V',
+		});
+		const change = (Description: string) => {
+			const item = { type: CLIENTS, id, mode: 'update', version, data: { Description } };
+			return extension('batch', { items: [item] });
+		};
+		assert.equal((await change('First')).status, 200);
+		const second = await change('Second');
+		const { code, retry, message } = second.json.error as IDataObject;
+		assert.deepEqual([second.status, code, retry], [409, 'conflict', undefined]);
+		assert.match(String(message), /^Record 1 .*: The record changed in 1C since /);
+		const [client] = await run(record('get', CLIENTS, { key: id }));
+		assert.equal(client.Description, 'First');
+	},
+);
 
 test("Save Several Together refuses what 1C cannot keep, with the field's name", T, async () => {
 	const before = await snapshot();
@@ -1174,12 +1230,8 @@ test('events that n8n did not confirm come again; confirmed ones leave the queue
 	assert.equal(items.length, 1);
 	// n8n stopped before it stored the state of that poll.
 	assert.deepEqual(await poll({ ...state, received: [] }, EVENTS), items);
-	const text =
-		'ВЫБРАТЬ КОЛИЧЕСТВО(*) КАК N ИЗ РегистрСведений.n8n_Очередь КАК Т ГДЕ Т.Подписка = &S';
-	const queue = query(text, [{ name: 'S', value: state.subscription }]);
-	assert.deepEqual(await run(queue), [{ N: 1 }]);
 	assert.deepEqual(await poll(state, EVENTS), []);
-	assert.deepEqual(await run(queue), [{ N: 0 }]);
+	assert.deepEqual(await poll({ ...state, received: [] }, EVENTS), []);
 });
 
 test('a save that 1C takes back leaves no event', T, async () => {
@@ -1344,7 +1396,9 @@ test(
 		const [{ extension }] = await run(CHECK);
 		const { safeMode, capabilities } = extension as IDataObject;
 		const { query: queries, batch, events: queue } = capabilities as IDataObject;
-		assert.deepEqual([safeMode, queries, batch], [true, { available: true }, { available: true }]);
+		assert.deepEqual([safeMode, queries], [true, { available: true }]);
+		assert.equal((batch as IDataObject).available, true);
+		assert.match(String((batch as IDataObject).reason), PARTLY);
 		assert.deepEqual(queue, { available: false, reason: SAFE_MODE });
 
 		// The handlers of the extension run with every save, so they must not stop one.
@@ -1673,7 +1727,7 @@ test('1C refuses a trigger beyond the hundredth, and the others go on', T, async
 			refused = error;
 		});
 	}
-	assert.match(String(refused?.message), /^1C already serves 100 event triggers\./);
+	assert.match(String(refused?.message), /^1C already serves 100 event triggers, /);
 	await other('POST', CLIENTS, { Description: 'With a hundred triggers' });
 	assert.deepEqual(events(await poll(state, EVENTS)), ['saved new']);
 });
