@@ -139,6 +139,11 @@ function xmlText(xml: string, tag: keyof typeof XML_TAGS): string | undefined {
 	return text?.replace(/&(lt|gt|amp|quot|apos);/g, (_entity, name: string) => XML_ENTITIES[name]);
 }
 
+/** A text of the platform that ends in a colon only repeats the request; the reason is one level deeper. */
+function platformText(outer: unknown, inner: unknown): string | undefined {
+	return messageOf(textOf(outer)?.trimEnd().endsWith(':') ? (inner ?? outer) : outer);
+}
+
 /** `isPlatform`: the 1C platform refused the request before OData ran, with its own `exception` body. */
 export function parseODataError(text: string | undefined): {
 	oneCCode?: string;
@@ -155,17 +160,17 @@ export function parseODataError(text: string | undefined): {
 	}
 	if (json?.['#exception'] !== undefined) {
 		const exception = asRecord(json.exception);
-		const outer = textOf(exception?.descr);
-		// A text that ends in a colon only repeats the request; the reason is one level deeper.
-		const reason = outer?.trimEnd().endsWith(':') ? asRecord(exception?.inner)?.descr : undefined;
-		return { oneCMessage: messageOf(reason ?? outer), isOData: false, isPlatform: true };
+		const oneCMessage = platformText(exception?.descr, asRecord(exception?.inner)?.descr);
+		return { oneCMessage, isOData: false, isPlatform: true };
 	}
 	const root = /<(?:[\w.-]+:)?(error|exception)[\s/>]/.exec(text);
 	if (!root) return { isOData: false };
 	const xml = text.slice(root.index);
-	// 1C sends this form when the request has no Accept header.
+	// 1C sends this form when the request has no Accept header or no User-Agent.
 	if (root[1] === 'exception') {
-		return { oneCMessage: messageOf(xmlText(xml, 'descr')), isOData: false, isPlatform: true };
+		const inner = xml.slice(xml.search(/<(?:[\w.-]+:)?inner[\s>]/));
+		const oneCMessage = platformText(xmlText(xml, 'descr'), xmlText(inner, 'descr'));
+		return { oneCMessage, isOData: false, isPlatform: true };
 	}
 	return {
 		oneCCode: codeOf(xmlText(xml, 'code')),

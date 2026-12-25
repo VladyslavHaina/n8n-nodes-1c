@@ -96,6 +96,14 @@ test('parseODataError reads the exception body of the 1C platform, in JSON and i
 		isOData: false,
 		isPlatform: true,
 	});
+	// Where the outer text only repeats the request, the reason is in the inner one.
+	const nested =
+		'<exception xmlns="http://v8.1c.ru/8.2/virtual-resource-system" reason="403"><descr xmlns="http://v8.1c.ru/8.1/data/core">HTTP: Forbidden\nОшибка при выполнении запроса GET к ресурсу /odata/standard.odata/$metadata:</descr>' +
+		'<inner xmlns="http://v8.1c.ru/8.1/data/core"><descr>Начало сеанса с информационной базой запрещено.\nОбновление</descr><inner reason="1"><descr>Обновление</descr></inner></inner></exception>';
+	assert.equal(
+		parseODataError(nested).oneCMessage,
+		'Начало сеанса с информационной базой запрещено. Обновление',
+	);
 	// A service's own JSON with an "exception" key is not the platform's.
 	assert.deepEqual(parseODataError('{"exception":{"descr":"x"}}'), { isOData: false });
 });
