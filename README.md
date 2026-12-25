@@ -484,7 +484,8 @@ What only version 2 does:
   second; latest values and turnovers include theirs. A date without a time means the whole day: Get Balance and
   Get Latest Values answer as of its end, Get First Values from its start, Start Period begins at 00:00:00 and End
   Period ends at 23:59:59. `{{ $today }}`, the exact first moment of a day, means that day too, also when the
-  workflow and 1C have different time zones.
+  workflow and 1C have different time zones. So does the last moment, such as `{{ $today.endOf('month') }}`. For
+  periods with hours, give the workflow the time zone of 1C.
 - **Balances, turnovers and slices** return at most Limit rows unless Return All is on. Return All keeps up to
   100,000 rows; above that, the node asks for a condition. When Limit cuts rows, the last item has
   `truncated: true`. 1C computes the whole table before the node cuts it, so narrow it with Conditions.
@@ -657,8 +658,9 @@ deactivated; importing a 128 MiB file needs about 0.5 to 1 GB of RAM.
   they come again. By default changes made with the 1C user of the credential are left out, so that a workflow does
   not start itself. The trigger shows only records that this 1C user may read; of a deleted record it always shows
   the key, the time and the user who deleted it.
-- **Comparing Records:** the first poll remembers what exists. A poll hands over at most 100 records; the next one goes
-  on with the rest.
+- **Comparing Records:** the first poll remembers what exists. A poll hands over at most 100 records, and the
+  next one the rest. Poll often enough that fewer than 100 records change in between: records that keep changing can
+  otherwise hold up the others.
 
 The rest of this section is about **Document Dates**.
 

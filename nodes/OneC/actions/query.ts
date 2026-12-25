@@ -25,7 +25,7 @@ function valueFor(ctx: ActionContext, type: string, value: unknown, like: boolea
 			// So would its wildcards.
 			if (ctx.toolMode && like && /[%_[]/.test(textOf(value))) {
 				throw invalid(
-					'The value may not have %, _ or [ in it. Those of a pattern belong in the query: ПОДОБНО "%" + &Name + "%".',
+					'The value may not have %, _ or [ in it. Leave them out. Those of a pattern belong in the query: ПОДОБНО "%" + &Name + "%".',
 				);
 			}
 			return String(value ?? '');

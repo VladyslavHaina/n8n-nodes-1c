@@ -145,18 +145,20 @@ export function localTime(value: unknown, timeZone: string): unknown {
 	return Number.isNaN(at.getTime()) ? text : nowLocal(timeZone, at);
 }
 
-const MIDNIGHT = /^(\d{4}-\d{2}-\d{2})T00:00(?::00(?:\.0+)?)?(?:Z|[+-]\d{2}:?\d{2})$/;
+// The first and the last moment of a day, as {{ $today }} and Luxon's endOf('month') give them.
+const DAY_START = /^(\d{4}-\d{2}-\d{2})T00:00(?::00(?:\.0+)?)?(?:Z|[+-]\d{2}:?\d{2})$/;
+const DAY_END = /^(\d{4}-\d{2}-\d{2}T23:59:59)\.999(?:Z|[+-]\d{2}:?\d{2})$/;
 
 /**
- * One bound of a period as 1C's local time. {{ $today }} is the exact first moment of a day in the zone of the
- * workflow, which can differ from 1C's. As a bound it means that day, as the typed date does, or a period that ends
- * today would leave today out.
+ * One bound of a period as 1C's local time. The first or last moment of a day is one in the zone of the workflow,
+ * which can differ from 1C's, and means that day. A first moment stays without a time, as a typed date, or a period
+ * that ends on {{ $today }} would leave today out.
  */
 export function periodTime(value: unknown, timeZone: string): unknown {
 	const text = dateText(value);
 	const local = localTime(text, timeZone);
 	if (typeof text !== 'string' || typeof local !== 'string' || local === text) return local;
-	const own = MIDNIGHT.exec(text.trim());
+	const own = DAY_START.exec(text.trim()) ?? DAY_END.exec(text.trim());
 	if (own) return own[1];
 	return new Date(text.trim()).getTime() % 1000 === 0 ? local.replace(/T00:00:00$/, '') : local;
 }
