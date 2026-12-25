@@ -21,7 +21,8 @@ const CLIENTS = 'Catalog_Контрагенты';
 const ORDERS = 'Document_ЗаказКлиента';
 const STOCK = 'AccumulationRegister_ТоварыНаСкладах_RecordType';
 const DATE = '2026-11-24T10:15:00';
-const NOT_POSTED = /The document is saved in 1C but not posted\.$/;
+const NOT_POSTED = /The document is saved in 1C but not posted\./;
+const UNKNOWN = 'It is not known whether 1C did this. Running it again is safe.';
 const UNPOSTED = /is now unposted/;
 
 async function start(t: TestContext, options: MockODataOptions = {}): Promise<MockOData> {
@@ -88,9 +89,12 @@ function fails(code: string, message?: RegExp) {
 	};
 }
 
-/** Requests other than $metadata. */
+// This 1C has no extension, and answers the question for it with 404.
+const NOT_DATA = /\$metadata|\/hs\//;
+
+/** Requests to OData other than $metadata. */
 function dataLog(mock: MockOData): RequestLog[] {
-	return mock.log.filter((entry) => !entry.path.endsWith('$metadata'));
+	return mock.log.filter((entry) => !NOT_DATA.test(entry.path));
 }
 
 function writes(mock: MockOData): RequestLog[] {
@@ -122,7 +126,7 @@ function stored(mock: MockOData, set: string, key: unknown): IDataObject {
 
 type Answer = { status: number; body?: unknown } | Error;
 
-/** Lets `answer` reply in place of 1C to the request number n (from 1), without $metadata. */
+/** Lets `answer` reply in place of 1C to the request number n (from 1) of dataLog. */
 function intercept(
 	fn: FakeExecuteContext,
 	answer: (n: number, method: string, url: string) => Answer | undefined,
@@ -131,7 +135,7 @@ function intercept(
 	let n = 0;
 	fn.helpers.httpRequestWithAuthentication = (async (...args: Parameters<typeof send>) => {
 		const url = decodeURIComponent(String(args[1].url));
-		const reply = url.includes('$metadata') ? undefined : answer(++n, args[1].method ?? 'GET', url);
+		const reply = NOT_DATA.test(url) ? undefined : answer(++n, args[1].method ?? 'GET', url);
 		if (reply instanceof Error) throw reply;
 		if (reply === undefined) return (await send.apply(fn, args)) as unknown;
 		const text = typeof reply.body === 'string' ? reply.body : JSON.stringify(reply.body ?? '');
@@ -760,6 +764,73 @@ test('a posting that lost its answer is not reported as "not posted"', T, async 
 	assert.doesNotMatch(message, NOT_POSTED);
 });
 
+const broken = (message: string, code: string) => {
+	return new AxiosError(message, code, { method: 'POST', url: '', headers: {} });
+};
+
+test('a write whose answer is lost says so, and that a second run is safe', T, async (t) => {
+	const change = { entitySet: CLIENTS, key: IDS.alfaTrade, ...json({ Description: 'Alfa' }) };
+	const draft = { entitySet: ORDERS, key: IDS.orderDraft };
+	const cases: Array<[string, IDataObject]> = [
+		['update', change],
+		['setDeletionMark', { ...change, mark: true }],
+		['post', draft],
+		['unpost', { entitySet: ORDERS, key: IDS.orderPosted }],
+	];
+	const answers: Array<[Answer, string]> = [
+		[broken('socket hang up', 'ECONNRESET'), 'The connection to 1C broke.'],
+		[broken('timeout of 60000ms exceeded', 'ECONNABORTED'), MESSAGES.TIMEOUT],
+		[{ status: 504, body: '<html>Gateway</html>' }, MESSAGES.UNAVAILABLE],
+	];
+	const mock = await start(t);
+	for (const [operation, parameters] of cases) {
+		for (const [answer, reason] of answers) {
+			const { ctx, fn } = context(mock, { parameters });
+			intercept(fn, (_n, method) => (method === 'GET' ? undefined : answer));
+			await assert.rejects(runRecord(ctx, operation), (err: unknown) => {
+				assert.ok(err instanceof OneCError);
+				assert.equal(err.message, `${reason} ${UNKNOWN}`, operation);
+				return true;
+			});
+		}
+	}
+	// Before the write nothing can have changed, so the error is the usual one.
+	const { ctx, fn } = context(mock, { parameters: change });
+	intercept(fn, () => broken('no route', 'EHOSTUNREACH'));
+	await assert.rejects(runRecord(ctx, 'update'), (err: unknown) => {
+		assert.equal((err as OneCError).message, MESSAGES.UNREACHABLE);
+		return true;
+	});
+});
+
+test('Create finds its record after a proxy gave up, or says that it is unknown', T, async (t) => {
+	const mock = await start(t);
+	for (const saved of [true, false]) {
+		const parameters = {
+			entitySet: CLIENTS,
+			idempotencyKey: `gateway-${saved}`,
+			...json({ Description: 'Gateway SRL' }),
+		};
+		const { ctx, fn } = context(mock, { parameters });
+		const send = fn.helpers.httpRequestWithAuthentication;
+		fn.helpers.httpRequestWithAuthentication = (async (...args: Parameters<typeof send>) => {
+			if (args[1].method !== 'POST') return (await send.apply(fn, args)) as unknown;
+			if (saved) await send.apply(fn, args);
+			return { statusCode: 504, headers: {}, body: Buffer.from('Gateway Timeout') };
+		}) as typeof send;
+		if (saved) {
+			const [{ json: client }] = await runRecord(ctx, 'create');
+			assert.deepEqual([client.Description, client._replayed], ['Gateway SRL', true]);
+		} else {
+			const { UNAVAILABLE } = MESSAGES;
+			await assert.rejects(runRecord(ctx, 'create'), (err: unknown) => {
+				assert.equal((err as OneCError).message, `${UNAVAILABLE} ${UNKNOWN}`);
+				return true;
+			});
+		}
+	}
+});
+
 // ---- Update with Post Again ----
 
 const POSTED = { entitySet: ORDERS, key: IDS.orderPosted };
@@ -909,7 +980,7 @@ test(
 			});
 			assert.deepEqual(result, {
 				code: 'UNREACHABLE',
-				message: MESSAGES.UNREACHABLE,
+				message: `The connection to 1C broke. ${UNKNOWN}`,
 				state: [true, comment],
 			});
 		}
@@ -923,7 +994,10 @@ test(
 		const mock = await start(t);
 		// Step 3 is Unpost: the node hears nothing, and 1C still shows the document as posted.
 		const result = await repost(mock, (n) => (n === 3 ? { status: 503, body: '' } : undefined));
-		assert.match(result.message, /may now be unposted/);
+		assert.equal(
+			result.message,
+			`${MESSAGES.UNAVAILABLE} It is not known whether 1C did this. The document may now be unposted in 1C. Check it. Post it yourself before you run this again.`,
+		);
 	},
 );
 
@@ -932,6 +1006,8 @@ test('when 1C refuses to post again, the error says that the change is saved', T
 		const mock = await start(t);
 		const result = await repost(mock, (n) => (n === step ? REFUSAL : undefined));
 		assert.match(result.message, NOT_POSTED);
+		// A second run would find the document unposted and leave it so.
+		assert.match(result.message, /Post it yourself before you run this again\.$/);
 		assert.deepEqual(result.state, [false, 'nou'], `step ${step}`);
 	}
 	// The same from 1C itself: more goods than the warehouse has.

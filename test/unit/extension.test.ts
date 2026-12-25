@@ -139,6 +139,7 @@ const client = (sourceId: unknown, extra: IDataObject = {}) => ({
 	...extra,
 });
 const CHECK = { resource: 'metadata', operation: 'checkConnection' };
+const UNKNOWN = 'It is not known whether 1C did this.';
 
 // ---- Query ----
 
@@ -1419,7 +1420,10 @@ test('1C that does not answer in time is a time-out, asked once', T, async (t) =
 		const timeout = slow ? 100 : options.timeout;
 		return await send.call(this, name, { ...options, timeout } as IHttpRequestOptions);
 	} as typeof send;
-	assert.equal((await failure(execute(fn))).message, MESSAGES.TIMEOUT);
+	assert.equal(
+		(await failure(execute(fn))).message,
+		`${MESSAGES.TIMEOUT} ${UNKNOWN} Running it again is safe.`,
+	);
 	assert.equal(mock.log.length, 1);
 });
 

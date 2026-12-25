@@ -82,6 +82,7 @@ const NO_ANSWER = new Set<OneCErrorCode>(['TIMEOUT', 'UNREACHABLE', 'UNAVAILABLE
 const MAYBE_WRITTEN = new Set<OneCErrorCode>([
 	'TIMEOUT',
 	'UNREACHABLE',
+	'UNAVAILABLE',
 	'RESPONSE_TOO_LARGE',
 	'UNEXPECTED_HTML',
 	'BAD_RESPONSE',
@@ -94,6 +95,21 @@ const MAX_KEY_LENGTH = 200;
 // One transaction holds locks in 1C for all its records.
 const MAX_TOGETHER = 200;
 const MAX_NAMES = 30;
+const SAFE = 'Running it again is safe.';
+// A second run finds an unposted document and leaves it so.
+const POST_FIRST = 'Post it yourself before you run this again.';
+
+/** 1C may have done a write whose answer was lost, so the error must not read as if nothing had happened. */
+export function unanswered(error: unknown, again = SAFE): never {
+	if (error instanceof OneCError) {
+		const broken = error.code === 'UNREACHABLE';
+		if (broken || error.code === 'TIMEOUT' || [502, 503, 504].includes(error.httpStatus ?? 0)) {
+			const reason = broken ? 'The connection to 1C broke.' : error.message;
+			error.message = `${reason} It is not known whether 1C did this. ${again}`;
+		}
+	}
+	throw error;
+}
 
 function asRow(value: unknown): Row {
 	if (!isRow(value)) throw oneCError('BAD_RESPONSE');
@@ -530,7 +546,7 @@ async function createOnce(
 		sent.error instanceof OneCError && MAYBE_WRITTEN.has(sent.error.code)
 			? await findRow(ctx, keyPath(t.set, key)).catch(() => undefined)
 			: undefined;
-	if (recovered === undefined) throw sent.error;
+	if (recovered === undefined) return unanswered(sent.error);
 	return { ...written(ctx, t, key, data, recovered), _replayed: true };
 }
 
@@ -577,7 +593,7 @@ async function update(ctx: ActionContext): Promise<INodeExecutionData[]> {
 			body: data,
 			kind: 'data',
 			ifMatch: typeof version === 'string' ? version : undefined,
-		});
+		}).catch(unanswered);
 	};
 	const response = await change().catch(async (error: unknown) => {
 		// The change did not go in, so the document goes back to posted, as it was.
@@ -589,18 +605,29 @@ async function update(ctx: ActionContext): Promise<INodeExecutionData[]> {
 					_changed !== false || !(error instanceof OneCError && NO_ANSWER.has(error.code)),
 				() => false,
 			));
-		if (!restored && error instanceof OneCError) {
-			error.message = `${error.message} The document may now be unposted in 1C. Check it, and post it again.`;
-		}
-		throw error;
+		if (restored) throw error;
+		return halfDone(error, `The document may now be unposted in 1C. Check it. ${POST_FIRST}`);
 	});
 	const json = written(ctx, t, key, data, response.json);
-	if (repost) return [{ json: { ...json, ...(await postSaved(ctx, t, key)) } }];
+	if (repost) {
+		const posted = await postSaved(ctx, t, key).catch((error: unknown) =>
+			halfDone(error, POST_FIRST),
+		);
+		return [{ json: { ...json, ...posted } }];
+	}
 	if (again && t.kind === 'document') {
 		const warnings = Array.isArray(json._warnings) ? json._warnings : [];
 		json._warnings = [...warnings, 'The document was not posted before, so it was not posted now.'];
 	}
 	return [{ json }];
+}
+
+/** Post Again broke off between two steps, and a second run does not put that right by itself. */
+function halfDone(error: unknown, state: string): never {
+	if (error instanceof OneCError) {
+		error.message = `${error.message.replace(` ${SAFE}`, '')} ${state}`;
+	}
+	throw error;
 }
 
 /** A yes/no value, also when an expression gives it as text. */
@@ -655,7 +682,7 @@ async function saveTogether(ctx: ActionContext): Promise<INodeExecutionData[]> {
 	}
 	const answer = await extensionRequest(ctx.client, 'POST', 'batch', {
 		body: { dryRun: checkOnly, items },
-	});
+	}).catch(unanswered);
 	const { items: saved, messages } = answer;
 	if (!Array.isArray(saved) || saved.length !== records.length || !saved.every(isRow)) {
 		throw oneCError('BAD_RESPONSE');
@@ -686,7 +713,12 @@ async function setDeletionMark(ctx: ActionContext): Promise<INodeExecutionData[]
 		return [{ json: { ...output(current, t, ctx.toolMode), _changed: false } }];
 	}
 	const body = { DeletionMark: mark };
-	const response = await odataRequest(ctx.client, { method: 'PATCH', path, body, kind: 'data' });
+	const response = await odataRequest(ctx.client, {
+		method: 'PATCH',
+		path,
+		body,
+		kind: 'data',
+	}).catch(unanswered);
 	return [{ json: written(ctx, t, key, body, response.json) }];
 }
 
@@ -729,13 +761,14 @@ async function setPosted(
 	}
 	if (current.Posted === posting) return { ...output(current, t, ctx.toolMode), _changed: false };
 	const declared = found.fn.params.some((param) => param.name === 'PostingModeOperational');
-	await odataRequest(ctx.client, {
+	const after = await odataRequest(ctx.client, {
 		method: 'POST',
 		path: actionPath(t.set, key, action),
 		query: posting && declared ? [['PostingModeOperational', String(operational)]] : [],
 		kind: 'action',
-	});
-	const after = await readFields(ctx, t, path, fields);
+	})
+		.then(async () => await readFields(ctx, t, path, fields))
+		.catch(unanswered);
 	if (after.Posted !== posting) {
 		throw oneCError('REFUSED_BY_1C', {
 			message: posting ? '1C did not post the document.' : '1C did not unpost the document.',
