@@ -112,13 +112,19 @@ async function sample(client: ClientContext, model: ODataModel, set: string, eve
 }
 
 /** The same shape as a real event, so that a workflow built on the sample also fits what comes later. */
-async function extensionSample(client: ClientContext, model: ODataModel, set: string) {
+async function extensionSample(
+	client: ClientContext,
+	model: ODataModel,
+	set: string,
+	includeRecord: boolean,
+) {
 	const items = await sample(client, model, set, 'saved');
 	return items.map(({ json }) => {
 		const record: IDataObject = json;
 		return {
 			json: {
-				...record,
+				...(includeRecord ? record : { Ref_Key: record.Ref_Key }),
+				_object: set,
 				_event: record.Posted === true ? 'posted' : 'saved',
 				_isNew: true,
 				_time: record.Date ?? null,
@@ -209,7 +215,10 @@ export async function pollExtension(
 	if (!Array.isArray(sets) || sets.length === 0) throw invalid('Choose what to watch.');
 	const types = sets.map((set) => watched(model, set));
 	const events = chosen(fn, 'extensionEvents', ['created', 'posted']);
-	if (fn.getMode() === 'manual') return await extensionSample(client, model, types[0]);
+	const includeRecord = fn.getNodeParameter('includeRecord', true) === true;
+	if (fn.getMode() === 'manual') {
+		return await extensionSample(client, model, types[0], includeRecord);
+	}
 
 	const data = fn.getWorkflowStaticData('node');
 	const base = `${client.creds.origin}${client.creds.basePath}`;
@@ -230,11 +239,14 @@ export async function pollExtension(
 			'1C had dropped the subscription of this trigger, because nothing asked for its events for seven days. Changes made in 1C since then are not reported.',
 		);
 	}
+	// Events of an object that was taken off the list can still wait in the queue; they are only confirmed.
 	const wanted = answer.events.filter(
-		(event) => events.has(String(event.event)) || (event.isNew === true && events.has('created')),
+		(event) =>
+			types.includes(String(event.type)) &&
+			(events.has(String(event.event)) || (event.isNew === true && events.has('created'))),
 	);
 	const records = new Map<string, IDataObject>();
-	if (fn.getNodeParameter('includeRecord', true) === true) {
+	if (includeRecord) {
 		for (const type of types) {
 			const keys = wanted
 				.filter((event) => event.type === type && event.event !== 'deleted')

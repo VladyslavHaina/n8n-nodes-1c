@@ -47,6 +47,7 @@ import type {
 	FunctionArg,
 	ODataModel,
 	OneCCredentials,
+	OneCErrorCode,
 } from '../../shared/types';
 import type { Row } from './common';
 import {
@@ -228,7 +229,12 @@ async function getRecords(
 		const path = entityPath(register);
 		const { json } = await odataRequest(ctx.client, { method: 'GET', path, kind: 'data' });
 		const values = isRow(json) && Array.isArray(json.value) ? json.value.filter(isRow) : [];
-		return values.map(({ Value }) => ({ json: toJson(ctx, types)({ Value }) as IDataObject }));
+		return values.map((row) => {
+			const value = toJson(ctx, types)(row) as IDataObject;
+			// Its technical key, always 0.
+			delete value.SurrogateKey;
+			return { json: value };
+		});
 	}
 	const fields = chosenFields(ctx, types);
 	const filter = filterOf(ctx, types);
@@ -246,7 +252,9 @@ async function getRecords(
 async function rowOf(ctx: ActionContext, model: ODataModel, register: string) {
 	const type = entityTypeOf(model, register);
 	const types = typesOf(type.properties);
-	if (setKind(register) !== 'informationRegister' || type.keys.includes('Recorder')) {
+	// With a single kind of recorder 1C names the key Recorder_Key.
+	const recorded = type.keys.some((key) => key === 'Recorder' || key === 'Recorder_Key');
+	if (setKind(register) !== 'informationRegister' || recorded) {
 		throw invalid(
 			`${register} gets its rows from documents. Only an information register without a recorder can be written directly.`,
 		);
@@ -286,13 +294,20 @@ async function rowOf(ctx: ActionContext, model: ODataModel, register: string) {
 }
 
 const KEY_NOT_IN_ADDRESS =
-	'A key field of this row holds a character, such as /, that the web server of 1C does not accept in an address, so the node cannot change or delete the row. Do it in 1C.';
+	'The key of this row is too long, or holds a character such as /, for the web server of 1C to accept it in an address, so the node cannot change or delete the row. Do it in 1C.';
 
-/** IIS answers + ? and \\ in an address with its own 404 page, as if there were no OData. */
-function explainKey(error: unknown, path: string): unknown {
+/** The web server refused the address itself: IIS with its page 404 for + ? \\ and %, or 400 for one too long. */
+function isAddressRefused(error: unknown, path: string): boolean {
+	if (!(error instanceof OneCError)) return false;
 	const odd = /%(?:2B|3F|5C|25)/i.test(path);
-	const refused = error instanceof OneCError && error.code === 'NOT_PUBLISHED' && odd;
-	return refused ? invalid(KEY_NOT_IN_ADDRESS) : error;
+	return (
+		(error.code === 'NOT_PUBLISHED' && odd) ||
+		(error.code === 'UNEXPECTED_HTML' && error.httpStatus === 400)
+	);
+}
+
+function hasCode(error: unknown, code: OneCErrorCode): boolean {
+	return error instanceof OneCError && error.code === code;
 }
 
 async function saveRow(ctx: ActionContext, model: ODataModel, register: string) {
@@ -303,23 +318,21 @@ async function saveRow(ctx: ActionContext, model: ODataModel, register: string) 
 			path: entityPath(register),
 			body: row,
 			kind: 'data',
+		}).catch((error: unknown) => {
+			throw hasCode(error, 'ALREADY_EXISTS') ? invalid(KEY_NOT_IN_ADDRESS) : error;
 		});
-	const code = (error: unknown) => (error instanceof OneCError ? error.code : undefined);
-	const response =
-		path === undefined
-			? await add().catch((error: unknown) => {
-					throw code(error) === 'ALREADY_EXISTS' ? invalid(KEY_NOT_IN_ADDRESS) : error;
-				})
-			: await odataRequest(ctx.client, {
-					method: 'PATCH',
-					path,
-					body: row,
-					kind: 'data',
-				}).catch(async (error: unknown) => {
-					// 1C changes only a row that is there; a new one is sent to the register itself.
-					if (code(error) !== 'NOT_FOUND') throw explainKey(error, path);
-					return await add();
-				});
+	const change = async (address: string) =>
+		await odataRequest(ctx.client, {
+			method: 'PATCH',
+			path: address,
+			body: row,
+			kind: 'data',
+		}).catch(async (error: unknown) => {
+			// 1C changes only a row that is there; a new one is sent to the register itself.
+			if (hasCode(error, 'NOT_FOUND') || isAddressRefused(error, address)) return await add();
+			throw error;
+		});
+	const response = path === undefined ? await add() : await change(path);
 	const stored = isRow(response.json) ? response.json : row;
 	return [{ json: toJson(ctx, types)(stored) as IDataObject }];
 }
@@ -330,8 +343,8 @@ async function deleteRow(ctx: ActionContext, model: ODataModel, register: string
 	const deleted = await odataRequest(ctx.client, { method: 'DELETE', path, kind: 'data' }).then(
 		() => true,
 		(error: unknown) => {
-			if (error instanceof OneCError && error.code === 'NOT_FOUND') return false;
-			throw explainKey(error, path);
+			if (hasCode(error, 'NOT_FOUND')) return false;
+			throw isAddressRefused(error, path) ? invalid(KEY_NOT_IN_ADDRESS) : error;
 		},
 	);
 	return [{ json: { deleted } }];

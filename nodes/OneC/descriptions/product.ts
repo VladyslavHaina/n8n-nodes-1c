@@ -128,7 +128,7 @@ export const productProperties: INodeProperties[] = [
 		type: 'options',
 		typeOptions: {
 			loadOptionsMethod: 'getPriceTypes',
-			loadOptionsDependsOn: ['priceRegister', 'priceTypeDimension'],
+			loadOptionsDependsOn: ['priceRegister', 'priceTypeDimension', 'options.priceTypeDimension'],
 		},
 		default: '',
 		description:
@@ -150,7 +150,10 @@ export const productProperties: INodeProperties[] = [
 			displayName: 'Search Field Names or IDs',
 			name: 'searchFields',
 			type: 'multiOptions',
-			typeOptions: { loadOptionsMethod: 'getStringFields', loadOptionsDependsOn: ['itemsCatalog'] },
+			typeOptions: {
+				loadOptionsMethod: 'getStringFields',
+				loadOptionsDependsOn: ['itemsCatalog', 'options.itemsCatalog'],
+			},
 			default: ['Description', 'Артикул', 'Code'],
 			description:
 				'Text fields to search; fields the catalog lacks are skipped. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
@@ -213,7 +216,11 @@ export const productProperties: INodeProperties[] = [
 			type: 'multiOptions',
 			typeOptions: {
 				loadOptionsMethod: 'getWarehouses',
-				loadOptionsDependsOn: ['stockRegister', 'stockWarehouseDimension'],
+				loadOptionsDependsOn: [
+					'stockRegister',
+					'stockWarehouseDimension',
+					'options.stockWarehouseDimension',
+				],
 			},
 			default: [],
 			description:

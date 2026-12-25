@@ -18,7 +18,10 @@ const PARAMETER_NAME = /^[\p{L}_][\p{L}\p{N}_]{0,79}$/u;
 function valueFor(ctx: ActionContext, type: string, value: unknown): unknown {
 	switch (type) {
 		case 'text':
-			return typeof value === 'string' ? value : String(value ?? '');
+			if (typeof value === 'object' && value !== null) throw invalid('Expected text.');
+			// An empty text from an AI model would match everything in a condition such as ПОДОБНО.
+			if (ctx.toolMode && textOf(value) === '') throw invalid('A value is required.');
+			return String(value ?? '');
 		case 'number':
 			return Number(numberLiteral(value as number | string));
 		case 'boolean':

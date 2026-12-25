@@ -84,6 +84,10 @@ function explain(error: OneCError, toolMode: boolean): OneCError {
 				.join(' '),
 		});
 	}
+	// The general advice fits: fewer fields, a filter or a lower limit.
+	if (error.code === 'RESPONSE_TOO_LARGE') return oneCError('RESPONSE_TOO_LARGE');
+	if (toolMode && error.httpStatus === 404) return oneCError('NOT_PUBLISHED');
+	if (toolMode && error.httpStatus === 403) return oneCError('ACCESS_DENIED');
 	if (error.httpStatus === 404) return oneCError('CONFIGURATION', { message: NOT_INSTALLED });
 	if (error.httpStatus === 403) {
 		return oneCError('ACCESS_DENIED', { message: NO_ROLE, httpStatus: 403 });

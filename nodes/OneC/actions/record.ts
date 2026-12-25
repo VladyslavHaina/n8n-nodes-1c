@@ -10,6 +10,7 @@ import {
 	PUBLISH_HINT,
 } from '../../shared/odata/errors';
 import { andAll } from '../../shared/odata/filter';
+import { expectRecord } from '../../shared/odata/links';
 import { assertCleanText, booleanLiteral, EMPTY_DATE, nowLocal } from '../../shared/odata/literals';
 import type { SetKind } from '../../shared/odata/metadata';
 import {
@@ -85,6 +86,7 @@ const MAYBE_WRITTEN = new Set<OneCErrorCode>([
 	'REFUSED_BY_1C',
 	'SERVER_ERROR',
 ]);
+const POSTING_FIELDS = ['Posted', 'DeletionMark', 'DataVersion'];
 const MAX_KEY_LENGTH = 200;
 // One transaction holds locks in 1C for all its records.
 const MAX_TOGETHER = 200;
@@ -330,12 +332,15 @@ function givenData(ctx: ActionContext, t: Target): Row {
 		const rowFields = t.sections.get(name);
 		if (rowFields !== undefined) {
 			const rows = typeof value === 'string' ? parseJson(value) : value;
-			data[name] = auto ? withoutNames(rows, rowFields) : rows;
+			data[name] = withoutNames(rows, rowFields);
 			continue;
 		}
 		const field = fieldFor(t.fields, name);
 		if (auto && (field === undefined || !writable(t, field))) continue;
 		data[name] = value;
+	}
+	if (auto && Object.keys(data).length === 0) {
+		throw invalid(`The input item has no field of ${t.set}, so there is nothing to write.`);
 	}
 	return data;
 }
@@ -373,9 +378,11 @@ async function prepare(
 				refused.add(name);
 			}
 		} else if (Array.isArray(value)) {
-			for (const cell of value.flatMap((row) => (isRow(row) ? Object.keys(row) : []))) {
-				if (fieldIn(rowFields, cell) === undefined && cell !== 'Ref_Key') {
-					refused.add(`${name}.${cell}`);
+			for (const row of value.filter(isRow)) {
+				for (const cell of Object.keys(row)) {
+					const column = fieldIn(rowFields, cell);
+					const twice = column !== undefined && column !== cell && column in row;
+					if ((column === undefined && cell !== 'Ref_Key') || twice) refused.add(`${name}.${cell}`);
 				}
 			}
 		}
@@ -474,7 +481,7 @@ async function create(ctx: ActionContext): Promise<INodeExecutionData[]> {
 	// The simpler form looks links up by name, and a name may have changed since the record was created.
 	const known = isSimple(ctx) ? await findRow(ctx, path) : undefined;
 	const data = known ? {} : await newData(ctx, t);
-	const existing = known ?? (await findRow(ctx, path));
+	const existing = isSimple(ctx) ? known : await findRow(ctx, path);
 	const json = existing
 		? { ...output(existing, t, ctx.toolMode), _replayed: true }
 		: await createOnce(ctx, t, key, data);
@@ -516,13 +523,18 @@ async function createOnce(
 
 /** Posts a document this run has just saved. A failure must say that the document stays in 1C, unposted. */
 async function postSaved(ctx: ActionContext, t: Target, key: string): Promise<IDataObject> {
-	const { Posted, DataVersion } = await setPosted(ctx, t, key, true).catch((error: unknown) => {
+	const posted = await setPosted(ctx, t, key, true).catch(async (error: unknown) => {
+		// 1C may have posted it and only the answer was lost.
+		const path = keyPath(t.set, key);
+		const now = await readFields(ctx, t, path, POSTING_FIELDS).catch(() => undefined);
+		if (now?.Posted === true) return output(now, t, ctx.toolMode);
 		if (error instanceof OneCError) {
-			error.message = `${error.message} The document is saved in 1C but not posted.`;
+			const state = now ? 'but not posted.' : 'but may not be posted. Check it in 1C.';
+			error.message = `${error.message} The document is saved in 1C ${state}`;
 		}
 		throw error;
 	});
-	return DataVersion === undefined ? { Posted } : { Posted, DataVersion };
+	return { Posted: posted.Posted, DataVersion: posted.DataVersion };
 }
 
 async function update(ctx: ActionContext): Promise<INodeExecutionData[]> {
@@ -543,7 +555,9 @@ async function update(ctx: ActionContext): Promise<INodeExecutionData[]> {
 		});
 	}
 	const change = async () => {
-		const { DataVersion: version } = repost ? await setPosted(ctx, t, key, false) : current;
+		const { DataVersion: version } = repost
+			? await setPosted(ctx, t, key, false, { version: current.DataVersion })
+			: current;
 		return await odataRequest(ctx.client, {
 			method: 'PATCH',
 			path,
@@ -561,7 +575,7 @@ async function update(ctx: ActionContext): Promise<INodeExecutionData[]> {
 				() => false,
 			));
 		if (!restored && error instanceof OneCError) {
-			error.message = `${error.message} The document is now unposted in 1C. Post it again.`;
+			error.message = `${error.message} The document may now be unposted in 1C. Check it, and post it again.`;
 		}
 		throw error;
 	});
@@ -572,6 +586,11 @@ async function update(ctx: ActionContext): Promise<INodeExecutionData[]> {
 		json._warnings = [...warnings, 'The document was not posted before, so it was not posted now.'];
 	}
 	return [{ json }];
+}
+
+/** A yes/no value, also when an expression gives it as text. */
+function yes(value: unknown): boolean {
+	return booleanLiteral(value as boolean | string) === 'true';
 }
 
 /** Saves the records of one item in one 1C transaction, through the extension. */
@@ -586,7 +605,8 @@ async function saveTogether(ctx: ActionContext): Promise<INodeExecutionData[]> {
 	if (records.length > MAX_TOGETHER) {
 		throw invalid(`One transaction takes at most ${MAX_TOGETHER} records.`);
 	}
-	const checkOnly = param(ctx, 'checkOnly', false) === true;
+	const checkOnly = yes(param(ctx, 'checkOnly', false));
+	const checkRequired = yes(param(ctx, 'checkRequired', true));
 	const items: Row[] = [];
 	for (const [index, record] of records.entries()) {
 		const place = `Record ${index + 1}`;
@@ -594,18 +614,23 @@ async function saveTogether(ctx: ActionContext): Promise<INodeExecutionData[]> {
 		const data = record.data ?? {};
 		if (!isRow(data)) throw invalid(`${place}: data must be an object with field values.`);
 		const { Ref_Key: key, sourceId, post } = record;
-		if ((key === undefined) === (sourceId === undefined)) {
+		const named =
+			typeof sourceId === 'string' ? sourceId.trim() !== '' : typeof sourceId === 'number';
+		if (named === (key !== undefined)) {
 			throw invalid(
-				`${place}: give either sourceId, to create the record once, or Ref_Key, to change an existing one.`,
+				`${place}: give either sourceId, a text or a number, to create the record once, or Ref_Key, to change an existing one.`,
 			);
 		}
+		const id = named ? uuidFromKey(`${t.set}\n${sourceKey(String(sourceId))}`) : guidOf(key);
+		// A later record of the list may link to this one before 1C has it.
+		if (named) expectRecord(ctx, id);
 		items.push({
 			type: t.set,
-			mode: key === undefined ? 'create' : 'update',
-			id: key === undefined ? uuidFromKey(`${t.set}\n${sourceKey(String(sourceId))}`) : guidOf(key),
-			data: await prepare(ctx, t, data),
-			...(typeof post === 'boolean' ? { post } : {}),
-			checkRequired: param(ctx, 'checkRequired', true) !== false,
+			mode: named ? 'create' : 'update',
+			id,
+			data: await prepare(ctx, t, data, true),
+			...(post === undefined ? {} : { post: yes(post) }),
+			checkRequired,
 		});
 	}
 	const answer = await extensionRequest(ctx.client, 'POST', 'batch', {
@@ -655,7 +680,7 @@ async function postOrUnpost(ctx: ActionContext, posting: boolean): Promise<INode
 		? booleanLiteral(param(ctx, 'operational', false) as boolean | string)
 		: undefined;
 	const t = await target(ctx);
-	return [{ json: await setPosted(ctx, t, key, posting, operational === 'true') }];
+	return [{ json: await setPosted(ctx, t, key, posting, { operational: operational === 'true' }) }];
 }
 
 async function setPosted(
@@ -663,7 +688,7 @@ async function setPosted(
 	t: Target,
 	key: string,
 	posting: boolean,
-	operational = false,
+	{ operational = false, version }: { operational?: boolean; version?: unknown } = {},
 ): Promise<IDataObject> {
 	if (t.kind !== 'document') throw notDocument(t.set);
 	const action = posting ? 'Post' : 'Unpost';
@@ -674,7 +699,9 @@ async function setPosted(
 		});
 	}
 	const path = keyPath(t.set, key);
-	const current = await readFields(ctx, t, path, ['Posted', 'DeletionMark']);
+	const fields = isSimple(ctx) ? POSTING_FIELDS : ['Posted', 'DeletionMark'];
+	const current = await readFields(ctx, t, path, fields);
+	if (version !== undefined && current.DataVersion !== version) throw oneCError('CONFLICT');
 	if (posting && current.DeletionMark === true) {
 		throw oneCError('CONFIGURATION', {
 			message: 'The document is marked for deletion. Clear the mark before posting it.',
@@ -688,7 +715,6 @@ async function setPosted(
 		query: posting && declared ? [['PostingModeOperational', String(operational)]] : [],
 		kind: 'action',
 	});
-	const fields = ['Posted', 'DeletionMark', ...(isSimple(ctx) ? ['DataVersion'] : [])];
 	const after = await readFields(ctx, t, path, fields);
 	if (after.Posted !== posting) {
 		throw oneCError('REFUSED_BY_1C', {

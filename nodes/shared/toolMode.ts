@@ -106,7 +106,7 @@ const PRIVATE = [
 	// Only the fiscal code, in both word orders: a fiscal receipt or cash register is ordinary shop data.
 	'ИНН TIN IDNP ФискальныйКод КодФискальный CodFiscal CodulFiscal FiscalCode',
 	'Банковск Bancar BankAccount IBAN',
-	'ФизическиеЛица ФизическихЛиц Individuals People Persons',
+	'ФизическиеЛица ФизическихЛиц ФизическоеЛицо ФизическогоЛица ФизЛиц Individuals People Persons',
 	'Фамили Отчеств Surname LastName Patronymic MiddleName',
 	'Себестоимост Наценк Закуп Achizit Purchase Марж Margin Markup Adaos Cost',
 	'Поставщик Furnizor Supplier Vendor Приобретени ЦеныНоменклатурыКонтрагентов',

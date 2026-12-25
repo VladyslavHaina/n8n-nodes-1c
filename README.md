@@ -1,11 +1,15 @@
 # @polidataverse/n8n-nodes-1c
 
 n8n nodes for 1C:Enterprise 8.3. Read catalogs, documents and registers. Answer "is this item in stock, and at what
-price?" from an AI chat bot. Create and post documents. Start a workflow when a new document appears. Receive the
+price?" from an AI chat bot. Create and post documents. Start a workflow when something changes in 1C. Receive the
 catalog, prices and stock that 1C sends to a website.
 
-Version 0.2.1: see `CHANGELOG.md`. MIT licence. Tested against a simulated 1C, in n8n 2.48.4,
-and against one real 1C: the free Training version of platform 8.3.27. See How it was tested for what that covers
+One node, two levels. With 1C's own OData interface alone it reads and writes records and registers. With a small
+free extension installed in 1C, the same node also runs queries and reports, makes PDF and Excel files of invoices,
+handles attached files, saves several records in one transaction, and reacts to every change.
+
+Version 0.3.0: see `CHANGELOG.md`. MIT licence. Tested against a simulated 1C, in n8n 2.48.4,
+and 3.8.2, and against one real 1C: the free Training version of platform 8.3.27. See How it was tested for what that covers
 and what it does not.
 
 ## Which path fits your base
@@ -21,13 +25,14 @@ and what it does not.
 
 | Node | What it does |
 |---|---|
-| 1C:Enterprise | **Record:** get, get many, search, create, update, set deletion mark, post, unpost. **Register:** get records, get latest values, get first values, get balance, get turnovers, get balance and turnovers. **Product:** check availability (stock and price). **Metadata:** list objects, describe an object. **HTTP Service:** call a custom `/hs/` service of the same publication. It also works as an AI agent tool, for reads only |
-| 1C:Enterprise Trigger | Polls one document type for new documents, or new and changed ones |
+| 1C:Enterprise | **Record:** get, get many, search, create, update, set deletion mark, post, unpost. **Register:** get records, latest values, first values, balance, turnovers, balance and turnovers; save or delete a row of a register that no document writes to. **Product:** check availability (stock and price). **Metadata:** check the connection, list objects, describe an object. **HTTP Service:** call a custom `/hs/` service of the same publication. It also works as an AI agent tool, for reads only |
+| 1C:Enterprise, with the 1C extension | **Query:** run. **Report:** get many, describe, run. **Print Form:** get many, print. **File:** get many, download, upload. **Record:** save several together |
+| 1C:Enterprise Trigger | Starts a workflow for new documents by their date; for new, changed and deleted records of one object; or, with the 1C extension, for every save, posting and deletion of many objects |
 | 1C:Enterprise Exchange Trigger | Receives CommerceML 2.x files from 1C's exchange with a website |
 
 | Credential | Holds |
 |---|---|
-| 1C:Enterprise OData API | Publication URL, 1C user and password, access (read only, or read and write), the virtual-table parameter style, an optional Cloudflare Access service token |
+| 1C:Enterprise OData API | Publication URL, 1C user and password, access (read only, or read and write), the time zone of the 1C server, the virtual-table parameter style, an optional Cloudflare Access service token |
 | 1C Exchange API | The user and password set in 1C's exchange settings |
 
 The nodes are listed under Finance & Accounting and Sales in n8n's node panel. As an AI agent's tool, the node is
@@ -37,9 +42,10 @@ under Other Tools.
 
 Tested on n8n 2.48.4 with Node.js 22. n8n 2.48.3 and later hold every published n8n security fix. Keep the Execute
 Command node excluded: one advisory on it has no fix. For an n8n that can be reached from the internet, our security
-research recommends the newest 2.48 patch (2.48.8 on 24 November 2026) or stable 2.49.5. Versions after 2.48.4 are
-untested with this package, so run the end-to-end test (see Development) on a new version before you move a client
-to it.
+research recommends the newest 2.48 patch (2.48.8 on 24 November 2026) or stable 2.49.5. The package was also
+tested on 3.8.2. Run the end-to-end test (see Development) on another version before you move a client to it.
+
+From version 3 on, n8n loads a package that it has not verified only with `N8N_UNVERIFIED_PACKAGES_ENABLED=true`.
 
 In n8n, open **Settings > Community Nodes**, choose **Install** and enter `@polidataverse/n8n-nodes-1c`. Once n8n has
 verified the package, it can also be added from the nodes panel, on n8n Cloud too. From the command line:
@@ -170,6 +176,59 @@ Traps on the 1C side:
 - **A proxy in front of 1C must pass the address as n8n sends it.** 1C does not read `+` as a space: with `+` in
   place of `%20` a filter fails and a sort loses its `desc` without an error. 1C 8.3.27 also answers 501 to a query
   parameter it does not know, so the proxy must add none.
+
+## The 1C extension
+
+The node works without it. A small free extension for 1C adds what 1C's OData interface cannot do. The source is in
+`extension/src`. The file to install is
+[`n8n_Polidataverse.cfe`](https://github.com/VladyslavHaina/n8n-nodes-1c/raw/main/extension/n8n_Polidataverse.cfe).
+
+| With the extension | Without it |
+|---|---|
+| **Query:** any data in 1C's query language, read only | Records and registers one object at a time |
+| **Report:** 1C's own reports as rows, cells, PDF or Excel | Not possible |
+| **Print Form:** invoices and other forms as PDF, Excel or cells, several documents in one file | Not possible |
+| **File:** list, download and attach files of a record | Not possible |
+| **Record > Save Several Together:** all records or none, with a check that saves nothing | One record at a time |
+| **Trigger, 1C Extension:** every save, posting and deletion of many objects, also of old documents | New documents by date, or a comparison of up to 20,000 records |
+
+**What it needs.** 1C:Enterprise 8.3.14 or later, any configuration. It changes none of the configuration's own
+objects. Print Form and File need the Standard Subsystems Library (BSP), in its Russian or international edition.
+A Basic licence allows no extensions.
+
+**Install it** (a 1C administrator, about ten minutes, first on a copy of the base):
+
+1. Make a backup.
+2. In 1C: All functions > Standard > Configuration extensions management (in many configurations also
+   Administration > Print forms, reports and data processors > Extensions). Add `n8n_Polidataverse.cfe`, then
+   restart 1C.
+3. Give the 1C user of n8n the role **Access to the n8n service** (`n8n_Доступ`). In a configuration with the
+   library, add the role to the user's access profile, or the library takes it away again. Do not give n8n a user
+   with full rights: the extension shows each user only what the user's other roles allow.
+4. Let the web publication serve extensions. In `default.vrd`:
+
+   ```xml
+   <httpServices publishByDefault="true" publishExtensionsByDefault="true"/>
+   ```
+
+   To open this service only, write
+   `<httpServices publishByDefault="false"><service name="n8n_API" rootUrl="n8n-polidataverse" enable="true"/></httpServices>`.
+   Then restart the web server. Publishing again from Designer rewrites the file.
+5. In n8n, run **Metadata > Check Connection**. It lists what works in this base, and why something does not.
+
+**Safe mode.** 1C runs a new extension in Safe mode.
+
+| | Safe mode on | Safe mode off |
+|---|---|---|
+| Queries, reports, print forms, Save Several Together, reading files | Yes | Yes |
+| Attaching files | Only when the 1C user has every right that the library needs for it | Yes |
+| The trigger by events | No | Yes |
+
+An administrator turns it off in the list of extensions. Do that only for the trigger or for attaching files.
+
+**How the trigger by events works.** 1C writes each change to a queue in the same transaction as the change, so none
+is lost, and n8n fetches and confirms them. A queue that nobody asks for seven days is deleted, and the trigger then
+says so in the log of n8n. On the test base the queue added less than one millisecond to a save.
 
 ## Security checklist
 
@@ -340,13 +399,36 @@ real model: try it with a test bot before you hand it to a client.
   the price-type dimension `ВидЦен`, and its warehouse dimension may be `СтруктурнаяЕдиница`. Accounting stock uses
   one subconto number for every stock account (211, 216, 217): check the item sits in the same one.
 
+## The two versions of the node
+
+A node added now has version 2: a short form, and the less used fields in a list named Options. Nothing was taken
+away. Workflows built before 0.3.0 keep version 1, with the form and the results they had. To move to version 2, add
+the node again.
+
+What only version 2 does:
+
+- **Names next to keys.** Each link comes with the name of its record: `Контрагент_Key` and `Контрагент_Name`, also in
+  table rows. Turn it off with the option Include Names of Linked Records. An older 1C that cannot give names sends
+  its records without them.
+- **Get reads the whole record,** with every table, unless you choose Fields. Lists come without tables; add the
+  option Include All Tables or Tabular Sections.
+- **Links by name.** In Create and Update a link takes the exact name or code of its record (`"Контрагент":
+  "Alfa-Trade SRL"`), the values of its fields (`"Номенклатура": {"Артикул": "AB-1"}`), its key, or the Idempotency
+  Key of a record this node created (`"Контрагент": {"sourceId": "shop-client-7"}`). Exactly one record must match;
+  records marked for deletion do not count.
+- **A form for the data.** Create and Update show the fields of the object. An empty field is not sent, so use JSON
+  to empty a field in 1C. Map Automatically takes the fields of the input that the object has.
+- **A document without a Date gets the time of now,** in the time zone of the credential.
+- **Post in one step:** the option Post the Document in Create, and Post Again in Update for a posted document.
+
 ## Reading records
 
 - **Table rows:** choose them under Tabular Sections on Get, Get Many or Search. Each row has the `Ref_Key` of its
   record. A tabular section cannot be read as an object of its own, and an AI tool gets no rows. The editor ends
   the label of such a list with "Names or IDs": Tabular Section Names or IDs, Field Names or IDs.
-- **A reference comes as its key,** such as `Контрагент_Key`. For the name, read the referenced record with a
-  second Get. 1C's `____Presentation` fields cannot be chosen.
+- **A reference comes as its key,** such as `Контрагент_Key`, and in version 2 also with its name. In version 1 and
+  as an AI tool, choose `Контрагент_Name` under Fields to get the name.
+- **A long list in parts:** the option Skip leaves out the first results. Return All stops at 100,000.
 - **Order:** without a Sort, 1C returned a catalog by name with its folders first, and documents by date, on the
   test bases. Search always has this order. Add a Sort when the order matters.
 - **Left out by default:** Get Many and Search leave out records marked for deletion, unless Include Marked for
@@ -365,9 +447,13 @@ real model: try it with a test bot before you hand it to a client.
 
 ## Registers
 
-- **Results carry keys, not names:** `Номенклатура_Key`, `Склад_Key`. Read the names from the catalog with Record >
-  Get Many and join them in a Code node. Turn on Include Marked for Deletion for that read: a register still has
-  rows for an item marked for deletion.
+- **Names:** version 2 adds `Номенклатура_Name` to `Номенклатура_Key`. In version 1 and as an AI tool, choose the
+  name under Fields.
+- **Save Row and Delete Row** write to an information register that no document writes to, such as currency rates or
+  barcodes. The row must have Period, if the register has one, and every dimension; 1C knows the row by them, so
+  Save Row changes a row that is there and adds one that is not. A key that holds a `/` can be added but not changed
+  or deleted: web servers refuse it in an address.
+- **Get Records** also reads document journals and constants.
 - **Totals are named after the resource.** Get Balance returns `<resource>Balance`, such as `ВНаличииBalance`. Get
   Turnovers returns `<resource>Turnover`, and for a register of balances also `<resource>Receipt` and
   `<resource>Expense`. Get Balance and Turnovers adds `<resource>OpeningBalance` and `<resource>ClosingBalance`.
@@ -408,7 +494,7 @@ real model: try it with a test bot before you hand it to a client.
   If 1C stores the record under a key of its own, the node warns in `_warnings`: on that base the Idempotency Key
   cannot prevent duplicates.
 - After "Delete marked objects" in 1C, a re-run with the same key creates the record again.
-- **A new document needs a Date** in Data, such as `2026-11-24T10:15:00`: the 1C server's time, with no time zone.
+- **A new document needs a Date** (version 1) in Data, such as `2026-11-24T10:15:00`: the 1C server's time, with no time zone.
   1C does not date a document itself, and the node refuses one without a date before it sends anything.
 - 1C may cut long text or round a number without an error. The node compares what 1C stored with what it sent, in
   the record and in each table row, and lists every difference in `_warnings`. A field name that 1C does not know
@@ -418,8 +504,9 @@ real model: try it with a test bot before you hand it to a client.
   fields and references in the workflow.
 - **Table rows:** in Data, a tabular section is a list of rows and replaces all rows of that section. The node
   numbers the rows itself.
-- **Posted documents:** Update refuses a posted document. Run Unpost, Update, then Post: nothing posts it again
-  for you, and 1C itself would change the document and leave its register movements as they were. Posted and
+- **Posted documents:** Update refuses a posted document. In version 2 the option Post Again unposts it, changes it
+  and posts it again; if a step fails, the node posts it as it was or says that it is unposted, so do not combine it
+  with Retry On Fail. Without the option run Unpost, Update, then Post. 1C itself would change the document and leave its register movements as they were. Posted and
   DeletionMark cannot be set in Data; use Post, Unpost and Set Deletion Mark. 1C would take `Posted: true` and
   mark the document as posted without posting it.
 - **A refused posting often has no reason.** Post fails with "1C refused the operation.", and the document stays
@@ -431,13 +518,17 @@ real model: try it with a test bot before you hand it to a client.
   `_changed: false`, and nothing is written.
 - **Expected Data Version is checked by the node,** just before it writes. 1C 8.3.27 ignores the `If-Match` header
   the node also sends, so two writers at the same moment can still overwrite each other.
-- **Nothing is deleted.** The node sends only GET, POST and PATCH to OData, never PUT or DELETE. 1C itself accepts
-  both from a user who has the right, and its DELETE removes a record at once, posted or not. Keep the right to
-  delete out of the integration user's role.
+- **No record is deleted.** The node sends DELETE only for a row of an information register, in Delete Row. 1C itself
+  accepts it for records too, from a user who has the right, and removes a record at once, posted or not. Keep the
+  right to delete out of the integration user's role.
 - Numbers given as text, in filters or in Data, may have at most 15 significant digits. Longer ones are refused
   instead of rounded.
 - Operational posting needs a document dated now and a configuration that allows it. 1C refuses it for a document
   dated days ago. Keep it off unless you need it.
+- **Save Several Together** (needs the extension) saves all its records or none, up to 200. Each record has `object`,
+  `data` and either `sourceId`, the same as the Idempotency Key, or `Ref_Key`. `post: true` posts a document. Check
+  Only lets 1C do all its checks and then takes everything back. 1C also checks the fields it marks as required,
+  which it does not do over OData.
 - Never build Raw Filter from untrusted input (webhooks, chat messages). Use filter rows, which quote values.
 
 ## HTTP Service
@@ -525,7 +616,28 @@ deactivated; importing a 128 MiB file needs about 0.5 to 1 GB of RAM.
 
 ## Polling trigger
 
-- Set the workflow time zone to the 1C server's, usually Europe/Chisinau. n8n's default is America/New_York.
+- **Watch By** chooses how the trigger finds changes:
+
+  | | Document Dates | Comparing Records | 1C Extension |
+  |---|---|---|---|
+  | Needs in 1C | Nothing | Nothing | The extension with Safe mode off |
+  | Watches | One document type | One catalog, document type or other object | Many documents and catalogs |
+  | Reports | New documents, changes while the date is recent | New, changed, deleted | Created, saved, posted, unposted, marked for deletion, deleted |
+  | Limit | See below | 20,000 records; each poll reads all their keys | None |
+  | Good for | Orders of a busy base | Clients, products, prices lists | Everything else |
+
+- **1C Extension:** each event comes once, with `_event`, `_isNew`, `_object`, `_time` and `_user`. A new order that is
+  posted at once is one event `posted` with `_isNew: true`; Created matches it too. The record is read when the event
+  arrives, so it shows the record as it is now. Events reach n8n at least once: if n8n stops in the middle of a poll,
+  they come again. By default changes made with the 1C user of the credential are left out, so that a workflow does
+  not start itself. The trigger shows only records that this 1C user may read.
+- **Comparing Records:** the first poll remembers what exists. A poll hands over at most 500 records; the next one goes
+  on with the rest.
+
+The rest of this section is about **Document Dates**.
+
+- Set 1C Time Zone in the credential, usually Europe/Chisinau, or the workflow time zone. n8n's default is
+  America/New_York.
 - n8n runs the trigger's first poll when the workflow is activated. That poll records what exists and emits nothing.
 - A manual run (Execute workflow) is different: it returns the five newest documents that already exist, as new.
 - An item has Ref_Key, DataVersion, Number, Date, Posted, DeletionMark and the Fields you choose, not the whole
@@ -597,9 +709,17 @@ deactivated; importing a 128 MiB file needs about 0.5 to 1 GB of RAM.
 
 ## Known limits
 
-- Not in 0.2.1: our own 1C extension with an HTTP service, print-form PDFs, orders from n8n to 1C over CommerceML,
-  zip exchange, pictures, EnterpriseData, e-Factura, physical deletion, writes to registers, constants (they cannot
-  be read either), a stand-alone MCP server. n8n's MCP Server Trigger can expose the 1C tool.
+- Not in 0.3.0: orders from n8n to 1C over CommerceML, zip exchange, pictures, EnterpriseData, e-Factura, physical
+  deletion of records, writes to registers that documents write to, writes to constants, a stand-alone MCP server.
+  n8n's MCP Server Trigger can expose the 1C tool.
+- **PDF and Excel files have not been tested on a real 1C yet.** The free Training version refuses to save them; the
+  same forms and reports came out right as cells. Try one print form on a copy of your base first.
+- **Report rows** come from the data schema of the report. The report's own code does not run, so compare the figures
+  with Cells once. A report that prepares its data in code, or limits its groups, says so and gives only cells and
+  files. A field that can link to several kinds of records takes `Catalog_Name/key` in a filter.
+- **Print forms made as Word files** come as `.docx`, one record at a time.
+- **On a file base** 1C locks whole tables. While a user's long posting of a watched document runs, another save of a
+  watched object waits for it. A client-server base has no such wait.
 - Stock per characteristic (size, colour) is not available: the answer covers the item as a whole.
 - Equals, Not Equals, the greater and less comparisons and Sort do not work on a text of unlimited length, such as
   the comment of a document in many configurations. 1C answers with an error, and the node then says so. Contains
@@ -632,22 +752,22 @@ deactivated; importing a 128 MiB file needs about 0.5 to 1 GB of RAM.
 
 ## How it was tested
 
-- **Unit tests:** 579 tests with Node's test runner against a simulated 1C OData server and a mock exchange
-  server. The simulator was built from 1C's documentation, then corrected where the real 1C answered differently
-  and the node depends on the answer. Every fixed bug has a test that fails without the fix. CI runs them on every
-  push.
-- **A real 1C:** 107 tests run the nodes against 1C:Enterprise 8.3.27.1688, the free Training version, on Linux in
+- **Unit tests:** 869 tests with Node's test runner against a simulated 1C OData server, a mock of the extension and
+  a mock exchange server. The simulator was built from 1C's documentation, then corrected where the real 1C answered
+  differently and the node depends on the answer. Every fixed bug has a test that fails without the fix. CI runs them
+  on every push.
+- **A real 1C:** @REAL@ tests run the nodes against 1C:Enterprise 8.3.27.1688, the free Training version, on Linux in
   Docker: file bases behind Apache 2.4, with Russian messages. They use the fake n8n context of the unit tests,
   not n8n itself. There are two bases. `trade` is a twin of the simulator's base with Russian names: catalogs
-  with folders, orders and sales that post, stock, prices, an accounting register, HTTP services, four users.
-  `sales` is 1C's own English example "Sales Invoice Document", with a price register, an enumeration and a
-  constant added. The tests cover the metadata and the editor's lists, every Record and Register operation, the
-  product check in all three parameter styles, AI tool mode, HTTP Service, the polling trigger, a read-only and a
-  restricted user, and two executions at the same moment. One test is marked todo: reading `____Presentation`
-  fields.
-- **n8n against the real 1C:** ten workflows built with these nodes (chat assistants, an MCP server, forms, the
-  trigger with a mail and an approval, reports) ran in n8n 2.48.4 against the `trade` base. That run was done by
-  hand and is not a repeatable test.
+  with folders, orders and sales that post, stock, prices, an accounting register, HTTP services, five users, one of
+  them with record-level limits, and the extension with Safe mode on and off. `sales` is 1C's own English example
+  "Sales Invoice Document", with a price register, an enumeration and a constant added.
+- **The extension with 1C's Standard Subsystems Library** 3.1.12 (international edition, demo configuration): its own
+  print forms and reports as cells and rows, and attached files, were run by hand. The names of the Russian edition
+  were compared with its published source, not run.
+- **n8n against the real 1C:** version 2 of the node ran in n8n 3.8.2 against both bases, in the editor and in
+  published workflows. Ten workflows built with version 1 (chat assistants, an MCP server, forms, the trigger with a
+  mail and an approval, reports) ran in n8n 2.48.4 and 3.8.2 against `trade`. Those runs were done by hand.
 - **What the Training version cannot show:** it has no passwords (every user's is empty, and any other gets HTTP
   400), one session per base, at most 2,000 records in a catalog or a document type and 1,000 rows in a table, and
   no client/server mode.
@@ -657,15 +777,15 @@ deactivated; importing a 128 MiB file needs about 0.5 to 1 GB of RAM.
   neither base has an exchange with a website.
 - **Mutation tests:** faults put into the code on purpose, one at a time. The tests catch every one in the last
   round, which covered the tool time limit, the exchange login lock, the upload read and the personal-data check.
-- **End-to-end:** in n8n 2.48.4 in Docker, against the simulator. The test installs the packed file, imports
+- **End-to-end:** in n8n 2.48.4 and 3.8.2 in Docker, against the simulator. The test installs the packed file, imports
   credentials and workflows, tests the credentials over n8n's API, runs reads and a create, a refused read that
   must leave through the error output, the MCP Server Trigger, an AI Agent on a mock model, a CommerceML exchange,
   the polling trigger, a 1C that sends its answer a byte at a time (the tool read stops with TIMEOUT after 30
   seconds), and the Telegram example against mock Telegram, model and 1C servers, also when the model returns
   nothing or fails.
-- **Not yet tested:** a licensed 1C, a client/server base, 1C's lock after failed logins, record-level
-  restrictions, 1C messages in a language other than Russian, a repeatable test of n8n against a real 1C, a real
-  exchange from 1C, the Telegram example with a real bot and model, and n8n versions other than 2.48.4.
+- **Not yet tested:** a licensed 1C, a client/server base, PDF and Excel files, a Moldovan configuration, 1C's lock
+  after failed logins, 1C messages in a language other than Russian, a repeatable test of n8n against a real 1C, a real
+  exchange from 1C, the Telegram example with a real bot and model, and n8n versions other than 2.48.4 and 3.8.2.
 
 ## Development
 
@@ -685,11 +805,18 @@ npm test
 npm run test:e2e
 ```
 
-The end-to-end test needs Docker, the local image `n8nio/n8n:2.48.4` and the free host ports 15678, 18445 and
-18444. GitHub Actions runs all four on each pull request, with n8n's own package scan, and `npm audit` daily.
+The end-to-end test needs Docker, the local image `n8nio/n8n:2.48.4`, or another one named in `N8N_IMAGE`, and the
+free host ports 15678, 18445 and 18444. GitHub Actions runs all four on each pull request, with n8n's own package scan, and `npm audit` daily.
 
 To release, set the new version in `package.json` and `CHANGELOG.md`, merge, then push a tag with the version alone,
 such as `0.2.0`. The Publish workflow publishes it to npm with provenance; its header holds the one-time npm set-up.
+
+### The 1C extension
+
+`extension/src` is the extension as XML and 1C code, as Designer writes it. `extension/build.sh` makes the `.cfe` with
+1C's `ibcmd`, which comes with the server part of the full platform. `test/real-1c/trade/extension.sh safe` or
+`unsafe` checks the syntax with 1C and loads the source into the test base, with Safe mode on or off. After a change
+raise the version in `Configuration.xml` and in `n8n_Сервис`, and build the `.cfe` again.
 
 ### The tests against a real 1C
 
@@ -697,8 +824,8 @@ such as `0.2.0`. The Publish workflow publishes it to npm with provenance; its h
 npm run test:real
 ```
 
-It runs the two files in `test/real/` one after another, because the Training version serves one request at a
-time. Each file rebuilds its base before and after, so the whole run takes about 2 minutes. It needs Docker, curl,
+It runs the files in `test/real/` one after another, because the Training version serves one request at a
+time. Each file rebuilds its base before and after, so the whole run takes about 4 minutes. It needs Docker, curl,
 python3 and the container `onec-real`. Nothing else may call the two bases meanwhile. A run that is interrupted,
 or whose rebuild fails, leaves a base changed or half built: run its `build.sh` again. To set the container up:
 

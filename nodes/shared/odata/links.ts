@@ -32,10 +32,6 @@ export async function linkKey(
 			`${label}: give the key (Ref_Key) of the record, a GUID. 1C does not say where it links to.`,
 		);
 	}
-	// The record that this node created, or creates in the same transaction, with that source ID.
-	if (isRow(value) && typeof value.sourceId === 'string' && Object.keys(value).length === 1) {
-		return uuidFromKey(`${set}\n${value.sourceId}`);
-	}
 	const cache = found.get(ctx.fn) ?? new Map<string, string>();
 	found.set(ctx.fn, cache);
 	const id = `${ctx.creds.cacheKey}\n${set}\n${link === 'Parent'}\n${JSON.stringify(value)}`;
@@ -43,6 +39,40 @@ export async function linkKey(
 	if (known !== undefined) return known;
 	const key = await findKey(ctx, model, set, link === 'Parent', value, label);
 	cache.set(id, key);
+	return key;
+}
+
+const expected = new WeakMap<object, Set<string>>();
+
+/** Tells that this execution creates the record with this key in the same transaction as the links to it. */
+export function expectRecord(ctx: ActionContext, key: string): void {
+	expected.set(ctx.fn, (expected.get(ctx.fn) ?? new Set<string>()).add(key));
+}
+
+/** The key of the record that this node created, or creates in the same transaction, with that source ID. */
+async function createdKey(
+	ctx: ActionContext,
+	set: string,
+	sourceId: unknown,
+	label: string,
+): Promise<string> {
+	const id = typeof sourceId === 'number' ? String(sourceId) : sourceId;
+	if (typeof id !== 'string' || id.trim() === '') {
+		throw invalid(`${label}: sourceId is empty. Give the one the record was created with.`);
+	}
+	const key = uuidFromKey(`${set}\n${id}`);
+	if (expected.get(ctx.fn)?.has(key)) return key;
+	const query: Array<[string, string]> = [
+		['$select', 'Ref_Key'],
+		['$filter', `Ref_Key eq guid'${key}'`],
+		['$orderby', 'Ref_Key asc'],
+	];
+	const rows = await fetchRows(ctx.client, entityPath(set), query, 1);
+	if (rows.length === 0) {
+		throw invalid(
+			`${label}: no record of ${set} was created with the sourceId ${JSON.stringify(id)}.`,
+		);
+	}
 	return key;
 }
 
@@ -56,6 +86,9 @@ async function findKey(
 ): Promise<string> {
 	const fields = new Map(entityTypeOf(model, set).properties.map((p) => [p.name, p.type]));
 	const shown = JSON.stringify(value).slice(0, 120);
+	if (isRow(value) && 'sourceId' in value && !fields.has('sourceId')) {
+		return await createdKey(ctx, set, value.sourceId, label);
+	}
 	const conditions = isRow(value)
 		? byFields(ctx, fields, value, label)
 		: byText(fields, value, label);
@@ -102,6 +135,10 @@ function byFields(
 	value: Record<string, unknown>,
 	label: string,
 ): string[] {
+	const empty = Object.entries(value).find(([, wanted]) => (wanted ?? '') === '');
+	if (empty !== undefined) {
+		throw invalid(`${label}: ${empty[0]} is empty, so it does not say which record is meant.`);
+	}
 	const rows = Object.entries(value).map(
 		([field, wanted]): FilterRow => ({ field, operator: 'eq', value: wanted }),
 	);

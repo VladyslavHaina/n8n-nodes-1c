@@ -191,7 +191,7 @@ export const recordProperties: INodeProperties[] = [
 				},
 			},
 			description:
-				'The fields to write. A link takes the exact name or code of its record, or its key. A list of rows is JSON, such as [{"Номенклатура": "Chair", "Количество": 2}], and replaces all rows of that table.',
+				'The fields to write. An empty field is not sent; to empty a field in 1C, enter the data as JSON. A link takes the exact name or code of its record, or its key. A list of rows is JSON, such as [{"Номенклатура": "Chair", "Количество": 2}], and replaces all rows of that table.',
 			displayOptions: showFor('record', ['create', 'update'], { dataMode: ['form'] }),
 		},
 		{

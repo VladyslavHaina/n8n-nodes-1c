@@ -21,7 +21,9 @@ export async function toFile(
 	ctx: ActionContext,
 	{ body, headers }: ExtensionAnswer,
 ): Promise<INodeExecutionData> {
-	const encoded = /filename\*=UTF-8''([^;]+)/i.exec(headers['content-disposition'] ?? '')?.[1];
+	// The extension names every file; without a name this is the page of a proxy, not a document of 1C.
+	if (headers['content-disposition'] === undefined) throw oneCError('BAD_RESPONSE');
+	const encoded = /filename\*=UTF-8''([^;]+)/i.exec(headers['content-disposition'])?.[1];
 	let name = 'file';
 	try {
 		if (encoded !== undefined) name = decodeURIComponent(encoded);

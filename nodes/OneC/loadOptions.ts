@@ -372,7 +372,9 @@ export async function getReportVariants(
 ): Promise<INodePropertyOptions[]> {
 	const report = current(this, 'report');
 	if (report === undefined) return [];
-	return await fromExtension(this, 'report', 'variants', [['name', report]]);
+	const variants = await fromExtension(this, 'report', 'variants', [['name', report]]);
+	// The empty default must be in the list too, or the editor shows it as an error.
+	return [{ name: 'Standard', value: '', description: 'As 1C opens the report' }, ...variants];
 }
 
 export async function getReportParameters(
@@ -440,8 +442,10 @@ export async function getRecordColumns(this: ILoadOptionsFunctions): Promise<Res
 		fields.sort((a, b) => rank(a.id) - rank(b.id));
 		const updating = current(this, 'operation') === 'update';
 		const usual = fields.filter(({ id }) => !FILLED_BY_1C.has(id)).slice(0, FORM_FIELDS);
+		// A link of several kinds needs its kind, which 1C lists at the end.
+		const shown = new Set(usual.flatMap(({ id }) => [id, `${id}_Type`]));
 		return {
-			fields: fields.map((field) => ({ ...field, removed: updating || !usual.includes(field) })),
+			fields: fields.map((field) => ({ ...field, removed: updating || !shown.has(field.id) })),
 			emptyFieldsNotice: 'This object has no fields that can be written.',
 		};
 	} catch (error) {
