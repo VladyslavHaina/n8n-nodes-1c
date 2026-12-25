@@ -941,6 +941,17 @@ test('a poll that starts while a slow one still runs does nothing', T, async (t)
 	assert.equal((await next())?.length, 1);
 });
 
+test('a poll that n8n 3 abandoned does not hold up the next one', T, async (t) => {
+	const { extension, state, url } = await subscribe(t);
+	extension.changed('posted', ORDERS, IDS.orderPosted);
+	extension.delayMs = 300;
+	// n8n 3 reads the stored state anew for each poll.
+	const abandoned = poll(url, { parameters: watching([ORDERS]), state: structuredClone(state) });
+	const next = await poll(url, { parameters: watching([ORDERS]), state: structuredClone(state) });
+	assert.equal(next?.length, 1);
+	await abandoned;
+});
+
 test(
 	'waiting events of an object that is no longer watched do not start the workflow',
 	T,

@@ -741,8 +741,8 @@ The rest of this section is about **Document Dates**.
 - Not in 0.3.0: orders from n8n to 1C over CommerceML, zip exchange, pictures, EnterpriseData, e-Factura, physical
   deletion of records, writes to registers that documents write to, writes to constants, a stand-alone MCP server.
   n8n's MCP Server Trigger can expose the 1C tool.
-- **PDF and Excel files have not been tested on a real 1C yet.** The free Training version refuses to save them; the
-  same forms and reports came out right as cells. Try one print form on a copy of your base first.
+- **PDF and Excel files** use the fonts of the 1C server. On Linux install the fonts of your forms there, or 1C takes
+  others and the lines can break elsewhere. The free Training version of 1C refuses to save such files.
 - **Report rows** come from the data schema of the report. The report's own code does not run, so compare the figures
   with Cells once. A report that prepares its data in code, or limits its groups, says so and gives only cells and
   files. A field that can link to several kinds of records takes `Catalog_Name/key` in a filter.
@@ -781,7 +781,7 @@ The rest of this section is about **Document Dates**.
 
 ## How it was tested
 
-- **Unit tests:** 880 tests with Node's test runner against a simulated 1C OData server, a mock of the extension and
+- **Unit tests:** 881 tests with Node's test runner against a simulated 1C OData server, a mock of the extension and
   a mock exchange server. The simulator was built from 1C's documentation, then corrected where the real 1C answered
   differently and the node depends on the answer. Every fixed bug has a test that fails without the fix. CI runs them
   on every push.
@@ -791,6 +791,8 @@ The rest of this section is about **Document Dates**.
   with folders, orders and sales that post, stock, prices, an accounting register, HTTP services, five users, one of
   them with record-level limits, and the extension with Safe mode on and off. `sales` is 1C's own English example
   "Sales Invoice Document", with a price register, an enumeration and a constant added.
+- **PDF and Excel on a real 1C:** print forms and a report were saved as both, with Safe mode on and off, on the full
+  platform 8.3.27.2342 with 1C's free developer licence, and opened. This was done by hand.
 - **The extension with 1C's Standard Subsystems Library** 3.1.12 (international edition, demo configuration): its own
   print forms and reports as cells and rows, and attached files, were run by hand. The names of the Russian edition
   were compared with its published source, not run.
@@ -812,7 +814,7 @@ The rest of this section is about **Document Dates**.
   the polling trigger, a 1C that sends its answer a byte at a time (the tool read stops with TIMEOUT after 30
   seconds), and the Telegram example against mock Telegram, model and 1C servers, also when the model returns
   nothing or fails.
-- **Not yet tested:** a licensed 1C, a client/server base, saves over COM or in the ordinary application, PDF and Excel files, a Moldovan configuration, 1C's lock
+- **Not yet tested:** a bought licence, a client/server base, saves over COM or in the ordinary application, a Moldovan configuration, 1C's lock
   after failed logins, 1C messages in a language other than Russian, a repeatable test of n8n against a real 1C, a real
   exchange from 1C, the Telegram example with a real bot and model, and n8n versions other than 2.48.4 and 3.8.2.
 

@@ -168,18 +168,19 @@ function documentKey(
 	return NAIVE_DATE_TIME.test(date) ? { ref, version, date } : undefined;
 }
 
-// n8n 2 starts the next poll while a slow one still runs, and both would hand over the same records.
-const running = new Set<string>();
+// n8n 2 starts the next poll while a slow one still runs, and both would hand over the same records. They share one
+// state object there. n8n 3 gives each poll its own and abandons one after 45 seconds: that one must block nothing.
+const running = new WeakSet<object>();
 
 async function pollOnce(fn: IPollFunctions): Promise<INodeExecutionData[] | OneCError> {
 	if (fn.getMode() === 'manual') return await poll(fn);
-	const id = `${String(fn.getWorkflow().id)}\n${fn.getNode().id}`;
-	if (running.has(id)) return [];
-	running.add(id);
+	const state = fn.getWorkflowStaticData('node');
+	if (running.has(state)) return [];
+	running.add(state);
 	try {
 		return await poll(fn);
 	} finally {
-		running.delete(id);
+		running.delete(state);
 	}
 }
 
