@@ -9,6 +9,7 @@ const MAX_ABS_NUMBER = 1e15;
 const MAX_SIGNIFICANT_DIGITS = 15;
 const GUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?)?$/;
+const ZONED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
 const NUMBER_PATTERN = /^-?\d+(?:\.\d+)?$/;
 const LONE_SURROGATE = /[\uD800-\uDFFF]/u;
 export const NUMERIC_TYPES = new Set([
@@ -45,6 +46,10 @@ export function assertCleanText(value: string, maxLength: number): void {
 export function stringLiteral(value: string, maxLength: number = MAX_LITERAL_LENGTH): string {
 	assertCleanText(value, maxLength);
 	return `'${value.replace(/'/g, "''")}'`;
+}
+
+export function isGuid(value: string): boolean {
+	return GUID_PATTERN.test(value.trim());
 }
 
 export function guidLiteral(value: string): string {
@@ -120,6 +125,18 @@ export function nowLocal(timeZone: string, now: Date = new Date()): string {
 	}).formatToParts(now);
 	const part = (type: string) => parts.find((p) => p.type === type)?.value;
 	return `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}:${part('second')}`;
+}
+
+/** A date and time with a zone, such as {{ $now }}, as 1C's local time; any other value as it is. */
+export function localTime(value: unknown, timeZone: string): unknown {
+	const text = value instanceof Date ? value.toISOString() : isLuxon(value) ? value.toISO() : value;
+	if (typeof text !== 'string' || !ZONED.test(text.trim())) return text;
+	const at = new Date(text.trim());
+	return Number.isNaN(at.getTime()) ? text : nowLocal(timeZone, at);
+}
+
+function isLuxon(value: unknown): value is { toISO(): string } {
+	return typeof (value as { toISO?: unknown } | null)?.toISO === 'function';
 }
 
 export function periodArg(value: string, bound: 'start' | 'end' | 'balanceAt'): string {

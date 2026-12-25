@@ -49,6 +49,8 @@ export class OneCError extends Error {
 	httpStatus?: number;
 	oneCCode?: string;
 	oneCMessage?: string;
+	/** The whole answer of an HTTP service. Never shown as it is. */
+	body?: string;
 	retryable: boolean;
 
 	constructor(code: OneCErrorCode, message: string = MESSAGES[code]) {
@@ -64,6 +66,7 @@ export function oneCError(code: OneCErrorCode, extra: Partial<OneCError> = {}): 
 	err.httpStatus = extra.httpStatus;
 	err.oneCCode = extra.oneCCode;
 	err.oneCMessage = extra.oneCMessage;
+	err.body = extra.body;
 	err.retryable = extra.retryable ?? false;
 	return err;
 }
@@ -337,6 +340,7 @@ export function mapHttpError(
 		httpStatus: status,
 		oneCCode: parsed.oneCCode,
 		oneCMessage,
+		body: kind === 'hs' ? body : undefined,
 		retryable,
 	});
 }

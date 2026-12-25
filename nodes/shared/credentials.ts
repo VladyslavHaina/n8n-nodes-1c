@@ -11,6 +11,15 @@ export function isLoopbackHost(host: string): boolean {
 	);
 }
 
+export function isTimeZone(name: string): boolean {
+	try {
+		new Intl.DateTimeFormat('en-US', { timeZone: name });
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 export function normalizeCredentials(raw: ICredentialDataDecryptedObject): OneCCredentials {
 	const baseUrl = String(raw.baseUrl ?? '').trim();
 	if (!URL.canParse(baseUrl)) {
@@ -41,6 +50,10 @@ export function normalizeCredentials(raw: ICredentialDataDecryptedObject): OneCC
 		);
 	}
 	const password = String(raw.password ?? '');
+	const timeZone = String(raw.timeZone ?? '').trim();
+	if (timeZone !== '' && !isTimeZone(timeZone)) {
+		throw new Error('Enter the 1C time zone as a name such as Europe/Chisinau, or leave it empty');
+	}
 	const cfId = String(raw.cfAccessClientId ?? '').trim();
 	const cfSecret = String(raw.cfAccessClientSecret ?? '').trim();
 	const cfAccess = cfId && cfSecret ? { id: cfId, secret: cfSecret } : undefined;
@@ -58,6 +71,7 @@ export function normalizeCredentials(raw: ICredentialDataDecryptedObject): OneCC
 		access: raw.access === 'readWrite' ? 'readWrite' : 'read',
 		virtualTableParameters:
 			VIRTUAL_TABLE_STYLES.find((style) => style === raw.virtualTableParameters) ?? 'query',
+		timeZone,
 		cfAccess,
 		cacheKey: `${origin}${basePath}|${username}|${secretHash}`,
 	};

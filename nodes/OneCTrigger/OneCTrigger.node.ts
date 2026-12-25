@@ -6,7 +6,7 @@ import type {
 	IPollFunctions,
 } from 'n8n-workflow';
 import { NodeConnectionTypes } from 'n8n-workflow';
-import { getDocumentSets, getFields, readCredentials } from '../OneC/loadOptions';
+import { getDocumentSets, getFields, getObjectSets, readCredentials } from '../OneC/loadOptions';
 import { MANUAL_SAMPLE, PAGE_SIZE, POLL_MAX_ROWS, SEEN_MAX } from '../shared/constants';
 import { OneCError, oneCError, PUBLISH_HINT, toNodeError } from '../shared/odata/errors';
 import { andAll } from '../shared/odata/filter';
@@ -23,6 +23,7 @@ import { fetchRows } from '../shared/odata/paging';
 import { entityPath, selectList } from '../shared/odata/url';
 import { cleanRecord } from '../shared/output';
 import type { ClientContext } from '../shared/types';
+import { pollByComparing, pollExtension } from './changes';
 
 const STATE_VERSION = 1;
 const ALWAYS_FIELDS = ['Ref_Key', 'DataVersion', 'Number', 'Date', 'Posted', 'DeletionMark'];
@@ -167,9 +168,25 @@ function documentKey(
 	return NAIVE_DATE_TIME.test(date) ? { ref, version, date } : undefined;
 }
 
-async function pollDocuments(fn: IPollFunctions): Promise<INodeExecutionData[] | OneCError> {
+async function poll(fn: IPollFunctions): Promise<INodeExecutionData[] | OneCError> {
 	const client: ClientContext = { fn, creds: await readCredentials(fn), toolMode: false };
-	const settings = readSettings(fn, await getModel(client));
+	const model = await getModel(client);
+	switch (fn.getNodeParameter('watch', 'dates')) {
+		case 'compare':
+			return await pollByComparing(fn, client, model);
+		case 'extension':
+			return await pollExtension(fn, client, model);
+		default:
+			return await pollDocuments(fn, client, model);
+	}
+}
+
+async function pollDocuments(
+	fn: IPollFunctions,
+	client: ClientContext,
+	model: ODataModel,
+): Promise<INodeExecutionData[] | OneCError> {
+	const settings = readSettings(fn, model);
 	if (settings instanceof OneCError) return settings;
 	const { path, select, types, rows: rowTypes } = settings;
 	const posted = settings.onlyPosted ? 'Posted eq true' : undefined;
@@ -197,7 +214,7 @@ async function pollDocuments(fn: IPollFunctions): Promise<INodeExecutionData[] |
 	const data = fn.getWorkflowStaticData('node');
 	const base = `${client.creds.origin}${client.creds.basePath}`;
 	const state = readState(data, settings.set, base);
-	const now = nowLocal(fn.getTimezone());
+	const now = nowLocal(client.creds.timeZone || fn.getTimezone());
 	const start = windowStart(state.anchor, now, settings.lookBackHours);
 	// Dates before the last window start were pruned from seen, so going back would emit them again.
 	const from = state.from !== null && state.from > start ? state.from : start;
@@ -299,8 +316,9 @@ export class OneCTrigger implements INodeType {
 		icon: { light: 'file:onec.svg', dark: 'file:onec.dark.svg' },
 		group: ['trigger'],
 		version: 1,
-		subtitle: '={{$parameter["documentType"]}}',
-		description: 'Starts the workflow when documents are created or changed in 1C:Enterprise',
+		subtitle:
+			'={{ {dates: $parameter["documentType"], compare: $parameter["compareSet"], extension: $parameter["extensionSets"]}[$parameter["watch"]] }}',
+		description: 'Starts the workflow when records are created or changed in 1C:Enterprise',
 		defaults: {
 			name: '1C:Enterprise Trigger',
 		},
@@ -315,6 +333,100 @@ export class OneCTrigger implements INodeType {
 		],
 		properties: [
 			{
+				displayName: 'Watch By',
+				name: 'watch',
+				type: 'options',
+				options: [
+					{
+						name: '1C Extension',
+						value: 'extension',
+						description:
+							'Every save, posting and deletion of documents and catalogs, recorded by 1C itself. Needs the 1C extension with Safe mode off.',
+					},
+					{
+						name: 'Comparing Records',
+						value: 'compare',
+						description:
+							'New, changed and deleted records of one object with up to 20,000 records. Needs nothing in 1C.',
+					},
+					{
+						name: 'Document Dates',
+						value: 'dates',
+						description: 'New documents of one type, found by their date. Needs nothing in 1C.',
+					},
+				],
+				default: 'dates',
+			},
+			{
+				displayName: 'Object Names or IDs',
+				name: 'extensionSets',
+				type: 'multiOptions',
+				typeOptions: { loadOptionsMethod: 'getObjectSets' },
+				required: true,
+				default: [],
+				description:
+					'The documents and catalogs to watch. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+				displayOptions: { show: { watch: ['extension'] } },
+			},
+			{
+				displayName: 'Events',
+				name: 'extensionEvents',
+				type: 'multiOptions',
+				options: [
+					{ name: 'Created', value: 'created' },
+					{ name: 'Deleted', value: 'deleted' },
+					{ name: 'Marked for Deletion', value: 'marked' },
+					{ name: 'Posted', value: 'posted' },
+					{ name: 'Saved', value: 'saved', description: 'Saved without posting, new or not' },
+					{ name: 'Unposted', value: 'unposted' },
+				],
+				default: ['created', 'posted'],
+				description: 'What starts the workflow',
+				displayOptions: { show: { watch: ['extension'] } },
+			},
+			{
+				displayName: 'Ignore Changes Made by This Credential',
+				name: 'ignoreOwn',
+				type: 'boolean',
+				default: true,
+				description:
+					'Whether to leave out changes that n8n itself made with the 1C user of this credential, so that a workflow does not start itself',
+				displayOptions: { show: { watch: ['extension'] } },
+			},
+			{
+				displayName: 'Include the Record',
+				name: 'includeRecord',
+				type: 'boolean',
+				default: true,
+				description:
+					'Whether to read the record too, with its tables and names. It comes as it is now, not as it was at the event.',
+				displayOptions: { show: { watch: ['extension'] } },
+			},
+			{
+				displayName: 'Object Name or ID',
+				name: 'compareSet',
+				type: 'options',
+				typeOptions: { loadOptionsMethod: 'getObjectSets' },
+				required: true,
+				default: '',
+				description:
+					'The catalog, document or other object to watch. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+				displayOptions: { show: { watch: ['compare'] } },
+			},
+			{
+				displayName: 'Events',
+				name: 'compareEvents',
+				type: 'multiOptions',
+				options: [
+					{ name: 'Changed', value: 'changed', description: 'Also when it is marked for deletion' },
+					{ name: 'Deleted', value: 'deleted' },
+					{ name: 'New', value: 'new' },
+				],
+				default: ['new', 'changed'],
+				description: 'What starts the workflow',
+				displayOptions: { show: { watch: ['compare'] } },
+			},
+			{
 				displayName: 'Document Type Name or ID',
 				name: 'documentType',
 				type: 'options',
@@ -323,6 +435,7 @@ export class OneCTrigger implements INodeType {
 				default: '',
 				description:
 					'The kind of 1C document to watch. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+				displayOptions: { show: { watch: ['dates'] } },
 			},
 			{
 				displayName: 'Event',
@@ -342,6 +455,7 @@ export class OneCTrigger implements INodeType {
 					},
 				],
 				default: 'new',
+				displayOptions: { show: { watch: ['dates'] } },
 			},
 			{
 				displayName: 'Only Posted',
@@ -350,6 +464,7 @@ export class OneCTrigger implements INodeType {
 				default: false,
 				description:
 					'Whether to emit only posted documents. A document posted after its date has left the look-back window is never emitted.',
+				displayOptions: { show: { watch: ['dates'] } },
 			},
 			{
 				displayName: 'Field Names or IDs',
@@ -359,6 +474,7 @@ export class OneCTrigger implements INodeType {
 				default: [],
 				description:
 					'Fields to return besides Ref_Key, DataVersion, Number, Date, Posted and DeletionMark, which always come. Empty returns those six only, not the whole document. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+				displayOptions: { show: { watch: ['dates'] } },
 			},
 			{
 				displayName: 'Look Back (Hours)',
@@ -368,16 +484,17 @@ export class OneCTrigger implements INodeType {
 				default: 24,
 				description:
 					'How far back each poll looks for documents by their date. 1C dates are local times without a time zone, so set the workflow time zone to the time zone of the 1C server (usually Europe/Chisinau).',
+				displayOptions: { show: { watch: ['dates'] } },
 			},
 		],
 	};
 
-	methods = { loadOptions: { getDocumentSets, getFields } };
+	methods = { loadOptions: { getDocumentSets, getFields, getObjectSets } };
 
 	async poll(this: IPollFunctions): Promise<INodeExecutionData[][] | null> {
 		let failure: unknown;
 		try {
-			const outcome = await pollDocuments(this);
+			const outcome = await poll(this);
 			if (!(outcome instanceof OneCError)) return outcome.length > 0 ? [outcome] : null;
 			failure = outcome;
 		} catch (error) {

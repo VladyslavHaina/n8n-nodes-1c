@@ -1,7 +1,14 @@
-import type { ILoadOptionsFunctions, INodePropertyOptions } from 'n8n-workflow';
+import type {
+	FieldType,
+	ILoadOptionsFunctions,
+	INodePropertyOptions,
+	ResourceMapperField,
+	ResourceMapperFields,
+} from 'n8n-workflow';
 import { normalizeCredentials } from '../shared/credentials';
-import { oneCError, toNodeError } from '../shared/odata/errors';
-import type { SetKind } from '../shared/odata/metadata';
+import { extensionRequest } from '../shared/extension';
+import { isRow, oneCError, toNodeError } from '../shared/odata/errors';
+import { NUMERIC_TYPES } from '../shared/odata/literals';
 import {
 	entityTypeOf,
 	findFunction,
@@ -10,11 +17,15 @@ import {
 	isRecordTypeSet,
 	isTabularSection,
 	navigationTargetSet,
+	OBJECT_KINDS,
+	READABLE_KINDS,
 	registerDimensions,
 	registerRecordSet,
 	setKind,
+	TABLES,
 	tabularSections,
 } from '../shared/odata/metadata';
+import { linksOf, NAME_SUFFIX } from '../shared/odata/names';
 import { fetchRows } from '../shared/odata/paging';
 import { entityPath } from '../shared/odata/url';
 import type {
@@ -26,31 +37,6 @@ import type {
 } from '../shared/types';
 
 type Option = INodePropertyOptions & { name: string; value: string; description: string };
-
-const OBJECT_KINDS = new Set<SetKind>([
-	'catalog',
-	'document',
-	'chartOfCharacteristicTypes',
-	'chartOfAccounts',
-	'chartOfCalculationTypes',
-	'exchangePlan',
-	'businessProcess',
-	'task',
-]);
-
-const REGISTER_KINDS = new Set<SetKind>([
-	'informationRegister',
-	'accumulationRegister',
-	'accountingRegister',
-]);
-
-const FUNCTION_OF_OPERATION = new Map([
-	['sliceLast', 'SliceLast'],
-	['sliceFirst', 'SliceFirst'],
-	['balance', 'Balance'],
-	['turnovers', 'Turnovers'],
-	['balanceAndTurnovers', 'BalanceAndTurnovers'],
-]);
 
 // The default names of section 7 come first, so the usual choice is at the top of each list.
 const DEFAULT_NAMES = [
@@ -128,13 +114,25 @@ function fieldOptions(fields: EdmProperty[]): Option[] {
 		.map((field) => ({ name: field.name, value: field.name, description: field.type }));
 }
 
+/** The fields a node can return: those of 1C, and the names of its links. */
+function readableOptions(fields: EdmProperty[]): Option[] {
+	const types = new Map(fields.map((field) => [field.name, field.type]));
+	const names = linksOf(types).map((link) => link + NAME_SUFFIX);
+	return [
+		...fieldOptions(fields),
+		...names
+			.filter((name) => !types.has(name))
+			.map((name) => ({ name, value: name, description: 'Name of the linked record' })),
+	];
+}
+
 function registerFunction(
 	model: ODataModel,
 	register: string,
 	operation: string | undefined,
 ): EdmFunction | undefined {
 	entityTypeOf(model, register);
-	const name = FUNCTION_OF_OPERATION.get(operation ?? '');
+	const name = TABLES[operation ?? ''];
 	if (name === undefined) return undefined;
 	const found = findFunction(model, register, name);
 	if (!found) throw oneCError('NOT_SUPPORTED', { message: `This register has no ${name} table.` });
@@ -223,7 +221,7 @@ export async function getRegisterSets(
 	this: ILoadOptionsFunctions,
 ): Promise<INodePropertyOptions[]> {
 	return await load(this, (model) =>
-		setOptions(model, (set) => REGISTER_KINDS.has(setKind(set)) && !isRecordTypeSet(set)),
+		setOptions(model, (set) => READABLE_KINDS.has(setKind(set)) && !isRecordTypeSet(set)),
 	);
 }
 
@@ -237,6 +235,14 @@ export async function getFields(this: ILoadOptionsFunctions): Promise<INodePrope
 	const set = current(this, 'entitySet') ?? current(this, 'documentType');
 	if (set === undefined) return [];
 	return await load(this, (model) => fieldOptions(entityTypeOf(model, set).properties));
+}
+
+export async function getReadableFields(
+	this: ILoadOptionsFunctions,
+): Promise<INodePropertyOptions[]> {
+	const set = current(this, 'entitySet');
+	if (set === undefined) return [];
+	return await load(this, (model) => readableOptions(entityTypeOf(model, set).properties));
 }
 
 export async function getStringFields(
@@ -267,15 +273,28 @@ export async function getTabularSections(
 	});
 }
 
+async function fieldsOfRegister(
+	fn: ILoadOptionsFunctions,
+	toOptions: (fields: EdmProperty[]) => Option[],
+): Promise<INodePropertyOptions[]> {
+	const register = current(fn, 'register');
+	if (register === undefined) return [];
+	const operation = current(fn, 'operation');
+	return await load(fn, (model) =>
+		toOptions(registerFields(model, register, registerFunction(model, register, operation))),
+	);
+}
+
 export async function getRegisterFields(
 	this: ILoadOptionsFunctions,
 ): Promise<INodePropertyOptions[]> {
-	const register = current(this, 'register');
-	if (register === undefined) return [];
-	const operation = current(this, 'operation');
-	return await load(this, (model) =>
-		fieldOptions(registerFields(model, register, registerFunction(model, register, operation))),
-	);
+	return await fieldsOfRegister(this, fieldOptions);
+}
+
+export async function getReadableRegisterFields(
+	this: ILoadOptionsFunctions,
+): Promise<INodePropertyOptions[]> {
+	return await fieldsOfRegister(this, readableOptions);
 }
 
 export async function getDimensions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
@@ -313,18 +332,116 @@ export async function getPriceTypes(this: ILoadOptionsFunctions): Promise<INodeP
 	return await dimensionValues(this, 'priceRegister', 'priceTypeDimension');
 }
 
+/** A list the 1C extension gives, in its own order. */
+async function fromExtension(
+	fn: ILoadOptionsFunctions,
+	action: string,
+	list: string,
+	query: Array<[string, string]> = [],
+): Promise<INodePropertyOptions[]> {
+	try {
+		const client: ClientContext = { fn, creds: await readCredentials(fn), toolMode: false };
+		const answer = await extensionRequest(client, 'GET', action, { query });
+		const entries = answer[list];
+		if (!Array.isArray(entries)) throw oneCError('BAD_RESPONSE');
+		return entries.filter(isRow).map((entry) => {
+			const value = String(entry.id ?? entry.name);
+			return { name: String(entry.title || value), value, description: value };
+		});
+	} catch (error) {
+		throw toNodeError(fn, error, 0, true);
+	}
+}
+
+export async function getReports(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+	const reports = await fromExtension(this, 'reports', 'reports');
+	return reports.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export async function getReportVariants(
+	this: ILoadOptionsFunctions,
+): Promise<INodePropertyOptions[]> {
+	const report = current(this, 'report');
+	if (report === undefined) return [];
+	return await fromExtension(this, 'report', 'variants', [['name', report]]);
+}
+
+export async function getPrintForms(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+	const type = current(this, 'entitySet');
+	if (type === undefined) return [];
+	return await fromExtension(this, 'printforms', 'printForms', [['type', type]]);
+}
+
+// 1C sets these itself, and the deletion mark and posting have operations of their own.
+const NOT_IN_FORM = new Set([
+	'Ref_Key',
+	'DataVersion',
+	'Predefined',
+	'PredefinedDataName',
+	'Posted',
+	'DeletionMark',
+	'IsFolder',
+]);
+/** The form opens with this many fields; the others are under Add Field. */
+const FORM_FIELDS = 12;
+
+function formType(type: string): FieldType {
+	if (NUMERIC_TYPES.has(type)) return 'number';
+	return type === 'Edm.Boolean' ? 'boolean' : 'string';
+}
+
+/** The fields of the chosen object for the form of Create and Update. */
+export async function getRecordColumns(this: ILoadOptionsFunctions): Promise<ResourceMapperFields> {
+	const set = current(this, 'entitySet');
+	if (set === undefined) return { fields: [] };
+	try {
+		const client: ClientContext = { fn: this, creds: await readCredentials(this), toolMode: false };
+		const model = await getModel(client);
+		const tables = new Set(tabularSections(model, set).map((section) => section.name));
+		const column = (id: string, displayName: string, type: FieldType): ResourceMapperField => ({
+			id,
+			displayName,
+			type,
+			required: false,
+			defaultMatch: false,
+			display: true,
+		});
+		const fields = entityTypeOf(model, set)
+			.properties.filter(({ name }) => !NOT_IN_FORM.has(name) && !name.endsWith('_Type'))
+			.map(({ name, type }) => {
+				if (tables.has(name)) return column(name, `${name} (table)`, 'array');
+				const link = type === 'Edm.Guid' && name.endsWith('_Key');
+				if (link) return column(name, `${name.slice(0, -4)} (name, code or key)`, 'string');
+				return column(name, type === 'Edm.DateTime' ? `${name} (date)` : name, formType(type));
+			});
+		fields.sort((a, b) => rank(a.id) - rank(b.id));
+		const updating = current(this, 'operation') === 'update';
+		return {
+			fields: fields.map((field, i) => ({ ...field, removed: updating || i >= FORM_FIELDS })),
+			emptyFieldsNotice: 'This object has no fields that can be written.',
+		};
+	} catch (error) {
+		throw toNodeError(this, error, 0, true);
+	}
+}
+
 export const loadOptions = {
 	getObjectSets,
 	getDocumentSets,
 	getRegisterSets,
 	getEntitySets,
 	getFields,
+	getReadableFields,
 	getStringFields,
 	getTabularSections,
 	getRegisterFields,
+	getReadableRegisterFields,
 	getDimensions,
 	getBalanceFields,
 	getAccountingBalanceFields,
 	getWarehouses,
 	getPriceTypes,
+	getReports,
+	getReportVariants,
+	getPrintForms,
 };

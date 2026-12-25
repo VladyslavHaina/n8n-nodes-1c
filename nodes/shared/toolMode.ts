@@ -56,6 +56,16 @@ export const STRUCTURAL: Record<string, string[]> = {
 		'stockDisplay',
 		'lowStockThreshold',
 	],
+	'query.run': ['resource', 'operation', 'queryText', 'queryParameters'],
+	'report.run': [
+		'resource',
+		'operation',
+		'report',
+		'reportVariant',
+		'reportFormat',
+		'reportFilters',
+		'reportParameters',
+	],
 };
 
 export const TOOL_OPERATIONS = new Set([
@@ -69,9 +79,17 @@ export const TOOL_OPERATIONS = new Set([
 	'register.turnovers',
 	'register.balanceAndTurnovers',
 	'product.checkAvailability',
+	'query.run',
+	'report.run',
 ]);
 
-const ROW_PARAMETERS = new Set(['filters', 'conditions']);
+const ROW_PARAMETERS = new Set([
+	'filters',
+	'conditions',
+	'queryParameters',
+	'reportFilters',
+	'reportParameters',
+]);
 
 const FROM_AI = /\$fromai/i;
 
@@ -111,8 +129,11 @@ export function assertToolAllowed(resource: string, operation: string): void {
 export function assertNoAiStructure(node: INode, resource: string, operation: string): void {
 	const structural = STRUCTURAL[`${resource}.${operation}`];
 	if (structural === undefined) throw oneCError('TOOL_REFUSED');
-	for (const name of structural) {
-		const texts = strings(structuralPart(name, node.parameters[name]));
+	const { options } = node.parameters;
+	const inOptions: Record<string, unknown> = isRow(options) ? { ...options } : {};
+	// Everything in the Options list of version 2 is structure, whether it is named above or not.
+	for (const name of new Set([...structural, ...Object.keys(inOptions)])) {
+		const texts = strings(structuralPart(name, inOptions[name] ?? node.parameters[name]));
 		if (texts.some((text) => FROM_AI.test(text))) {
 			throw oneCError('TOOL_REFUSED', {
 				message: `The parameter "${name}" must be set in the node, not by the AI. Use $fromAI() only for values such as the search text, a key, the limit or a filter value.`,
@@ -210,8 +231,14 @@ function strings(value: unknown): string[] {
 // 'НомерТелефона' becomes ' номер телефона' and 'IDNPКлиента' ' idnp клиента'.
 function words(name: string): string {
 	// Diacritics go first, so that DataNașterii matches Nasteri and a mark never splits a word.
-	return ` ${name
-		.normalize('NFD')
-		.replace(/\p{M}/gu, '')
-		.replace(/_|(?<=[\p{Ll}\d])(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/gu, ' ')}`.toLowerCase();
+	return (
+		` ${name
+			.normalize('NFD')
+			.replace(/\p{M}/gu, '')
+			// A query text holds many names, so everything between them counts as a space too.
+			.replace(
+				/[^\p{L}\p{N}]+|(?<=[\p{Ll}\d])(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/gu,
+				' ',
+			)}`.toLowerCase()
+	);
 }

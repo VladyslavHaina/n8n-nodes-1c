@@ -1,0 +1,243 @@
+import { randomUUID } from 'crypto';
+import type { IDataObject, INodeExecutionData, IPollFunctions } from 'n8n-workflow';
+import { MANUAL_SAMPLE, MAX_OR_VALUES } from '../shared/constants';
+import { extensionRequest } from '../shared/extension';
+import { invalid, isRow, oneCError, PUBLISH_HINT } from '../shared/odata/errors';
+import { guidLiteral } from '../shared/odata/literals';
+import type { ODataModel } from '../shared/odata/metadata';
+import {
+	entityTypeOf,
+	isTabularSection,
+	OBJECT_KINDS,
+	setKind,
+	tabularSections,
+} from '../shared/odata/metadata';
+import { ALL_NAMES, withNames } from '../shared/odata/names';
+import { fetchRows } from '../shared/odata/paging';
+import { assertName, entityPath } from '../shared/odata/url';
+import { cleanRecord } from '../shared/output';
+import type { ClientContext } from '../shared/types';
+
+/** The state of a comparison is kept in the workflow, so it must stay small. */
+const COMPARE_MAX = 20000;
+/** Records read and emitted by one poll; the next poll goes on with the rest. */
+const PER_POLL = 500;
+
+function watched(model: ODataModel, set: unknown): string {
+	if (set === '' || set === undefined) throw invalid('Choose what to watch.');
+	assertName(set);
+	if (!model.entitySets.has(set)) {
+		throw oneCError('NAME_NOT_FOUND', {
+			message: `${set} is not in the 1C metadata. ${PUBLISH_HINT}`,
+		});
+	}
+	if (!OBJECT_KINDS.has(setKind(set)) || isTabularSection(model, set)) {
+		throw invalid(`${set} is not a catalog, a document or another object with records of its own.`);
+	}
+	return set;
+}
+
+function chosen(fn: IPollFunctions, name: string, fallback: string[]): Set<string> {
+	const value: unknown = fn.getNodeParameter(name, fallback);
+	if (!Array.isArray(value) || value.length === 0) throw invalid('Choose at least one event.');
+	return new Set(value.map(String));
+}
+
+/** Whole records with their tables and the names of links, by key. A key that is gone has no entry. */
+async function readRecords(
+	client: ClientContext,
+	model: ODataModel,
+	set: string,
+	keys: string[],
+): Promise<Map<string, IDataObject>> {
+	const found = new Map<string, IDataObject>();
+	for (let i = 0; i < keys.length; i += MAX_OR_VALUES) {
+		const group = keys.slice(i, i + MAX_OR_VALUES);
+		const filter = group.map((key) => `Ref_Key eq ${guidLiteral(key)}`).join(' or ');
+		for (const record of await readWhole(client, model, set, [['$filter', filter]], group.length)) {
+			found.set(String(record.Ref_Key).toLowerCase(), record);
+		}
+	}
+	return found;
+}
+
+async function readWhole(
+	client: ClientContext,
+	model: ODataModel,
+	set: string,
+	query: Array<[string, string]>,
+	max: number,
+	orderBy = 'Ref_Key asc',
+): Promise<IDataObject[]> {
+	const tables = tabularSections(model, set);
+	const rowTypes = new Map(
+		tables.map((table) => [table.name, new Map(table.fields.map((f) => [f.name, f.type]))]),
+	);
+	const types = new Map(entityTypeOf(model, set).properties.map((p) => [p.name, p.type]));
+	const read = async (select: string[]) =>
+		await fetchRows(
+			client,
+			entityPath(set),
+			[...query, ['$orderby', orderBy], ['$select', select.join(',')]],
+			max,
+		);
+	const named = [
+		'**',
+		ALL_NAMES,
+		...tables.flatMap(({ name }) => [`${name}/**`, `${name}/${ALL_NAMES}`]),
+	];
+	// An older 1C does not give names; its records come without them.
+	const rows = await read(named).catch(
+		async () => await read(['**', ...tables.map((t) => t.name)]),
+	);
+	return rows.map((row) => {
+		const record = withNames(row, types);
+		for (const [name, columns] of rowTypes) {
+			const lines = record[name];
+			if (Array.isArray(lines)) {
+				record[name] = lines.map((line: unknown) =>
+					isRow(line) ? withNames(line, columns) : line,
+				);
+			}
+		}
+		return cleanRecord(record, { toolMode: false, types, rows: rowTypes }) as IDataObject;
+	});
+}
+
+/** The newest records, to build the workflow with. Nothing is remembered. */
+async function sample(client: ClientContext, model: ODataModel, set: string, event: string) {
+	const fields = entityTypeOf(model, set).properties.map((p) => p.name);
+	const order = fields.includes('Date') ? 'Date desc,Ref_Key asc' : 'Ref_Key asc';
+	const records = await readWhole(client, model, set, [], MANUAL_SAMPLE, order);
+	return records.map((record) => ({ json: { ...record, _event: event, _object: set } }));
+}
+
+/** Compares the key and version of every record with those of the last poll. Works with any 1C, without an extension. */
+export async function pollByComparing(
+	fn: IPollFunctions,
+	client: ClientContext,
+	model: ODataModel,
+): Promise<INodeExecutionData[]> {
+	const set = watched(model, fn.getNodeParameter('compareSet', ''));
+	const events = chosen(fn, 'compareEvents', ['new', 'changed']);
+	if (fn.getMode() === 'manual') return await sample(client, model, set, 'new');
+
+	const rows = await fetchRows(
+		client,
+		entityPath(set),
+		[
+			['$select', 'Ref_Key,DataVersion'],
+			['$orderby', 'Ref_Key asc'],
+		],
+		COMPARE_MAX + 1,
+	);
+	if (rows.length > COMPARE_MAX) {
+		throw oneCError('CONFIGURATION', {
+			message: `${set} has more than ${COMPARE_MAX} records, too many to compare. Watch it with the 1C extension, or documents by their date.`,
+		});
+	}
+	const now = new Map(
+		rows.map((row) => [String(row.Ref_Key).toLowerCase(), String(row.DataVersion)]),
+	);
+
+	const data = fn.getWorkflowStaticData('node');
+	const id = `${client.creds.origin}${client.creds.basePath}\n${set}`;
+	const before = data.compared === id && isRow(data.versions) ? data.versions : undefined;
+	if (before === undefined) {
+		data.compared = id;
+		data.versions = Object.fromEntries(now);
+		return [];
+	}
+	const known = new Map(Object.entries(before).map(([key, version]) => [key, String(version)]));
+	const touched = [...now]
+		.filter(([key, version]) => known.get(key) !== version)
+		.slice(0, PER_POLL);
+	const absent = [...known.keys()].filter((key) => !now.has(key)).slice(0, PER_POLL);
+	if (touched.length === 0 && absent.length === 0) return [];
+
+	const items: INodeExecutionData[] = [];
+	const records = await readRecords(
+		client,
+		model,
+		set,
+		touched.map(([key]) => key),
+	);
+	for (const [key, version] of touched) {
+		const event = known.has(key) ? 'changed' : 'new';
+		known.set(key, version);
+		const record = records.get(key);
+		if (record && events.has(event))
+			items.push({ json: { ...record, _event: event, _object: set } });
+	}
+	// A record saved while the pages were read can slip between two of them, so an absent one is asked for by its key.
+	const still = await readRecords(client, model, set, absent);
+	for (const key of absent.filter((candidate) => !still.has(candidate))) {
+		known.delete(key);
+		if (events.has('deleted'))
+			items.push({ json: { Ref_Key: key, _event: 'deleted', _object: set } });
+	}
+	data.versions = Object.fromEntries(known);
+	return items;
+}
+
+/** Takes the events the 1C extension recorded with each save, and confirms them with the next poll. */
+export async function pollExtension(
+	fn: IPollFunctions,
+	client: ClientContext,
+	model: ODataModel,
+): Promise<INodeExecutionData[]> {
+	const sets: unknown = fn.getNodeParameter('extensionSets', []);
+	if (!Array.isArray(sets) || sets.length === 0) throw invalid('Choose what to watch.');
+	const types = sets.map((set) => watched(model, set));
+	const events = chosen(fn, 'extensionEvents', ['created', 'posted']);
+	if (fn.getMode() === 'manual') return await sample(client, model, types[0], [...events][0]);
+
+	const data = fn.getWorkflowStaticData('node');
+	const base = `${client.creds.origin}${client.creds.basePath}`;
+	const known = data.subscribed === base && typeof data.subscription === 'string';
+	const subscription = known ? (data.subscription as string) : randomUUID();
+	const answer = await extensionRequest(client, 'POST', 'events', {
+		body: {
+			subscription,
+			types,
+			confirm: known && Array.isArray(data.received) ? data.received : [],
+			ignoreOwn: fn.getNodeParameter('ignoreOwn', true) === true,
+			limit: PER_POLL,
+		},
+	});
+	if (!Array.isArray(answer.events) || !answer.events.every(isRow)) throw oneCError('BAD_RESPONSE');
+	if (known && answer.started === true) {
+		fn.logger.warn(
+			'1C had dropped the subscription of this trigger, because nothing asked for its events for seven days. Changes made in 1C since then are not reported.',
+		);
+	}
+	const wanted = answer.events.filter(
+		(event) => events.has(String(event.event)) || (event.isNew === true && events.has('created')),
+	);
+	const records = new Map<string, IDataObject>();
+	if (fn.getNodeParameter('includeRecord', true) === true) {
+		for (const type of types) {
+			const keys = wanted
+				.filter((event) => event.type === type && event.event !== 'deleted')
+				.map((event) => String(event.Ref_Key).toLowerCase());
+			for (const [key, record] of await readRecords(client, model, type, [...new Set(keys)])) {
+				records.set(`${type}\n${key}`, record);
+			}
+		}
+	}
+	// Stored last: a failure above leaves the events unconfirmed, and the next poll gets them again.
+	data.subscribed = base;
+	data.subscription = subscription;
+	data.received = answer.events.map((event) => String(event.id));
+	return wanted.map(({ event, isNew, type, Ref_Key, time, user }) => ({
+		json: {
+			Ref_Key,
+			...records.get(`${String(type)}\n${String(Ref_Key).toLowerCase()}`),
+			_event: event,
+			_isNew: isNew,
+			_object: type,
+			_time: time,
+			_user: user,
+		} as IDataObject,
+	}));
+}

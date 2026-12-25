@@ -27,6 +27,13 @@ export const metadataProperties: INodeProperties[] = [
 		displayOptions: { show: { resource: ['metadata'] } },
 		options: [
 			{
+				name: 'Check Connection',
+				value: 'checkConnection',
+				description:
+					'What works with this 1C: the published objects, and what the extension can do here',
+				action: 'Check what works with this 1C',
+			},
+			{
 				name: 'Describe Object',
 				value: 'describeEntitySet',
 				description: 'Fields, tabular sections and functions of one published object',

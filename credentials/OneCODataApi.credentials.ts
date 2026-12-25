@@ -67,6 +67,15 @@ export class OneCODataApi implements ICredentialType {
 				'Read and write allows creating, changing and posting records, and HTTP service calls. Give such a credential a 1C user whose role allows only the objects n8n may change.',
 		},
 		{
+			displayName: '1C Time Zone',
+			name: 'timeZone',
+			type: 'string',
+			default: '',
+			placeholder: 'e.g. Europe/Chisinau',
+			description:
+				'The time zone of the 1C server. 1C keeps local times without a zone, and the node needs it to know what "now" is there. Leave empty to use the time zone of the workflow.',
+		},
+		{
 			displayName: 'How to Pass Virtual-Table Parameters',
 			name: 'virtualTableParameters',
 			type: 'options',

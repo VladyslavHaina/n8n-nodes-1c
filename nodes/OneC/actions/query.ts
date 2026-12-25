@@ -1,0 +1,76 @@
+import type { IDataObject } from 'n8n-workflow';
+import { extensionRequest, rowsOf } from '../../shared/extension';
+import { invalid, oneCError } from '../../shared/odata/errors';
+import {
+	booleanLiteral,
+	guidLiteral,
+	localTime,
+	normalizeDateTime,
+	numberLiteral,
+} from '../../shared/odata/literals';
+import { cleanRecord } from '../../shared/output';
+import type { ActionContext, ActionRunner } from '../../shared/types';
+import type { Row } from './common';
+import { cut, limitsOf, readRows, readText, textOf } from './common';
+
+const PARAMETER_NAME = /^[\p{L}_][\p{L}\p{N}_]{0,79}$/u;
+
+function valueFor(ctx: ActionContext, type: string, value: unknown): unknown {
+	switch (type) {
+		case 'text':
+			return typeof value === 'string' ? value : String(value ?? '');
+		case 'number':
+			return Number(numberLiteral(value as number | string));
+		case 'boolean':
+			return booleanLiteral(value as boolean | string) === 'true';
+		case 'date':
+			return normalizeDateTime(localTime(value, ctx.timeZone) as string);
+		default:
+			return guidLiteral(value as string).slice(5, -1);
+	}
+}
+
+/** The parameters of the query text, written there as &Name. */
+function parameters(ctx: ActionContext): Row[] {
+	return readRows(ctx, 'queryParameters', 'parameters', 'Query Parameters').map((row) => {
+		const name = textOf(row.name).replace(/^&/, '');
+		if (!PARAMETER_NAME.test(name)) {
+			throw invalid(
+				`Query parameter ${JSON.stringify(name)}: use the name from the query, without &.`,
+			);
+		}
+		const kind = textOf(row.type) || 'text';
+		const type = kind === 'record' ? textOf(row.object) : kind;
+		if (type === '')
+			throw invalid(`Query parameter ${name}: choose the object the key belongs to.`);
+		// A list, for conditions such as Ссылка В (&Список).
+		const convert = (value: unknown) => {
+			try {
+				return valueFor(ctx, type, value);
+			} catch (error) {
+				throw invalid(`Query parameter ${name}: ${(error as Error).message}`);
+			}
+		};
+		return {
+			name,
+			type,
+			value: Array.isArray(row.value) ? row.value.map(convert) : convert(row.value),
+		};
+	});
+}
+
+export const runQuery: ActionRunner = async (ctx, operation) => {
+	if (operation !== 'run')
+		throw oneCError('INVALID_INPUT', { message: 'Unknown query operation.' });
+	const text = readText(ctx, 'queryText', 'Query').trim();
+	if (text === '') throw invalid('Enter the query.');
+	const { max } = limitsOf(ctx);
+	const answer = await extensionRequest(ctx.client, 'POST', 'query', {
+		body: { text, parameters: parameters(ctx), limit: max },
+	});
+	const items = rowsOf(answer).map((row) => ({
+		json: cleanRecord(row, { toolMode: ctx.toolMode }) as IDataObject,
+	}));
+	if (answer.truncated === true && items.length > 0) items[items.length - 1].json.truncated = true;
+	return cut(items, max);
+};

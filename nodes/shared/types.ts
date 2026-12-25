@@ -14,6 +14,8 @@ export interface OneCCredentials {
 	password: string;
 	access: 'read' | 'readWrite';
 	virtualTableParameters: 'query' | 'path' | 'pathDoubled';
+	/** The time zone of the 1C server; empty means the time zone of the workflow. */
+	timeZone: string;
 	cfAccess?: { id: string; secret: string };
 	cacheKey: string;
 }
@@ -27,7 +29,7 @@ export interface ClientContext {
 }
 
 export interface ODataRequest {
-	method: 'GET' | 'POST' | 'PATCH';
+	method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
 	path: string;
 	query?: Array<[string, string]>;
 	body?: unknown;
@@ -282,6 +284,8 @@ export interface ActionContext {
 	creds: OneCCredentials;
 	toolMode: boolean;
 	client: ClientContext;
+	/** The time zone 1C keeps its dates in. */
+	timeZone: string;
 	model(): Promise<ODataModel>;
 }
 

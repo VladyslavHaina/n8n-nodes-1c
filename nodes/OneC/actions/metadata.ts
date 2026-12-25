@@ -1,4 +1,6 @@
-import { oneCError } from '../../shared/odata/errors';
+import type { IDataObject } from 'n8n-workflow';
+import { extensionRequest } from '../../shared/extension';
+import { OneCError, oneCError } from '../../shared/odata/errors';
 import {
 	compositeFields,
 	entityTypeOf,
@@ -8,7 +10,7 @@ import {
 	tabularSections,
 } from '../../shared/odata/metadata';
 import { assertName } from '../../shared/odata/url';
-import type { ActionRunner, EdmProperty } from '../../shared/types';
+import type { ActionContext, ActionRunner, EdmProperty } from '../../shared/types';
 import { KIND_OPTIONS } from '../descriptions/metadata';
 
 // New objects every time: the model is shared by every execution and must not be changed.
@@ -16,7 +18,25 @@ function fieldList(fields: EdmProperty[]) {
 	return fields.map(({ name, type, nullable }) => ({ name, type, nullable }));
 }
 
+/** What works with this 1C: the published objects, and the extension with the reasons for what it cannot do. */
+async function checkConnection(ctx: ActionContext): Promise<IDataObject> {
+	const model = await ctx.model();
+	const kinds: Record<string, number> = {};
+	for (const name of model.entitySets.keys()) {
+		if (!isTabularSection(model, name)) kinds[setKind(name)] = (kinds[setKind(name)] ?? 0) + 1;
+	}
+	const extension = await extensionRequest(ctx.client, 'GET', 'info').then(
+		(info) => ({ installed: true, ...info }),
+		(error: unknown) => {
+			if (!(error instanceof OneCError)) throw error;
+			return { installed: false, reason: error.message };
+		},
+	);
+	return { access: ctx.creds.access, publishedObjects: kinds, extension };
+}
+
 export const runMetadata: ActionRunner = async (ctx, operation) => {
+	if (operation === 'checkConnection') return [{ json: await checkConnection(ctx) }];
 	if (operation === 'listEntitySets') {
 		const kinds: unknown = ctx.fn.getNodeParameter('kinds', ctx.itemIndex, []);
 		const known = new Set(KIND_OPTIONS.map((option) => option.value));

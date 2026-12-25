@@ -25,6 +25,7 @@ export function createActionContext(opts: ActionContextOptions = {}): {
 		creds,
 		toolMode,
 		client,
+		timeZone: creds.timeZone || fn.getTimezone(),
 		model: () => getModel(client),
 	};
 	return { ctx, fn };

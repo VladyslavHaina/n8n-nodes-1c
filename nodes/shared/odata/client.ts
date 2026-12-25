@@ -215,8 +215,9 @@ async function send(
 		maxResponseBodyBytes: toolCaps ? MAX_BYTES_TOOL : MAX_BYTES[kind],
 	};
 	if (body !== undefined && method !== 'GET') {
-		options.body = Buffer.from(JSON.stringify(body), 'utf8');
-		headers['Content-Type'] = 'application/json; charset=utf-8';
+		const file = Buffer.isBuffer(body);
+		options.body = file ? body : Buffer.from(JSON.stringify(body), 'utf8');
+		headers['Content-Type'] = file ? 'application/octet-stream' : 'application/json; charset=utf-8';
 	}
 	// axios's timeout limits each wait for the next bytes, so a tool needs a deadline for the whole request.
 	const deadline = toolCaps ? AbortSignal.timeout(TIMEOUT_TOOL_MS) : undefined;

@@ -648,17 +648,19 @@ test('a price dated exactly now is quoted', TIMEOUT, async (t) => {
 	assert.equal(itemsOf(result)[0].price, 2899);
 	// Only the first 19 characters of Period count, so a fraction of a second is not later.
 	const ctx = contextFor(mock, { searchText: 'Samsung', stockSource: 'none' });
-	ctx.fn.getTimezone = () => {
-		const row = {
-			Period: '2026-11-24T10:00:00.000',
-			Номенклатура_Key: IDS.samsung,
-			ВидЦены_Key: IDS.priceRetail,
-			Цена: 2799,
-		};
-		// Armed as the price lookup starts, so it answers the price call and not the search.
-		mock.set({ failNext: { status: 200, body: { value: [row] } } });
-		return 'Europe/Chisinau';
-	};
+	Object.defineProperty(ctx, 'timeZone', {
+		get() {
+			const row = {
+				Period: '2026-11-24T10:00:00.000',
+				Номенклатура_Key: IDS.samsung,
+				ВидЦены_Key: IDS.priceRetail,
+				Цена: 2799,
+			};
+			// Armed as the price lookup starts, so it answers the price call and not the search.
+			mock.set({ failNext: { status: 200, body: { value: [row] } } });
+			return 'Europe/Chisinau';
+		},
+	});
 	const [faked] = await runProduct(ctx, 'checkAvailability');
 	assert.equal(itemsOf(faked.json)[0].price, 2799);
 });
