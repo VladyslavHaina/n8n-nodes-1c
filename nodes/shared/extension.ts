@@ -95,6 +95,38 @@ export async function saveBatch(
 	});
 }
 
+const REMEMBER_MS = 10 * 60_000;
+const batchVersions = new Map<string, { version?: string; until: number }>();
+// 1C that does not answer now says nothing about the extension.
+const NOT_NOW = new Set<OneCErrorCode>([
+	'BUSY',
+	'RATE_LIMITED',
+	'UNAVAILABLE',
+	'TIMEOUT',
+	'UNREACHABLE',
+	'CANCELLED',
+]);
+
+/**
+ * The version of the extension when its batch action can do all that a write over OData does, else undefined. In Safe
+ * mode it cannot: 1C then blocks the raised rights that posting code often needs.
+ */
+export async function batchVersion(ctx: ClientContext): Promise<string | undefined> {
+	const key = ctx.creds.cacheKey;
+	const known = batchVersions.get(key);
+	if (known !== undefined && known.until > Date.now()) return known.version;
+	const info = await extensionRequest(ctx, 'GET', 'info').catch(
+		(error: unknown): Record<string, unknown> | undefined => {
+			if (error instanceof OneCError) return NOT_NOW.has(error.code) ? undefined : {};
+			throw error;
+		},
+	);
+	if (info === undefined) return undefined;
+	const version = info.safeMode === false ? String(info.version) : undefined;
+	batchVersions.set(key, { version, until: Date.now() + REMEMBER_MS });
+	return version;
+}
+
 function explain(error: OneCError, toolMode: boolean): OneCError {
 	const parsed = parseJson(error.body ?? '');
 	const own = isRow(parsed) && isRow(parsed.error) ? parsed.error : undefined;

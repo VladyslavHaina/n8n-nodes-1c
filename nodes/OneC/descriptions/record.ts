@@ -240,7 +240,7 @@ export const recordProperties: INodeProperties[] = [
 				type: 'string',
 				default: '',
 				description:
-					'The DataVersion read before. If 1C holds another version, the update stops with a conflict instead of overwriting changes made since. Leave empty to skip the check.',
+					'The DataVersion read before. If 1C holds another version, the update stops with a conflict instead of overwriting changes made since. For a catalog item or a document, version 1.1.0 or later of the 1C extension, with Safe mode off, compares it while the record is locked. Otherwise two writers at the same moment can both pass the check. Leave empty to skip the check.',
 				displayOptions: show('update'),
 			},
 			{
@@ -345,7 +345,7 @@ export const recordProperties: INodeProperties[] = [
 				type: 'boolean',
 				default: true,
 				description:
-					'Whether to change a posted document too: the node unposts it, changes it and posts it again. If a step fails, the node posts the document as it was, or says that it is unposted; do not use Retry On Fail with this option. Without it a posted document is refused.',
+					'Whether to change a posted document too and post it again. With the 1C extension, and Safe mode off for it, 1C does both in one transaction or changes nothing. Otherwise the node unposts the document, changes it and posts it: if a step fails, the node posts it as it was, or says that it is unposted, so do not use Retry On Fail then. Without this option a posted document is refused.',
 				displayOptions: show('update'),
 			},
 			{

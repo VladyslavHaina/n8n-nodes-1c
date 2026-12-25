@@ -1,5 +1,5 @@
 import type { IDataObject, INodeExecutionData } from 'n8n-workflow';
-import { saveBatch } from '../../shared/extension';
+import { batchVersion, saveBatch } from '../../shared/extension';
 import { odataRequest } from '../../shared/odata/client';
 import {
 	invalid,
@@ -95,9 +95,15 @@ const MAX_KEY_LENGTH = 200;
 // One transaction holds locks in 1C for all its records.
 const MAX_TOGETHER = 200;
 const MAX_NAMES = 30;
+// The kinds of which the batch action of the extension writes every field that OData writes.
+const BATCH_KINDS = new Set<SetKind>(['catalog', 'document']);
+// The extension refuses a text that OData cuts, and may have been removed meanwhile. Nothing is saved then.
+const NOT_IN_BATCH = new Set<OneCErrorCode>(['INVALID_VALUE', 'CONFIGURATION']);
 const SAFE = 'Running it again is safe.';
 // A second run finds an unposted document and leaves it so.
 const POST_FIRST = 'Post it yourself before you run this again.';
+const OLD_MOVEMENTS =
+	'The change is saved, but somebody posted the document at the same moment, so its register records still show the old data. Unpost the document and post it again.';
 
 /** 1C may have done a write whose answer was lost, so the error must not read as if nothing had happened. */
 export function unanswered(error: unknown, again = SAFE): never {
@@ -571,25 +577,75 @@ async function update(ctx: ActionContext): Promise<INodeExecutionData[]> {
 	const expected = readText(ctx, 'expectedDataVersion', 'Expected Data Version').trim();
 	const t = await target(ctx);
 	const data = await prepare(ctx, t, givenData(ctx, t));
-	const path = keyPath(t.set, key);
-	const current = await readFields(ctx, t, path, ['DataVersion', 'Posted']);
+	const current = await readFields(ctx, t, keyPath(t.set, key), ['DataVersion', 'Posted']);
 	if (expected !== '' && current.DataVersion !== expected) throw oneCError('CONFLICT');
-	const again = param(ctx, 'repost', false) === true;
-	const repost = again && current.Posted === true;
-	if (current.Posted === true && !repost) {
+	const again = t.kind === 'document' && param(ctx, 'repost', false) === true;
+	if (current.Posted === true && !again) {
 		throw oneCError('CONFIGURATION', {
 			message: isSimple(ctx)
 				? 'The document is posted. Turn on the option Post Again to unpost it, change it and post it again.'
 				: 'The document is posted. Unpost it, update, then post again.',
 		});
 	}
+	const json =
+		(await updateAtOnce(ctx, t, key, data, again, expected)) ??
+		(await updateInSteps(ctx, t, key, data, again, current));
+	if (again && json.Posted === false) {
+		const warnings = Array.isArray(json._warnings) ? json._warnings : [];
+		json._warnings = [...warnings, 'The document was not posted before, so it was not posted now.'];
+	}
+	return [{ json }];
+}
+
+/** The change, and the posting after it, in one transaction of the extension; undefined when that is not possible. */
+async function updateAtOnce(
+	ctx: ActionContext,
+	t: Target,
+	key: string,
+	data: Row,
+	again: boolean,
+	expected: string,
+): Promise<IDataObject | undefined> {
+	if (!BATCH_KINDS.has(t.kind) || (!again && expected === '')) return undefined;
+	const version = await batchVersion(ctx.client);
+	// Version 1.0.0 of the extension does not compare the DataVersion.
+	if (version === undefined || (!again && version === '1.0.0')) return undefined;
+	const item = {
+		type: t.set,
+		mode: 'update',
+		id: key,
+		data,
+		// 1C runs no such check over OData.
+		checkRequired: false,
+		...(expected === '' ? {} : { version: expected }),
+	};
+	try {
+		await saveBatch(ctx.client, { items: [item] });
+	} catch (error) {
+		if (error instanceof OneCError && NOT_IN_BATCH.has(error.code)) return undefined;
+		return unanswered(error);
+	}
+	const stored = await readRow(ctx, keyPath(t.set, key)).catch(() => undefined);
+	return written(ctx, t, key, data, stored);
+}
+
+/** Over OData each step is a request of its own, so another user can change the document between two of them. */
+async function updateInSteps(
+	ctx: ActionContext,
+	t: Target,
+	key: string,
+	data: Row,
+	again: boolean,
+	current: Row,
+): Promise<IDataObject> {
+	const repost = again && current.Posted === true;
 	const change = async () => {
 		const { DataVersion: version } = repost
 			? await setPosted(ctx, t, key, false, { version: current.DataVersion })
 			: current;
 		return await odataRequest(ctx.client, {
 			method: 'PATCH',
-			path,
+			path: keyPath(t.set, key),
 			body: data,
 			kind: 'data',
 			ifMatch: typeof version === 'string' ? version : undefined,
@@ -609,17 +665,18 @@ async function update(ctx: ActionContext): Promise<INodeExecutionData[]> {
 		return halfDone(error, `The document may now be unposted in 1C. Check it. ${POST_FIRST}`);
 	});
 	const json = written(ctx, t, key, data, response.json);
-	if (repost) {
-		const posted = await postSaved(ctx, t, key).catch((error: unknown) =>
-			halfDone(error, POST_FIRST),
-		);
-		return [{ json: { ...json, ...posted } }];
+	// 1C changes a posted document and leaves its register records as they were.
+	const postedMeanwhile =
+		t.kind === 'document' && isRow(response.json) && response.json.Posted === true;
+	if (postedMeanwhile && !again) throw oneCError('CONFLICT', { message: OLD_MOVEMENTS });
+	if (!repost && !postedMeanwhile) return json;
+	if (postedMeanwhile) {
+		await setPosted(ctx, t, key, false).catch((error: unknown) => halfDone(error, OLD_MOVEMENTS));
 	}
-	if (again && t.kind === 'document') {
-		const warnings = Array.isArray(json._warnings) ? json._warnings : [];
-		json._warnings = [...warnings, 'The document was not posted before, so it was not posted now.'];
-	}
-	return [{ json }];
+	const posted = await postSaved(ctx, t, key).catch((error: unknown) =>
+		halfDone(error, POST_FIRST),
+	);
+	return { ...json, ...posted };
 }
 
 /** Post Again broke off between two steps, and a second run does not put that right by itself. */

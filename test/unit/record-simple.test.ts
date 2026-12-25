@@ -1001,6 +1001,46 @@ test(
 	},
 );
 
+/** Runs the update while a colleague posts the document just before the change reaches 1C. */
+async function postedMeanwhile(mock: MockOData, key: string, options: IDataObject) {
+	const parameters = { entitySet: ORDERS, key, ...json({ Комментарий: 'nou' }), options };
+	const { ctx, fn } = context(mock, { parameters });
+	intercept(fn, (_n, method) => {
+		if (method === 'PATCH') stored(mock, ORDERS, key).Posted = true;
+		return undefined;
+	});
+	return (await runRecord(ctx, 'update'))[0].json;
+}
+
+test(
+	'Post Again posts once more when a colleague posted the document before the change',
+	T,
+	async (t) => {
+		for (const key of [IDS.orderPosted, IDS.orderDraft]) {
+			const mock = await start(t);
+			const order = await postedMeanwhile(mock, key, { repost: true });
+			assert.deepEqual([order.Posted, order._warnings], [true, undefined]);
+			assert.deepEqual(
+				steps(mock).filter((step) => step.startsWith('P')),
+				[
+					...(key === IDS.orderPosted ? ['POST Unpost'] : []),
+					`PATCH ${ORDERS}`,
+					'POST Unpost',
+					'POST Post',
+				],
+			);
+		}
+	},
+);
+
+test('an Update that met a posting says that the registers show the old data', T, async (t) => {
+	const mock = await start(t);
+	const said =
+		/^The change is saved, but somebody posted .* Unpost the document and post it again\.$/;
+	await assert.rejects(postedMeanwhile(mock, IDS.orderDraft, {}), fails('CONFLICT', said));
+	assert.equal(stored(mock, ORDERS, IDS.orderDraft).Комментарий, 'nou');
+});
+
 test('when 1C refuses to post again, the error says that the change is saved', T, async (t) => {
 	for (const step of [6, 7]) {
 		const mock = await start(t);
