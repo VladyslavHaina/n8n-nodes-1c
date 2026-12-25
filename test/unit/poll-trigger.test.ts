@@ -23,6 +23,8 @@ interface PollOptions {
 	mode?: 'trigger' | 'manual';
 	timezone?: string;
 	user?: { username: string; password: string };
+	/** Collects the failed executions that a poll reports while it goes on. */
+	gaps?: string[];
 }
 
 async function poll(odata: MockOData, opts: PollOptions = {}) {
@@ -48,6 +50,10 @@ async function poll(odata: MockOData, opts: PollOptions = {}) {
 		mode: opts.mode,
 		timezone: opts.timezone,
 	});
+	context.__emitError = (error) => {
+		if (opts.gaps === undefined) throw error;
+		opts.gaps.push(error.message);
+	};
 	return await new OneCTrigger().poll.call(context);
 }
 
@@ -278,6 +284,33 @@ test(
 		);
 		assert.equal(await poll(odata, { staticData: changes, parameters: newOrChanged }), null);
 		assert.equal(await poll(odata, { staticData: onlyNew }), null);
+	},
+);
+
+test(
+	'when most documents of the window change at once, as after a restored backup, it is said once and they are not emitted',
+	{ timeout: 20_000 },
+	async (t) => {
+		const odata = await startMockOData();
+		t.after(() => odata.close());
+		const old = addBurst(odata, 30, '2026-11-22T08:00:00', 1);
+		const staticData: IDataObject = {};
+		const gaps: string[] = [];
+		const options = { staticData, gaps, parameters: { event: 'newOrChanged' } };
+		await poll(odata, options);
+		for (const ref of old) storedRow(odata, ref).DataVersion = `restored-${ref}`;
+		const [added] = addBurst(odata, 1, '2026-11-22T11:00:00', 1);
+		assert.deepEqual(refs(await poll(odata, options)), [added]);
+		assert.equal(gaps.length, 1);
+		assert.match(gaps[0], /^30 of 3\d known records of Document_ЗаказКлиента have a new version/);
+		assert.equal(await poll(odata, options), null);
+		storedRow(odata, old[4]).DataVersion = 'edited';
+		assert.deepEqual(refs(await poll(odata, options)), [old[4]]);
+		assert.equal(gaps.length, 1);
+		// With New Document alone no change is emitted, so there is nothing to say.
+		for (const ref of old) storedRow(odata, ref).DataVersion = `again-${ref}`;
+		assert.equal(await poll(odata, { ...options, parameters: { event: 'new' } }), null);
+		assert.equal(gaps.length, 1);
 	},
 );
 

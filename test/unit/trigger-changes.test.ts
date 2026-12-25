@@ -17,8 +17,9 @@ import { IDS, startMockOData, TRADE_BASE } from '../mock/odata-server';
 const T = { timeout: 30_000 };
 const CLIENTS = 'Catalog_Контрагенты';
 const ORDERS = 'Document_ЗаказКлиента';
-const RECORDS_PER_POLL = 100;
-const EVENTS_PER_POLL = 500;
+const CHANGES_PER_POLL = 100;
+const RECORDS_PER_RUN = 1000;
+const EVENTS_PER_RUN = 5000;
 const COMPARE_MAX = 20_000;
 
 type FailNext = NonNullable<MockSettings['failNext']>;
@@ -31,12 +32,16 @@ interface PollOptions {
 	/** Runs before each request of the poll, with its decoded address. */
 	before?: (url: string) => void;
 	timeout?: number;
+	/** Collects the failed executions that a poll reports while it goes on. Without it such a report fails the poll. */
+	gaps?: string[];
+	/** The time n8n still gives this poll. */
+	budgetMs?: number;
 }
 
 /** One poll of the trigger, as n8n runs it. Null means that the workflow does not start. */
 async function poll(
 	origin: string,
-	{ parameters, state, mode, before, timeout }: PollOptions,
+	{ parameters, state, mode, before, timeout, gaps, budgetMs }: PollOptions,
 	see?: (fn: FakePollContext) => void,
 ): Promise<IDataObject[] | null> {
 	const fn = createPollContext({
@@ -56,6 +61,12 @@ async function poll(
 		before?.(decodeURIComponent(options.url));
 		return await send.call(this, name, timeout === undefined ? options : { ...options, timeout });
 	} as typeof send;
+	fn.__emitError = (error) => {
+		if (gaps === undefined) throw error;
+		assert.ok(error instanceof NodeApiError || error instanceof NodeOperationError);
+		gaps.push(error.message);
+	};
+	if (budgetMs !== undefined) fn.getPollBudgetMs = () => budgetMs;
 	see?.(fn);
 	const result = await new OneCTrigger().poll.call(fn);
 	return result && result[0].map((item) => item.json);
@@ -77,8 +88,20 @@ function last<V>(list: V[]): V {
 	return list[list.length - 1];
 }
 
+/** Requests for records: neither the metadata nor the count that a comparison asks for first. */
 function dataRequests(mock: MockOData): RequestLog[] {
-	return mock.log.filter((r) => !r.path.endsWith('$metadata'));
+	return mock.log.filter(
+		(r) => !r.path.endsWith('$metadata') && option(r, '$inlinecount') === undefined,
+	);
+}
+
+/** One poll as n8n 3 does it: with its own copy of the state, which is kept only when the poll does not fail. */
+async function pollOf3(origin: string, options: PollOptions & { state: IDataObject }) {
+	const state = structuredClone(options.state);
+	const items = await poll(origin, { ...options, state });
+	for (const key of Object.keys(options.state)) delete options.state[key];
+	Object.assign(options.state, state);
+	return items;
 }
 
 function stored(mock: MockOData, set: string, key: string): Row {
@@ -306,7 +329,7 @@ test('a record that is deleted before it can be read starts nothing as new', T, 
 
 test('more changes than one poll takes come with the next polls, each once', T, async (t) => {
 	const { mock, state, next } = await watchClients(t);
-	const keys = addMany(mock, CLIENTS, 2 * RECORDS_PER_POLL + 30);
+	const keys = addMany(mock, CLIENTS, 2 * CHANGES_PER_POLL + 30);
 	change(mock, CLIENTS, IDS.veter);
 	const seen: unknown[] = [];
 	const sizes: number[] = [];
@@ -317,7 +340,7 @@ test('more changes than one poll takes come with the next polls, each once', T, 
 			items.every((item) => item._event === (item.Ref_Key === IDS.veter ? 'changed' : 'new')),
 		);
 	}
-	assert.deepEqual(sizes, [RECORDS_PER_POLL, RECORDS_PER_POLL, 31]);
+	assert.deepEqual(sizes, [CHANGES_PER_POLL, CHANGES_PER_POLL, 31]);
 	assert.deepEqual(seen, [...keys, IDS.veter]);
 	assert.equal(Object.keys(state.versions as object).length, keys.length + 4);
 	// 1C fails on a longer chain of conditions, so the records are read ten at a time.
@@ -330,23 +353,67 @@ test('more changes than one poll takes come with the next polls, each once', T, 
 test('more deletions than one poll takes come with the next polls', T, async (t) => {
 	const mock = await startMockOData();
 	t.after(() => mock.close());
-	const keys = addMany(mock, CLIENTS, RECORDS_PER_POLL + 20);
+	const keys = addMany(mock, CLIENTS, CHANGES_PER_POLL + 20);
 	const parameters = comparing(CLIENTS, ['deleted']);
 	const state: IDataObject = {};
 	await poll(mock.url, { parameters, state });
 	mock.state.rows.set(CLIENTS, []);
 	const first = await poll(mock.url, { parameters, state });
 	const second = await poll(mock.url, { parameters, state });
-	assert.deepEqual([first?.length, second?.length], [RECORDS_PER_POLL, 24]);
+	assert.deepEqual([first?.length, second?.length], [CHANGES_PER_POLL, 24]);
 	const seen = new Set([...(first ?? []), ...(second ?? [])].map((item) => item.Ref_Key));
 	assert.ok(keys.every((key) => seen.has(key)) && seen.has(IDS.veter));
 	assert.equal(await poll(mock.url, { parameters, state }), null);
 });
 
+test(
+	'after a restored backup the new versions are remembered, and it is said once',
+	T,
+	async (t) => {
+		const mock = await startMockOData();
+		t.after(() => mock.close());
+		const keys = addMany(mock, CLIENTS, 30);
+		const state: IDataObject = {};
+		const gaps: string[] = [];
+		const parameters = comparing(CLIENTS);
+		const next = async () => await pollOf3(mock.url, { parameters, state, gaps });
+		assert.equal(await next(), null);
+		// 1C gives every record a new version when a backup is restored.
+		for (const row of mock.state.rows.get(CLIENTS) ?? [])
+			row.DataVersion = `restored-${row.Ref_Key}`;
+		mock.addRow(CLIENTS, { Ref_Key: ref(99), Description: 'Nou' });
+		assert.deepEqual(brief(await next()), [['new', ref(99)]], 'a new record is still new');
+		assert.equal(gaps.length, 1);
+		assert.match(
+			gaps[0],
+			/^34 of 34 known records of Catalog_Контрагенты have a new version at once/,
+		);
+		assert.equal(await next(), null);
+		change(mock, CLIENTS, keys[3]);
+		assert.deepEqual(brief(await next()), [['changed', keys[3]]]);
+		assert.equal(gaps.length, 1);
+	},
+);
+
+test('a change of many records, but not of most, is reported', T, async (t) => {
+	const mock = await startMockOData();
+	t.after(() => mock.close());
+	const keys = addMany(mock, CLIENTS, 60);
+	const state: IDataObject = {};
+	const parameters = comparing(CLIENTS);
+	assert.equal(await poll(mock.url, { parameters, state }), null);
+	for (const key of keys.slice(0, 32)) change(mock, CLIENTS, key);
+	assert.equal((await poll(mock.url, { parameters, state }))?.length, 32);
+	// Most of a short list is an ordinary day's work.
+	const few = await watchClients(t);
+	for (const key of [IDS.veter, IDS.stefan, IDS.popescu]) change(few.mock, CLIENTS, key);
+	assert.equal((await few.next())?.length, 3);
+});
+
 test('changes nobody asked for do not hold up the others', T, async (t) => {
 	const { mock, next } = await watchClients(t, CLIENTS, ['changed']);
 	// The new ones come first in the order of the keys, and there are more of them than one poll takes.
-	const keys = addMany(mock, CLIENTS, RECORDS_PER_POLL + 100);
+	const keys = addMany(mock, CLIENTS, CHANGES_PER_POLL + 100);
 	change(mock, CLIENTS, IDS.veter);
 	assert.deepEqual(brief(await next()), [['changed', IDS.veter]]);
 	assert.equal(await next(), null);
@@ -372,14 +439,18 @@ test(
 		assert.equal(Object.keys(state.versions as object).length, COMPARE_MAX);
 		const same = keeps(state);
 		rows.push({ Ref_Key: ref(COMPARE_MAX + 1), DataVersion: 'v1' });
-		await assert.rejects(poll(mock.url, { parameters, state }), (error: unknown) => {
-			assert.ok(error instanceof NodeOperationError);
-			assert.equal(
-				error.message,
-				`${CLIENTS} has more than ${COMPARE_MAX} records, too many to compare. Watch it with the 1C extension, or documents by their date.`,
-			);
-			return true;
-		});
+		const read = dataRequests(mock).length;
+		for (const mode of ['trigger', 'manual'] as const) {
+			await assert.rejects(poll(mock.url, { parameters, state, mode }), (error: unknown) => {
+				assert.ok(error instanceof NodeOperationError);
+				assert.equal(
+					error.message,
+					`${CLIENTS} has ${COMPARE_MAX + 1} records, and at most ${COMPARE_MAX} can be compared. Watch it with the 1C extension, or documents by their date.`,
+				);
+				return true;
+			});
+		}
+		assert.equal(dataRequests(mock).length, read, 'the count is enough to refuse');
 		same();
 	},
 );
@@ -549,7 +620,9 @@ interface Answer {
 	headers?: Record<string, string>;
 }
 
-const EVENTS_PATH = '/trade/hs/n8n-polidataverse/v1/events';
+const SERVICE_PATH = '/trade/hs/n8n-polidataverse/v1/';
+const SAFE_MODE =
+	'The extension runs in safe mode. An administrator can clear Safe mode for it in Configuration extensions.';
 
 /** The /events service of the extension, as extension/src has it: what is not confirmed comes again. */
 class Extension {
@@ -559,6 +632,10 @@ class Extension {
 	readonly subscriptions = new Set<string>();
 	/** Answers the next request with this instead of the events. */
 	next?: Answer;
+	/** 1C answers as if the extension were switched off, or refuses events in Safe mode. */
+	state: 'on' | 'off' | 'safe' = 'on';
+	/** The next answer says that nothing had asked for more than seven days. */
+	missed = false;
 	/** The connection breaks after the next request was handled, so its answer is lost. */
 	loseNext = false;
 	delayMs = 0;
@@ -584,14 +661,32 @@ class Extension {
 		const { next } = this;
 		this.next = undefined;
 		if (next) return next;
+		if (this.state === 'off') return { status: 404, body: '' };
+		if (this.state === 'safe') {
+			return { status: 501, body: own('not_supported_here', SAFE_MODE) };
+		}
 		this.queue = this.queue.filter(({ id }) => !asked.confirm.includes(id));
 		const started = !this.subscriptions.has(asked.subscription);
 		this.subscriptions.add(asked.subscription);
 		const events = this.queue.slice(0, asked.limit);
+		const { missed } = this;
+		this.missed = false;
 		return {
 			status: 200,
-			body: { started, events, more: this.queue.length > events.length },
+			body: {
+				started,
+				...(missed ? { missed } : {}),
+				events,
+				more: this.queue.length > events.length,
+			},
 		};
+	}
+
+	info(): Answer {
+		if (this.state === 'off') return { status: 404, body: '' };
+		const events =
+			this.state === 'safe' ? { available: false, reason: SAFE_MODE } : { available: true };
+		return { status: 200, body: { api: 1, version: '1.1.0', capabilities: { events } } };
 	}
 }
 
@@ -599,7 +694,7 @@ function watching(sets: string[], more: IDataObject = {}): IDataObject {
 	return { watch: 'extension', extensionSets: sets, ...more };
 }
 
-/** A 1C base with the extension: /events is answered here, everything else by the simulator. */
+/** A 1C base with the extension: it is answered here, everything else by the simulator. */
 async function startBase(t: TestContext) {
 	const mock = await startMockOData();
 	const extension = new Extension();
@@ -608,8 +703,11 @@ async function startBase(t: TestContext) {
 		req.on('data', (chunk: Buffer) => chunks.push(chunk));
 		req.on('end', () => {
 			const body = Buffer.concat(chunks);
-			if (req.url === EVENTS_PATH && req.method === 'POST') {
-				const answer = extension.answer(JSON.parse(body.toString('utf8')) as Asked);
+			if (req.url?.startsWith(SERVICE_PATH)) {
+				const answer =
+					req.url === `${SERVICE_PATH}events`
+						? extension.answer(JSON.parse(body.toString('utf8')) as Asked)
+						: extension.info();
 				if (extension.loseNext) {
 					extension.loseNext = false;
 					req.socket.destroy();
@@ -645,17 +743,16 @@ async function startBase(t: TestContext) {
 async function subscribe(t: TestContext, parameters: IDataObject = watching([ORDERS])) {
 	const base = await startBase(t);
 	const state: IDataObject = {};
-	const warnings: string[] = [];
+	const gaps: string[] = [];
 	const next = async (more: PollOptions = {}) =>
-		await poll(base.url, { parameters, state, ...more }, (fn) => {
-			fn.logger.warn = (message: string) => void warnings.push(message);
-		});
+		await poll(base.url, { parameters, state, gaps, ...more });
 	assert.equal(await next(), null, 'the first poll only subscribes');
-	return { ...base, state, warnings, next };
+	assert.deepEqual(gaps, [], 'a new subscription is not a dropped one');
+	return { ...base, state, gaps, next };
 }
 
 test('the first poll subscribes to the chosen objects and starts nothing', T, async (t) => {
-	const { mock, extension, state, warnings } = await subscribe(t, watching([ORDERS, CLIENTS]));
+	const { mock, extension, state } = await subscribe(t, watching([ORDERS, CLIENTS]));
 	const [asked, ...others] = extension.asked;
 	assert.equal(others.length, 0);
 	const { subscription, ...rest } = asked;
@@ -664,10 +761,9 @@ test('the first poll subscribes to the chosen objects and starts nothing', T, as
 		types: [ORDERS, CLIENTS],
 		confirm: [],
 		ignoreOwn: true,
-		limit: RECORDS_PER_POLL,
+		limit: RECORDS_PER_RUN,
 	});
 	assert.equal(state.subscription, subscription);
-	assert.deepEqual(warnings, [], 'a new subscription is not a dropped one');
 	assert.equal(dataRequests(mock).length, 0);
 });
 
@@ -779,7 +875,7 @@ test(
 			],
 		);
 		await next();
-		assert.deepEqual(last(extension.asked).confirm, ids, 'the others are confirmed too');
+		assert.deepEqual(last(extension.asked).confirm.sort(), ids.sort(), 'the others too');
 	},
 );
 
@@ -899,16 +995,21 @@ test('several objects keep the order of 1C, and each record is read once', T, as
 	);
 });
 
-test('more events than one poll takes come in order over several polls', T, async (t) => {
-	const { mock, extension, next } = await subscribe(t);
-	const keys = Array.from({ length: RECORDS_PER_POLL + 12 }, (_, i) => ref(i + 1));
+function addOrders(mock: MockOData, extension: Extension, count: number): string[] {
+	const keys = Array.from({ length: count }, (_, i) => ref(i + 1));
 	for (const key of keys) {
 		mock.addRow(ORDERS, { Ref_Key: key, Number: key.slice(-4), Date: '2026-12-25T10:00:00' });
 		extension.changed('posted', ORDERS, key);
 	}
+	return keys;
+}
+
+test('more events than one run takes come in order over several polls', T, async (t) => {
+	const { mock, extension, next } = await subscribe(t);
+	const keys = addOrders(mock, extension, RECORDS_PER_RUN + 12);
 	const first = await next();
 	const second = await next();
-	assert.deepEqual([first?.length, second?.length], [RECORDS_PER_POLL, 12]);
+	assert.deepEqual([first?.length, second?.length], [RECORDS_PER_RUN, 12]);
 	const seen = [...(first ?? []), ...(second ?? [])];
 	assert.deepEqual(
 		seen.map((item) => [item.Ref_Key, item.Number]),
@@ -918,10 +1019,87 @@ test('more events than one poll takes come in order over several polls', T, asyn
 	assert.equal(extension.queue.length, 0);
 });
 
-test('without the records one poll takes more events', T, async (t) => {
+test('without the records one run takes more events', T, async (t) => {
 	const { extension } = await subscribe(t, watching([ORDERS], { includeRecord: false }));
-	assert.equal(extension.asked[0].limit, EVENTS_PER_POLL);
+	assert.equal(extension.asked[0].limit, EVENTS_PER_RUN);
 });
+
+test('a big run is confirmed in parts, and nothing comes twice meanwhile', T, async (t) => {
+	const { extension, next } = await subscribe(t, watching([ORDERS], { includeRecord: false }));
+	for (let i = 1; i <= 2300; i++) extension.changed('posted', ORDERS, ref(i));
+	assert.equal((await next())?.length, 2300);
+	extension.changed('posted', ORDERS, IDS.orderPosted);
+	// On a slow 1C the time of a poll is up after each part.
+	assert.equal(await next({ budgetMs: 0 }), null);
+	assert.equal(await next({ budgetMs: 0 }), null);
+	assert.deepEqual(brief(await next({ budgetMs: 0 })), [['posted', IDS.orderPosted]]);
+	assert.deepEqual(
+		extension.asked.slice(2).map((asked) => asked.confirm.length),
+		[1000, 1000, 300],
+	);
+	assert.equal(await next(), null);
+	assert.equal(extension.queue.length, 0);
+});
+
+test('one poll reads past thousands of events nobody asked for', T, async (t) => {
+	const { extension, state, next } = await subscribe(t);
+	const early = extension.changed('posted', ORDERS, IDS.orderPosted);
+	// An import saves an order again and again; only Created and Posted are watched.
+	for (let i = 0; i < 3 * RECORDS_PER_RUN; i++) extension.changed('saved', ORDERS, ref(1));
+	const late = extension.changed('posted', ORDERS, IDS.orderDraft);
+	const posted = [
+		['posted', IDS.orderPosted],
+		['posted', IDS.orderDraft],
+	];
+	assert.deepEqual(brief(await next()), posted);
+	// What the workflow gets waits in 1C for the next poll, in case n8n does not keep this one.
+	const waiting = extension.queue.map(({ id }) => id);
+	assert.deepEqual([waiting[0], last(waiting)], [early, late]);
+	assert.ok(waiting.length < RECORDS_PER_RUN, 'the rest is confirmed at once');
+	assert.deepEqual((state.received as string[]).sort(), waiting.sort());
+	assert.equal(await next(), null);
+	assert.equal(extension.queue.length, 0);
+});
+
+test(
+	'a poll that read on and then fails or is abandoned loses and doubles nothing',
+	T,
+	async (t) => {
+		const { mock, extension, state, url } = await subscribe(t);
+		extension.changed('posted', ORDERS, IDS.orderPosted);
+		for (let i = 0; i < 2 * RECORDS_PER_RUN; i++) extension.changed('saved', ORDERS, ref(1));
+		extension.changed('posted', ORDERS, IDS.orderDraft);
+		const parameters = watching([ORDERS]);
+		mock.set({ failNext: { status: 500, body: 'fatal' } });
+		await assert.rejects(pollOf3(url, { parameters, state }), { message: MESSAGES.SERVER_ERROR });
+		// n8n 3 drops what an abandoned poll returns, and its state.
+		assert.equal((await poll(url, { parameters, state: structuredClone(state) }))?.length, 2);
+		assert.deepEqual(brief(await pollOf3(url, { parameters, state })), [
+			['posted', IDS.orderPosted],
+			['posted', IDS.orderDraft],
+		]);
+		assert.equal(await pollOf3(url, { parameters, state }), null);
+		assert.equal(extension.queue.length, 0);
+	},
+);
+
+test(
+	'when the time is up a poll hands over what it has read, and the next one the rest',
+	T,
+	async (t) => {
+		const { mock, extension, next } = await subscribe(t);
+		const keys = addOrders(mock, extension, 230);
+		for (let i = 0; i < RECORDS_PER_RUN; i++) extension.changed('saved', ORDERS, ref(1));
+		const seen: unknown[] = [];
+		const sizes: number[] = [];
+		for (let items = await next({ budgetMs: 0 }); items; items = await next({ budgetMs: 0 })) {
+			sizes.push(items.length);
+			seen.push(...items.map((item) => item.Ref_Key));
+		}
+		assert.deepEqual(sizes, [50, 50, 50, 50, 30]);
+		assert.deepEqual(seen, keys);
+	},
+);
 
 test('a poll that starts while a slow one still runs does nothing', T, async (t) => {
 	const { extension, next } = await subscribe(t);
@@ -965,57 +1143,120 @@ test(
 	},
 );
 
-test('a subscription that 1C dropped is told in the log, and goes on', T, async (t) => {
-	const { extension, warnings, next } = await subscribe(t);
-	await next();
-	assert.deepEqual(warnings, []);
-	extension.subscriptions.clear();
-	extension.queue = [];
-	assert.equal(await next(), null);
-	assert.equal(warnings.length, 1);
-	assert.match(warnings[0], /^1C had dropped the subscription of this trigger, .* seven days\./);
-	extension.changed('posted', ORDERS, IDS.orderPosted);
-	assert.deepEqual(brief(await next()), [['posted', IDS.orderPosted]]);
-	assert.equal(warnings.length, 1);
-	assert.equal(new Set(extension.asked.map((asked) => asked.subscription)).size, 1);
-});
-
 test(
-	'another base gets a subscription of its own and no confirmations of the first',
+	'a subscription that 1C no longer knows is one failed execution, and goes on',
 	T,
 	async (t) => {
-		const { extension, state } = await subscribe(t);
-		extension.changed('posted', ORDERS, IDS.orderPosted);
+		const { extension, state, gaps, url } = await subscribe(t);
 		const parameters = watching([ORDERS]);
-		const copy = await startBase(t);
-		state.received = ['event-of-the-first-base'];
-		const logs: unknown[] = [];
-		await poll(copy.url, { parameters, state }, (fn) => logs.push(fn.logs));
-		const [asked] = copy.extension.asked;
-		assert.notEqual(asked.subscription, extension.asked[0].subscription);
-		assert.deepEqual(asked.confirm, []);
-		assert.deepEqual(logs, [[]], 'no word about a dropped subscription');
+		const next = async () => await pollOf3(url, { parameters, state, gaps });
+		await next();
+		assert.deepEqual(gaps, []);
+		state.polled = '2026-12-16T18:05:00';
+		extension.subscriptions.clear();
+		assert.equal(await next(), null);
+		assert.equal(gaps.length, 1);
+		assert.match(
+			gaps[0],
+			/^1C no longer knew this trigger\. .* when the extension was installed again\./,
+		);
+		assert.match(gaps[0], /after the last good poll at 2026-12-16T18:05:00\.$/);
+		extension.changed('posted', ORDERS, IDS.orderPosted);
+		assert.deepEqual(brief(await next()), [['posted', IDS.orderPosted]]);
+		assert.equal(gaps.length, 1);
+		assert.equal(new Set(extension.asked.map((asked) => asked.subscription)).size, 1);
 	},
 );
+
+test(
+	'after more than seven days the stored events come, and the gap is said once',
+	T,
+	async (t) => {
+		const { mock, extension, state, gaps, url } = await subscribe(t);
+		const parameters = watching([ORDERS]);
+		const next = async () => await pollOf3(url, { parameters, state, gaps });
+		extension.changed('posted', ORDERS, IDS.orderPosted);
+		extension.missed = true;
+		// 1C says it only once, so it is not lost when the same poll fails afterwards.
+		mock.set({ failNext: { status: 500, body: 'fatal' } });
+		await assert.rejects(next(), { message: MESSAGES.SERVER_ERROR });
+		assert.equal(gaps.length, 1);
+		assert.match(gaps[0], /^This trigger did not ask 1C for changes for more than seven days/);
+		assert.deepEqual(brief(await next()), [['posted', IDS.orderPosted]]);
+		assert.equal(await next(), null);
+		assert.equal(gaps.length, 1);
+	},
+);
+
+test('changes missed while the extension was off are said at the first good poll', T, async (t) => {
+	const { extension, state, gaps, url } = await subscribe(t);
+	const parameters = watching([ORDERS]);
+	const next = async () => await pollOf3(url, { parameters, state, gaps });
+	for (const [gone, message] of [
+		['safe', /^The extension runs in safe mode\./],
+		['off', /^This needs the Polidataverse extension in 1C, and 1C did not answer/],
+	] as const) {
+		gaps.length = 0;
+		extension.state = gone;
+		// The first poll that meets it is a failed execution too, but one whose state n8n 3 keeps.
+		assert.equal(await next(), null);
+		assert.match(last(gaps), message);
+		await assert.rejects(next(), { message });
+		await assert.rejects(next(), { message });
+		assert.equal(gaps.length, 1);
+		extension.state = 'on';
+		extension.changed('posted', ORDERS, IDS.orderPosted);
+		assert.deepEqual(brief(await next()), [['posted', IDS.orderPosted]]);
+		assert.match(gaps[1], /^1C answered without the extension for a while\./);
+		assert.equal(await next(), null);
+		assert.equal(gaps.length, 2);
+	}
+});
+
+test('at a new address of the same base the waiting events still come', T, async (t) => {
+	const { extension, state, gaps, url } = await subscribe(t);
+	const given = extension.changed('posted', ORDERS, IDS.orderDraft);
+	const parameters = watching([ORDERS]);
+	await poll(url, { parameters, state });
+	extension.changed('posted', ORDERS, IDS.orderPosted);
+	const moved = url.replace('127.0.0.1', 'localhost');
+	assert.deepEqual(brief(await poll(moved, { parameters, state, gaps })), [
+		['posted', IDS.orderPosted],
+	]);
+	assert.deepEqual(last(extension.asked).confirm, [given]);
+	assert.deepEqual(gaps, []);
+});
+
+test('another base does not know the trigger and starts it anew without a word', T, async (t) => {
+	const { extension, state, gaps } = await subscribe(t);
+	extension.changed('posted', ORDERS, IDS.orderPosted);
+	const parameters = watching([ORDERS]);
+	const copy = await startBase(t);
+	assert.equal(await poll(copy.url, { parameters, state, gaps }), null);
+	assert.deepEqual(gaps, []);
+	copy.extension.changed('posted', ORDERS, IDS.orderDraft);
+	assert.deepEqual(brief(await poll(copy.url, { parameters, state, gaps })), [
+		['posted', IDS.orderDraft],
+	]);
+});
 
 const own = (code: string, message: string, messages: string[] = []) => ({
 	error: { code, message, requestId: 'a1b2', messages },
 });
 
 test('with Safe mode on the trigger says so in the words of the extension', T, async (t) => {
-	const { extension, state, next } = await subscribe(t);
-	const same = keeps(state);
-	const reason =
-		'The extension runs in safe mode. An administrator can clear Safe mode for it in Configuration extensions.';
-	extension.next = { status: 501, body: own('not_supported_here', reason) };
-	await assert.rejects(next(), (error: unknown) => {
+	const { url, extension } = await startBase(t);
+	extension.state = 'safe';
+	const state: IDataObject = {};
+	// The first poll throws, so that n8n does not activate the workflow.
+	await assert.rejects(poll(url, { parameters: watching([ORDERS]), state }), (error: unknown) => {
 		assert.ok(error instanceof NodeApiError);
-		assert.equal(error.message, reason);
+		assert.equal(error.message, SAFE_MODE);
 		assert.equal(error.httpCode, '501');
 		assert.equal(error.description, "Request a1b2 in 1C's event log.");
 		return true;
 	});
-	same();
+	assert.deepEqual(state, {});
 });
 
 test('every other refusal of /events is explained, and the events wait', T, async (t) => {
@@ -1025,8 +1266,6 @@ test('every other refusal of /events is explained, and the events wait', T, asyn
 	const text = { 'Content-Type': 'text/plain; charset=UTF-8' };
 	const only = `Only catalogs and documents can be watched, not ChartOfAccounts_Хозрасчетный.`;
 	const cases: Array<[Answer, RegExp]> = [
-		[{ status: 404, body: '' }, /^This needs the Polidataverse extension in 1C, and 1C did not/],
-		[{ status: 404, body: '<html></html>' }, /^This needs the Polidataverse extension in 1C/],
 		[
 			{ status: 403, body: '\uFEFFНедостаточно прав', headers: text },
 			/^The 1C user may not use the extension\. .*n8n_Доступ/,
@@ -1101,6 +1340,18 @@ test(
 		assert.equal(typeof sample[1]._user, typeof real._user);
 	},
 );
+
+test('a test run fails like the real poll when the extension cannot record', T, async (t) => {
+	const { mock, extension, url } = await startBase(t);
+	const parameters = watching([ORDERS]);
+	extension.state = 'safe';
+	await assert.rejects(poll(url, { parameters, mode: 'manual' }), { message: SAFE_MODE });
+	extension.state = 'off';
+	await assert.rejects(poll(url, { parameters, mode: 'manual' }), {
+		message: /^This needs the Polidataverse extension in 1C/,
+	});
+	assert.equal(dataRequests(mock).length, 0);
+});
 
 test('without Include the Record a test run shows what a real event brings', T, async (t) => {
 	const parameters = watching([ORDERS], { includeRecord: false });
