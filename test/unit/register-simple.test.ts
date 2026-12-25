@@ -473,15 +473,19 @@ test('a dimension is known by the records of the register, whatever its name is'
 	assert.equal(option(dataRequests(mock)[0], 'Dimensions'), 'KindOfExpense,Account');
 });
 
-test('totals ask only for the names of the chosen links, and keep every dimension', T, async (t) => {
-	const { mock, run } = await setup(t, {
-		register: STOCK,
-		...eq('Номенклатура', IDS.samsung),
-		options: { fields: ['Номенклатура_Key', 'ВНаличииBalance'] },
-	});
-	for (const row of await run('balance')) assert.equal(row.Номенклатура_Name, SAMSUNG);
-	assert.equal(option(dataRequests(mock)[0], '$select'), '*,Номенклатура____Presentation');
-});
+test(
+	'totals ask only for the names of the chosen links, and keep every dimension',
+	T,
+	async (t) => {
+		const { mock, run } = await setup(t, {
+			register: STOCK,
+			...eq('Номенклатура', IDS.samsung),
+			options: { fields: ['Номенклатура_Key', 'ВНаличииBalance'] },
+		});
+		for (const row of await run('balance')) assert.equal(row.Номенклатура_Name, SAMSUNG);
+		assert.equal(option(dataRequests(mock)[0], '$select'), '*,Номенклатура____Presentation');
+	},
+);
 
 test('Only Records the User May Read asks 1C for those alone', T, async (t) => {
 	const lists = await setup(t, { register: STOCK, options: { allowedOnly: true } });

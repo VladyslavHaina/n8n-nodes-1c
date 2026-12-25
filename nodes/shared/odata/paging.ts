@@ -128,7 +128,12 @@ export async function fetchList(
 	let overlap = Math.min(OVERLAP, Math.floor(first.rows.length / 4));
 	let before: Set<string> | undefined;
 	for (let pass = 0; pass < MAX_PASSES; pass++) {
-		const response = await odataRequest(ctx, { method: 'GET', path, query: keyQuery, kind: 'data' });
+		const response = await odataRequest(ctx, {
+			method: 'GET',
+			path,
+			query: keyQuery,
+			kind: 'data',
+		});
 		const list = rowsOf(response).map(idOf);
 		if (list.length > MAX_TOTAL_ROWS) throw tooManyRows(await countOf(ctx, path, query));
 		let last = list.length - 1;
@@ -159,7 +164,11 @@ export async function fetchList(
 }
 
 /** How many records match, as text; undefined when 1C does not say. */
-async function countOf(ctx: ClientContext, path: string, query: Query): Promise<string | undefined> {
+async function countOf(
+	ctx: ClientContext,
+	path: string,
+	query: Query,
+): Promise<string | undefined> {
 	// 1C fails on a count of the records that the user may read.
 	if (query.some(([name]) => name === 'allowedOnly')) return undefined;
 	const response = await odataRequest(ctx, {
