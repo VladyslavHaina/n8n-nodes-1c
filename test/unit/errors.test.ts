@@ -96,6 +96,14 @@ test('parseODataError reads the exception body of the 1C platform, in JSON and i
 		isOData: false,
 		isPlatform: true,
 	});
+	// Where the outer text only repeats the request, the reason is in the inner one.
+	const nested =
+		'<exception xmlns="http://v8.1c.ru/8.2/virtual-resource-system" reason="403"><descr xmlns="http://v8.1c.ru/8.1/data/core">HTTP: Forbidden\nОшибка при выполнении запроса GET к ресурсу /odata/standard.odata/$metadata:</descr>' +
+		'<inner xmlns="http://v8.1c.ru/8.1/data/core"><descr>Начало сеанса с информационной базой запрещено.\nОбновление</descr><inner reason="1"><descr>Обновление</descr></inner></inner></exception>';
+	assert.equal(
+		parseODataError(nested).oneCMessage,
+		'Начало сеанса с информационной базой запрещено. Обновление',
+	);
 	// A service's own JSON with an "exception" key is not the platform's.
 	assert.deepEqual(parseODataError('{"exception":{"descr":"x"}}'), { isOData: false });
 });
@@ -140,9 +148,12 @@ test('a plain 404, 405, 401 or 403 that 1C words as a platform exception keeps i
 		'HTTP: Not found\nОшибка при выполнении запроса GET к ресурсу /ru_RU/odata/standard.odata:';
 	const wrongAddress = mapHttpError(404, body(404, notFound), {}, 'metadata', 'GET');
 	assert.deepEqual(
-		[wrongAddress.code, wrongAddress.retryable, wrongAddress.message, wrongAddress.oneCMessage],
-		['NOT_PUBLISHED', false, MESSAGES.NOT_PUBLISHED, notFound.replace('\n', ' ')],
+		[wrongAddress.code, wrongAddress.retryable, wrongAddress.oneCMessage],
+		['NOT_PUBLISHED', false, notFound.replace('\n', ' ')],
 	);
+	// 1C 8.3.27 answers so too where OData is off in the publication; a wrong name is refused by the web server.
+	assert.match(wrongAddress.message, /^1C answered, but OData is off at this address\./);
+	assert.match(MESSAGES.NOT_PUBLISHED, /no 1C publication with this name.*capital letters count/);
 	const service = mapHttpError(404, body(404, notFound), {}, 'hs', 'GET');
 	assert.deepEqual([service.retryable, service.message], [false, 'The HTTP service answered 404.']);
 	for (const [status, code] of [
@@ -152,6 +163,183 @@ test('a plain 404, 405, 401 or 403 that 1C words as a platform exception keeps i
 	] as const) {
 		const error = mapHttpError(status, body(status, 'Другая причина'), {}, 'data', 'GET');
 		assert.deepEqual([error.code, error.retryable], [code, false], String(status));
+	}
+});
+
+// How 1C 8.3.27 refuses an OData request before OData runs; `level` is the one exception inside the other.
+function platformRefusal(status: number, title: string, reason: string): string {
+	const level = (descr: string, inner?: object) => ({ clsid: '580392e6', descr, inner });
+	const outer = `${title}\nОшибка при выполнении запроса GET к ресурсу /odata/standard.odata:`;
+	const deepest = level(reason.split('\n').pop() ?? '');
+	const exception = { ...level(outer, level(reason, deepest)), reason: status };
+	const type = '{http://v8.1c.ru/8.2/virtual-resource-system}Exception';
+	return JSON.stringify({ '#exception': type, exception });
+}
+
+test("the platform's refusals are told apart, on a Russian, an English and a Romanian server", () => {
+	const until = 'Base is being updated until 23:00';
+	const file = "'/bases/trade/1Cv8.1CD'";
+	const cases: Array<[number, OneCErrorCode, boolean, RegExp, string[]]> = [
+		[
+			403,
+			'UNAVAILABLE',
+			true,
+			/^1C is closed for other users right now/,
+			[
+				`Начало сеанса с информационной базой запрещено.\n${until}`,
+				`Startup of infobase session is not allowed.\n${until}`,
+				`Lansarea sesiunii cu baza informațională este interzisă.\n${until}`,
+				'Ошибка разделенного доступа к базе данных\nБаза данных заблокирована:\nпользователь: admin',
+				'Database shared access error',
+				'Eroare a accesului separat la baza de date',
+			],
+		],
+		[
+			402,
+			'AUTH_FAILED',
+			false,
+			/^The password of the 1C user has expired/,
+			[
+				'Истек срок действия пароля. Обратитесь к техническому специалисту',
+				'Your password has expired. Please contact technical support',
+				'Termenul de valabilitate a parolei a expirat. Adresați-vă specialistului tehnician',
+			],
+		],
+		[
+			404,
+			'NOT_PUBLISHED',
+			false,
+			/^1C answered, but it cannot find the base of this publication\./,
+			[
+				`Информационная база не обнаружена\nОтсутствует файл базы данных ${file}`,
+				`Infobase not found\nDatabase file is missing ${file}`,
+				`Baza informațională n-a fost găsită\nLipsește fișierul bazei de date ${file}`,
+			],
+		],
+		[
+			400,
+			'BUSY',
+			true,
+			/^1C is busy/,
+			[
+				'Достигнуто предельное количество подключений к ИБ',
+				'Infobase connections limitation reached',
+				'S-a ajuns la un număr de conexiuni la BD',
+			],
+		],
+		[
+			400,
+			'AUTH_FAILED',
+			false,
+			/allows only an empty password/,
+			[
+				EMPTY_PASSWORDS,
+				'If the license is already in use, only empty 1C:Enterprise authentication and passwords allowed.',
+				'Cu licența utilizată sunt admise doar parole goale și autentificarea 1C:Enterprise.',
+			],
+		],
+	];
+	for (const [status, code, retryable, message, reasons] of cases) {
+		for (const reason of reasons) {
+			const odata = platformRefusal(status, 'HTTP: Forbidden', reason);
+			// In front of an HTTP service the same sentence comes as plain text.
+			for (const error of [
+				mapHttpError(status, odata, {}, 'data', 'GET'),
+				mapHttpError(500, reason, {}, 'hs', 'POST'),
+			]) {
+				assert.deepEqual([error.code, error.retryable], [code, retryable], reason);
+				assert.match(error.message, message);
+				assert.equal(error.oneCMessage, reason.replace(/\n/g, ' '));
+				assert.ok(!JSON.stringify(toToolResult(error)).includes(reason.slice(0, 20)));
+			}
+		}
+	}
+	// In a language the node does not know, the status still says that the password is the matter.
+	const other = platformRefusal(402, 'x', 'Термін дії пароля минув');
+	assert.equal(mapHttpError(402, other, {}, 'data', 'GET').code, 'AUTH_FAILED');
+});
+
+test('a call that the administrator ended is not a refusal of the data', () => {
+	for (const said of [
+		'Сеанс работы завершен администратором.',
+		'Ваш сеанс был завершен администратором',
+		'Your session was closed by the administrator',
+		'Sesiunea de lucru a fost încheiată de administrator.',
+	]) {
+		for (const error of [
+			mapHttpError(500, odataBody('-1', said), {}, 'data', 'PATCH'),
+			mapHttpError(500, said, {}, 'hs', 'POST'),
+		]) {
+			assert.deepEqual([error.code, error.oneCMessage], ['UNAVAILABLE', said]);
+			assert.match(error.message, /^An administrator ended the 1C session/);
+		}
+	}
+});
+
+test('a lock of another user or job is a conflict that a later run may solve', () => {
+	for (const said of [
+		'Конфликт блокировок при выполнении транзакции:',
+		'Не удалось заблокировать таблицу _Reference60',
+		'Ошибка блокировки объекта. Объект уже заблокирован:\nпользователь: Мария, сеанс: 7',
+		'Превышено максимальное время ожидания предоставления блокировки',
+		'Операция не может быть выполнена из-за несоответствия версии или отсутствия записи базы данных',
+		'Lock conflict during the transaction:',
+		'Object lock error. Object already locked:\nuser: Maria, session: 7',
+		'Could not lock record. Action (modify, delete, or lock record) has not been performed',
+		'Conflictul blocărilor la executarea tranzacției:',
+		'Eroare de blocare obiect. Obiectul este blocat deja:\nutilizator: Maria, sesiune: 7',
+		'Eșec la blocarea înregistrării.',
+		'40P01: ERROR: deadlock detected DETAIL: Process 212 waits for ShareLock',
+	]) {
+		const error = mapHttpError(500, odataBody('-1', said), {}, 'data', 'PATCH');
+		const message = 'Another user or job holds this record. Nothing was saved. Run it again.';
+		assert.deepEqual([error.code, error.retryable, error.message], ['CONFLICT', true, message]);
+		assert.deepEqual(toToolResult(error), { error: 'CONFLICT', message });
+		// A handler of an HTTP service may have saved something before.
+		assert.equal(mapHttpError(500, said, {}, 'hs', 'POST').code, 'SERVER_ERROR');
+	}
+});
+
+test('a missing right, a double key and a query it cannot run are known in English and Romanian', () => {
+	const cases: Array<[string, string, OneCErrorCode, RegExp]> = [
+		['POST', 'Access violation!', 'ACCESS_DENIED', /no right/],
+		['GET', 'Încălcarea drepturilor de acces!', 'ACCESS_DENIED', /no right/],
+		[
+			'POST',
+			'Cannot insert a record with a nonunique reference value.',
+			'ALREADY_EXISTS',
+			/exists/,
+		],
+		[
+			'POST',
+			'Eroare la încercarea de inserare a înregistrării cu valoarea non-unică a referinței.',
+			'ALREADY_EXISTS',
+			/exists/,
+		],
+		['GET', '{(1, 30)}: Field may not be ordered "Комментарий"', 'BAD_QUERY', /cannot sort/],
+		[
+			'GET',
+			'{(1, 30)}: Aranjarea în acest câmp este interzisă "Комментарий"',
+			'BAD_QUERY',
+			/cannot sort/,
+		],
+		[
+			'GET',
+			'Wrong parameters of comparison operation. Cannot compare fields of\n unbounded length and fields of incompatible types.',
+			'BAD_QUERY',
+			/cannot compare/,
+		],
+		[
+			'GET',
+			'Parametri greșiți pentru operația de comparare. Câmpurile cu lungime nelimitată și cele de tipuri incompatibile\n nu pot fi obiectul comparației.',
+			'BAD_QUERY',
+			/cannot compare/,
+		],
+	];
+	for (const [method, said, code, message] of cases) {
+		const error = mapHttpError(500, odataBody('-1', said), {}, 'data', method);
+		assert.equal(error.code, code, said);
+		assert.match(error.message, message);
 	}
 });
 
@@ -319,6 +507,8 @@ test('mapNetworkError reads the error n8n wraps in cause and follows the 4.3 tab
 		[wrapped('ECONNABORTED', 'timeout of 60000ms exceeded'), 'TIMEOUT', true],
 		[wrapped('ECONNABORTED', 'timeout of 180000ms exceeded'), 'TIMEOUT', false, 'virtualTable'],
 		[wrapped('ECONNABORTED', 'aborted'), 'UNREACHABLE', false],
+		[wrapped('ERR_BAD_RESPONSE', 'stream has been aborted'), 'UNREACHABLE', true],
+		[wrapped('ERR_BAD_RESPONSE', 'maxContentLength size of 9 exceeded'), 'UNREACHABLE', false],
 		[wrapped('ERR_CANCELED', 'canceled', 'CanceledError'), 'CANCELLED', false],
 		[wrapped(undefined, 'blocked', 'SsrfBlockedIpError'), 'BLOCKED_BY_N8N', false],
 		[wrapped(undefined, 'blocked', 'SsrfBlockedHostnameError'), 'BLOCKED_BY_N8N', false],

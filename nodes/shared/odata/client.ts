@@ -82,6 +82,13 @@ interface Slots {
 
 const slotsByCredential = new Map<string, Slots>();
 
+const written = new WeakSet<ClientContext>();
+
+/** Whether anything but a GET was sent with this context, so that its work must not simply run again. */
+export function mayHaveWritten(ctx: ClientContext): boolean {
+	return written.has(ctx);
+}
+
 async function acquire(
 	key: string,
 	signal: AbortSignal | undefined,
@@ -235,6 +242,7 @@ async function send(
 	// Only OData reads are repeated (I11); an HTTP service may change data even on GET.
 	const attempts = ctx.toolMode ? TOOL_RETRY_MAX_ATTEMPTS : RETRY_MAX_ATTEMPTS;
 	const repeats = method === 'GET' && kind !== 'hs';
+	if (method !== 'GET') written.add(ctx);
 	for (let attempt = 1; ; attempt++) {
 		const result = await attemptOnce(ctx, options, kind, signal, deadline);
 		if ('response' in result) return result.response;

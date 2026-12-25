@@ -8,7 +8,10 @@ import type {
 	INodeProperties,
 } from 'n8n-workflow';
 import { normalizeCredentials } from '../nodes/shared/credentials';
-import { MESSAGES } from '../nodes/shared/odata/errors';
+import { MESSAGES, NOTHING_PUBLISHED, PASSWORD_EXPIRED } from '../nodes/shared/odata/errors';
+
+const UNAVAILABLE =
+	'1C is busy, or it is being updated or restored right now. Try again in a minute. If that does not help, the operation Metadata > Check Connection shows the reason.';
 
 const ABSOLUTE_URL = /^[a-z][a-z\d+\-.]*:\/\//i;
 
@@ -170,8 +173,7 @@ export class OneCODataApi implements ICredentialType {
 				properties: {
 					key: 'value.length',
 					value: 0,
-					message:
-						'OData is on but publishes no objects. Ask your 1C partner to add them in the standard OData interface settings.',
+					message: NOTHING_PUBLISHED,
 				},
 			},
 			// Without a rule n8n shows only the status text, such as "Bad request".
@@ -190,7 +192,27 @@ export class OneCODataApi implements ICredentialType {
 					message: `${MESSAGES.AUTH_FAILED} Check both. If the 1C base has no users yet, it rejects every name: create the user first.`,
 				},
 			},
-			{ type: 'responseCode', properties: { value: 404, message: MESSAGES.NOT_PUBLISHED } },
+			{ type: 'responseCode', properties: { value: 402, message: PASSWORD_EXPIRED } },
+			{
+				type: 'responseCode',
+				properties: {
+					value: 403,
+					message:
+						'The server answered 403 (forbidden). 1C is closed for other users right now, for example for an update or a backup: try again in a few minutes. If it is open, this 1C user has no right to OData.',
+				},
+			},
+			{
+				type: 'responseCode',
+				properties: {
+					value: 404,
+					message:
+						'No OData service at this address. Check the name of the publication letter by letter: capital letters count. If it is right, turn on the standard OData interface in the publication and restart the web server.',
+				},
+			},
+			...[406, 500, 502, 503, 504].map((value) => ({
+				type: 'responseCode',
+				properties: { value, message: UNAVAILABLE },
+			})),
 			// Cloudflare Access answers a refused service token with 302; the test cannot see where it points.
 			{
 				type: 'responseCode',
