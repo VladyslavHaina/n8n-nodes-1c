@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.20">
+	<HTTPService uuid="306df0d6-7af6-5578-8721-0741d934faf0">
+		<Properties>
+			<Name>n8n_API</Name>
+			<Synonym><v8:item><v8:lang>ru</v8:lang><v8:content>Сервис n8n</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>n8n service</v8:content></v8:item></Synonym>
+			<RootURL>n8n-polidataverse</RootURL>
+			<ReuseSessions>DontUse</ReuseSessions>
+		</Properties>
+		<ChildObjects>
+			<URLTemplate uuid="c3116339-6079-56a8-8c75-c3bdf88d9459">
+				<Properties>
+					<Name>Action</Name>
+					<Template>/v1/{Action}</Template>
+				</Properties>
+				<ChildObjects>
+					<Method uuid="1625a1de-077e-59f5-bd6d-deeb06be322a">
+						<Properties>
+							<Name>GET</Name>
+							<HTTPMethod>GET</HTTPMethod>
+							<Handler>ОбработатьЗапрос</Handler>
+						</Properties>
+					</Method>
+					<Method uuid="61737a74-8593-50e8-a5c6-6bdfa91680ea">
+						<Properties>
+							<Name>POST</Name>
+							<HTTPMethod>POST</HTTPMethod>
+							<Handler>ОбработатьЗапрос</Handler>
+						</Properties>
+					</Method>
+				</ChildObjects>
+			</URLTemplate>
+		</ChildObjects>
+	</HTTPService>
+</MetaDataObject>

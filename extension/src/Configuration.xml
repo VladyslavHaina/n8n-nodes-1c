@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.20">
+	<Configuration uuid="30d71c92-9e0f-5337-8efd-da17422d3104">
+		<InternalInfo>
+			<xr:ContainedObject>
+				<xr:ClassId>9cd510cd-abfc-11d4-9434-004095e12fc7</xr:ClassId>
+				<xr:ObjectId>6cba17bb-d30b-5e3a-a03a-c6c653830414</xr:ObjectId>
+			</xr:ContainedObject>
+			<xr:ContainedObject>
+				<xr:ClassId>9fcd25a0-4822-11d4-9414-008048da11f9</xr:ClassId>
+				<xr:ObjectId>892e2486-8675-5a08-ad3e-26e3e3da005f</xr:ObjectId>
+			</xr:ContainedObject>
+			<xr:ContainedObject>
+				<xr:ClassId>e3687481-0a87-462c-a166-9f34594f9bba</xr:ClassId>
+				<xr:ObjectId>f79beb6a-388b-503a-8b53-119f8dfdc45a</xr:ObjectId>
+			</xr:ContainedObject>
+			<xr:ContainedObject>
+				<xr:ClassId>9de14907-ec23-4a07-96f0-85521cb6b53b</xr:ClassId>
+				<xr:ObjectId>5563cddc-f138-5543-9f7b-84fac64a91da</xr:ObjectId>
+			</xr:ContainedObject>
+			<xr:ContainedObject>
+				<xr:ClassId>51f2d5d8-ea4d-4064-8892-82951750031e</xr:ClassId>
+				<xr:ObjectId>08dcd841-dbff-540a-a40e-5ac2f450fe5f</xr:ObjectId>
+			</xr:ContainedObject>
+			<xr:ContainedObject>
+				<xr:ClassId>e68182ea-4237-4383-967f-90c1e3370bc7</xr:ClassId>
+				<xr:ObjectId>32d388ac-c7fb-545a-b443-11e5bc075e0a</xr:ObjectId>
+			</xr:ContainedObject>
+			<xr:ContainedObject>
+				<xr:ClassId>fb282519-d103-4dd3-bc12-cb271d631dfc</xr:ClassId>
+				<xr:ObjectId>4626bd9d-6df4-5075-88cb-2d8223f24304</xr:ObjectId>
+			</xr:ContainedObject>
+		</InternalInfo>
+		<Properties>
+			<ObjectBelonging>Adopted</ObjectBelonging>
+			<Name>n8n_Polidataverse</Name>
+			<Synonym><v8:item><v8:lang>ru</v8:lang><v8:content>Интеграция с n8n (Polidataverse)</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>n8n integration (Polidataverse)</v8:content></v8:item></Synonym>
+			<ConfigurationExtensionPurpose>AddOn</ConfigurationExtensionPurpose>
+			<KeepMappingToExtendedConfigurationObjectsByIDs>true</KeepMappingToExtendedConfigurationObjectsByIDs>
+			<NamePrefix>n8n_</NamePrefix>
+			<ConfigurationExtensionCompatibilityMode>Version8_3_14</ConfigurationExtensionCompatibilityMode>
+			<Vendor>Polidataverse</Vendor>
+			<Version>1.0.0</Version>
+		</Properties>
+		<ChildObjects>
+			<Role>n8n_Доступ</Role>
+			<CommonModule>n8n_Сервис</CommonModule>
+			<CommonModule>n8n_Значения</CommonModule>
+			<CommonModule>n8n_Данные</CommonModule>
+			<CommonModule>n8n_Отчеты</CommonModule>
+			<CommonModule>n8n_Библиотека</CommonModule>
+			<CommonModule>n8n_События</CommonModule>
+			<EventSubscription>n8n_ПередЗаписьюДокумента</EventSubscription>
+			<EventSubscription>n8n_ПриЗаписиДокумента</EventSubscription>
+			<EventSubscription>n8n_ПередУдалениемДокумента</EventSubscription>
+			<EventSubscription>n8n_ПередЗаписьюСправочника</EventSubscription>
+			<EventSubscription>n8n_ПриЗаписиСправочника</EventSubscription>
+			<EventSubscription>n8n_ПередУдалениемСправочника</EventSubscription>
+			<HTTPService>n8n_API</HTTPService>
+			<InformationRegister>n8n_Подписки</InformationRegister>
+			<InformationRegister>n8n_Очередь</InformationRegister>
+		</ChildObjects>
+	</Configuration>
+</MetaDataObject>

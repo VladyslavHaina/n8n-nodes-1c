@@ -198,7 +198,7 @@ for role in ['ПолныеПрава', 'ТолькоЧтение', 'Только
     add('Role', role)
 add('CommonModule', 'НастройкаБазы', '<Server>true</Server>')
 add('CommonModule', 'ОстаткиТоваров', '<Server>true</Server>')
-http_service('setup', {'/run': {'POST': 'Настроить'}})
+http_service('setup', {'/run': {'POST': 'Настроить'}, '/safe-mode': {'POST': 'БезопасныйРежимРасширений'}})
 ECHO = {method: 'Эхо' for method in ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']}
 http_service(
     'test',

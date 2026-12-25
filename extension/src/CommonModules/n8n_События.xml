@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.20">
+	<CommonModule uuid="da3638f5-de43-5303-9611-f77c41205960">
+		<Properties>
+			<Name>n8n_События</Name>
+			<Synonym><v8:item><v8:lang>ru</v8:lang><v8:content>n8n: события</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>n8n: events</v8:content></v8:item></Synonym>
+			<Server>true</Server>
+		</Properties>
+	</CommonModule>
+</MetaDataObject>

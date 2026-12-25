@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.20">
+	<InformationRegister uuid="e42aedcc-8cba-5256-a385-612478e79c01">
+		<InternalInfo>
+			<xr:GeneratedType name="InformationRegisterRecord.n8n_Очередь" category="Record">
+				<xr:TypeId>ff142195-9007-5f89-ac46-5c47a4d72110</xr:TypeId>
+				<xr:ValueId>72e719a3-4b14-5cc2-8c6d-21124b985530</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="InformationRegisterManager.n8n_Очередь" category="Manager">
+				<xr:TypeId>f167d915-71c4-5c4e-b923-a382b64557bb</xr:TypeId>
+				<xr:ValueId>e33120b6-587d-500a-9f3c-91e608a86e0c</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="InformationRegisterSelection.n8n_Очередь" category="Selection">
+				<xr:TypeId>e06e76d2-1104-571a-bb34-d85e62a1018f</xr:TypeId>
+				<xr:ValueId>187fc72d-9319-556f-ad3a-02a8df3d535d</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="InformationRegisterList.n8n_Очередь" category="List">
+				<xr:TypeId>8342391e-2d46-5e27-b4da-986b57db8b80</xr:TypeId>
+				<xr:ValueId>33fac4a7-8b85-52e2-b291-43ce9a90fb5c</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="InformationRegisterRecordSet.n8n_Очередь" category="RecordSet">
+				<xr:TypeId>0c7a2eeb-caf2-54f1-8ae0-305d6438d4a9</xr:TypeId>
+				<xr:ValueId>6d3525fc-4576-5bcd-a349-db95f1d5c19b</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="InformationRegisterRecordKey.n8n_Очередь" category="RecordKey">
+				<xr:TypeId>0391eb3d-73d8-5bcb-bf1f-50d281666e0b</xr:TypeId>
+				<xr:ValueId>a49d53d5-cd2f-5af3-96ba-050b80eae9ac</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="InformationRegisterRecordManager.n8n_Очередь" category="RecordManager">
+				<xr:TypeId>82cf1a0b-c72c-5517-9410-a8c83e9b82c4</xr:TypeId>
+				<xr:ValueId>e54d5ae0-b414-51d4-a1d6-08fdec236f44</xr:ValueId>
+			</xr:GeneratedType>
+		</InternalInfo>
+		<Properties>
+			<Name>n8n_Очередь</Name>
+			<Synonym><v8:item><v8:lang>ru</v8:lang><v8:content>Очередь событий n8n</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>n8n event queue</v8:content></v8:item></Synonym>
+		</Properties>
+		<ChildObjects>
+			<Resource uuid="84293315-3864-5143-ac88-361509671ee3">
+				<Properties>
+					<Name>Порядок</Name>
+					<Type><v8:Type>xs:decimal</v8:Type><v8:NumberQualifiers><v8:Digits>15</v8:Digits><v8:FractionDigits>0</v8:FractionDigits><v8:AllowedSign>Any</v8:AllowedSign></v8:NumberQualifiers></Type>
+				</Properties>
+			</Resource>
+			<Resource uuid="3d32c584-ca13-5355-928a-86134802aff3">
+				<Properties>
+					<Name>Тип</Name>
+					<Type><v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>150</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers></Type>
+				</Properties>
+			</Resource>
+			<Resource uuid="fa927060-b9f4-5a26-b21a-346f6e2a8ac8">
+				<Properties>
+					<Name>Ключ</Name>
+					<Type><v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>36</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers></Type>
+				</Properties>
+			</Resource>
+			<Resource uuid="79f56fd7-ca87-580a-90ec-326dcc428e5c">
+				<Properties>
+					<Name>Действие</Name>
+					<Type><v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>20</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers></Type>
+				</Properties>
+			</Resource>
+			<Resource uuid="5f4084ec-1539-5e78-988a-fda5d1b80ad9">
+				<Properties>
+					<Name>Создан</Name>
+					<Type><v8:Type>xs:boolean</v8:Type></Type>
+				</Properties>
+			</Resource>
+			<Resource uuid="9d9e68c8-11c5-54fa-b198-2d327027575c">
+				<Properties>
+					<Name>Пользователь</Name>
+					<Type><v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>100</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers></Type>
+				</Properties>
+			</Resource>
+			<Resource uuid="570b7888-df3a-5845-859b-d8c4280a3dcc">
+				<Properties>
+					<Name>Время</Name>
+					<Type><v8:Type>xs:dateTime</v8:Type><v8:DateQualifiers><v8:DateFractions>DateTime</v8:DateFractions></v8:DateQualifiers></Type>
+				</Properties>
+			</Resource>
+			<Dimension uuid="a21f5bf4-cec9-5990-91d1-c2fe7ddf0293">
+				<Properties>
+					<Name>Подписка</Name>
+					<Type><v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>64</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers></Type>
+				</Properties>
+			</Dimension>
+			<Dimension uuid="e6e46975-d51b-58fc-89f4-f81e31258696">
+				<Properties>
+					<Name>Событие</Name>
+					<Type><v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>36</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers></Type>
+				</Properties>
+			</Dimension>
+		</ChildObjects>
+	</InformationRegister>
+</MetaDataObject>
