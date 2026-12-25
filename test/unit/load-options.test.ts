@@ -80,6 +80,22 @@ test(
 	},
 );
 
+test('getRegisterSets offers only registers that the chosen operation can use', T, async (t) => {
+	const mock = await start(t);
+	const offered = async (operation: string) =>
+		names(await list(mock, 'getRegisterSets', { operation }));
+	const sales = 'AccumulationRegister_Продажи';
+	assert.deepEqual(await offered('balance'), [STOCK, 'AccountingRegister_Хозрасчетный']);
+	assert.ok((await offered('turnovers')).includes(sales));
+	assert.deepEqual(await offered('sliceLast'), [PRICES, 'InformationRegister_КурсыВалют']);
+	assert.deepEqual(await offered('saveRow'), [
+		'InformationRegister_КурсыВалют',
+		'InformationRegister_пр_Очередь_11_0',
+		'InformationRegister_Штрихкоды',
+	]);
+	assert.ok((await offered('getRecords')).length > 6);
+});
+
 test(
 	'getEntitySets lists every set, tabular sections and _RecordType sets included',
 	T,
