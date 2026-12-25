@@ -1,5 +1,6 @@
 import type { INodeProperties } from 'n8n-workflow';
 import {
+	ALLOWED_ONLY,
 	combine,
 	conditionRows,
 	limit,
@@ -86,7 +87,7 @@ export const registerProperties: INodeProperties[] = [
 		displayName: 'Register Name or ID',
 		name: 'register',
 		type: 'options',
-		typeOptions: { loadOptionsMethod: 'getRegisterSets' },
+		typeOptions: { loadOptionsMethod: 'getRegisterSets', loadOptionsDependsOn: ['operation'] },
 		required: true,
 		default: '',
 		description:
@@ -201,6 +202,7 @@ export const registerProperties: INodeProperties[] = [
 		[
 			{ ...NAMES, displayOptions: show(...READS) },
 			{ ...SKIP, displayOptions: show('getRecords') },
+			{ ...ALLOWED_ONLY, displayOptions: show(...READS) },
 		],
 	),
 ];

@@ -255,11 +255,13 @@ test('getMany with Return All pages with $top and $skip until a short page', T, 
 	});
 	assert.equal(rows.length, PAGE_SIZE + 3);
 	assert.equal(new Set(rows.map((row) => row.Ref_Key)).size, rows.length);
+	// The first page, the keys of the whole list, and the rest with some rows that were read already.
 	assert.deepEqual(
-		dataLog(mock).map((entry) => [param(entry, '$top'), param(entry, '$skip')]),
+		dataLog(mock).map((entry) => [param(entry, '$select'), param(entry, '$skip')]),
 		[
-			[String(PAGE_SIZE), '0'],
-			[String(PAGE_SIZE), String(PAGE_SIZE)],
+			['Ref_Key,Description', '0'],
+			['Ref_Key', '0'],
+			['Ref_Key,Description', String(PAGE_SIZE - 100)],
 		],
 	);
 });
@@ -271,11 +273,11 @@ test(
 		const mock = await start(t);
 		const { ctx } = context(mock, { entitySet: CLIENTS, returnAll: true });
 		await ctx.model();
-		const pages = MAX_TOTAL_ROWS / PAGE_SIZE + 1;
-		const page = { value: Array.from({ length: PAGE_SIZE }, () => ({})) };
-		mock.set({ failNext: { status: 200, body: page, times: pages } });
+		// More rows than the node reads at once, in whatever page they come.
+		const page = { value: Array.from({ length: MAX_TOTAL_ROWS + 1 }, () => ({ Ref_Key: '1' })) };
+		mock.set({ failNext: { status: 200, body: page } });
 		await assert.rejects(runRecord(ctx, 'getMany'), fails('INVALID_INPUT', /Add a filter/));
-		assert.equal(dataLog(mock).length, pages);
+		assert.equal(dataLog(mock).length, 1);
 	},
 );
 

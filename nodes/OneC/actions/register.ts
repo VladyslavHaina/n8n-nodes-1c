@@ -23,7 +23,6 @@ import {
 	isRecordTypeSet,
 	navigationTargetSet,
 	READABLE_KINDS,
-	registerDimensions,
 	registerRecordSet,
 	setKind,
 	TABLES,
@@ -43,6 +42,7 @@ import { cleanRecord } from '../../shared/output';
 import type {
 	ActionContext,
 	ActionRunner,
+	EdmFunction,
 	FilterRow,
 	FunctionArg,
 	ODataModel,
@@ -60,7 +60,9 @@ import {
 	namesIfPossible,
 	namesWanted,
 	notInMetadata,
+	onlyAllowed,
 	orderOf,
+	orSayPartly,
 	param,
 	readList,
 	readNames,
@@ -76,7 +78,7 @@ export interface TableArg extends FunctionArg {
 	parameter?: string;
 }
 
-const ACCOUNT_CODE = /^[0-9A-Za-z.]{1,20}$/;
+const ACCOUNT_CODE = /^[\p{L}\p{N}.]{1,20}$/u;
 
 const accountCache = new WeakMap<object, Map<string, string[]>>();
 
@@ -171,7 +173,7 @@ export async function accountKeys(
 			['$filter', filter],
 			['$orderby', 'Ref_Key asc'],
 		];
-		if (ctx.toolMode) query.push(['allowedOnly', 'true']);
+		if (ctx.toolMode || onlyAllowed(ctx)) query.push(['allowedOnly', 'true']);
 		for (const row of await fetchRows(ctx.client, entityPath(chart), query, MAX_ACCOUNTS + 1)) {
 			if (typeof row.Ref_Key === 'string') keys.add(row.Ref_Key.toLowerCase());
 		}
@@ -188,6 +190,43 @@ export async function accountKeys(
 	const result = [...keys];
 	cache.set(cacheKey, result);
 	return result;
+}
+
+// 1C's own fields in the records of a register.
+const OWN_FIELDS = new Set([
+	'Period',
+	'Recorder',
+	'Recorder_Key',
+	'LineNumber',
+	'Active',
+	'RecordType',
+]);
+
+/**
+ * The dimensions of a table of totals: its fields that the register's own records have too. A record of an accounting
+ * register can hold a dimension for each side, as <name>Dr and <name>Cr, and the table then <name> and <name>Balanced.
+ */
+export function totalsDimensions(model: ODataModel, register: string, fn: EdmFunction): string[] {
+	const accounting = setKind(register) === 'accountingRegister';
+	const records = entityTypeOf(model, registerRecordSet(model, register)).properties;
+	const stored = new Set(records.map(({ name }) => name));
+	const names = functionFields(model, fn).map(({ name }) => name);
+	const isDimension = (name: string): boolean => {
+		if (OWN_FIELDS.has(name) || (accounting && name === 'Account_Key')) return false;
+		if (name.endsWith('_Type') && names.includes(name.slice(0, -'_Type'.length))) return false;
+		const [, base, key] = /^(.*?)(_Key)?$/.exec(name) as RegExpExecArray;
+		const side = `${base.replace(/Balanced$/, '')}Dr${key ?? ''}`;
+		return stored.has(name) || (accounting && stored.has(side));
+	};
+	return names.filter(isDimension).map((name) => name.replace(/_Key$/, ''));
+}
+
+/** Whether rows can be written directly: only a register without a recorder keeps rows that no document owns. */
+export function isWritable(model: ODataModel, register: string): boolean {
+	// With a single kind of recorder 1C names the key Recorder_Key.
+	const { keys } = entityTypeOf(model, register);
+	const recorded = keys.includes('Recorder') || keys.includes('Recorder_Key');
+	return setKind(register) === 'informationRegister' && !recorded;
 }
 
 function checkRegister(model: ODataModel, register: unknown): string {
@@ -240,11 +279,18 @@ async function getRecords(
 	const filter = filterOf(ctx, types);
 	const orderBy = orderOf(ctx, types, type.keys);
 	const limits = limitsOf(ctx);
-	// The model sees only the chosen fields, even if 1C answers with more than $select asked for.
-	const convert = toJson(ctx, types, ctx.toolMode ? new Set(fields) : undefined);
+	// The keys are read too, to find each row once. The model sees only the chosen fields, whatever 1C answers.
+	const extra = fields.length > 0 ? type.keys.filter((key) => !fields.includes(key)) : [];
+	const whole = toJson(ctx, types, ctx.toolMode ? new Set(fields) : undefined);
+	const convert = (row: Row) => {
+		const json = whole(row);
+		for (const key of extra) delete json[key];
+		return json;
+	};
 	return await namesIfPossible(namesWanted(ctx), async (names) => {
-		const select = selectOf(types, fields, names);
-		return await readList(ctx, entityPath(set), { select, filter, orderBy }, limits, convert);
+		const select = [selectOf(types, fields, names), ...extra].join(',');
+		const query = { select, filter, orderBy, keys: type.keys };
+		return await readList(ctx, entityPath(set), query, limits, convert);
 	});
 }
 
@@ -252,9 +298,7 @@ async function getRecords(
 async function rowOf(ctx: ActionContext, model: ODataModel, register: string) {
 	const type = entityTypeOf(model, register);
 	const types = typesOf(type.properties);
-	// With a single kind of recorder 1C names the key Recorder_Key.
-	const recorded = type.keys.some((key) => key === 'Recorder' || key === 'Recorder_Key');
-	if (setKind(register) !== 'informationRegister' || recorded) {
+	if (!isWritable(model, register)) {
 		throw invalid(
 			`${register} gets its rows from documents. Only an information register without a recorder can be written directly.`,
 		);
@@ -294,14 +338,18 @@ async function rowOf(ctx: ActionContext, model: ODataModel, register: string) {
 }
 
 const KEY_NOT_IN_ADDRESS =
-	'The key of this row is too long, or holds a character such as /, for the web server of 1C to accept it in an address, so the node cannot change or delete the row. Do it in 1C.';
+	'The key of this row is too long, or holds a character such as / or ?, for the web server of 1C to accept it in an address, so the node cannot change or delete the row. Do it in 1C.';
 
-/** The web server refused the address itself: IIS with its page 404 for + ? \\ and %, or 400 for one too long. */
+/**
+ * The web server refused the address itself: IIS with its page 404 for + ? \\ and %, or 400 for one too long. A 1C on
+ * a server of its own reads the address only up to the ?, and misses the rest of the key.
+ */
 function isAddressRefused(error: unknown, path: string): boolean {
 	if (!(error instanceof OneCError)) return false;
 	const odd = /%(?:2B|3F|5C|25)/i.test(path);
 	return (
 		(error.code === 'NOT_PUBLISHED' && odd) ||
+		(error.oneCCode === '7' && /%3F/i.test(path)) ||
 		(error.code === 'UNEXPECTED_HTML' && error.httpStatus === 400)
 	);
 }
@@ -390,7 +438,7 @@ export const runRegister: ActionRunner = async (ctx, operation) => {
 
 	const args = periodArgs(ctx, name);
 	const dimensions = totals ? readNames(ctx, 'dimensions', 'Dimensions') : [];
-	const available = totals ? registerDimensions(model, register, table.fn) : [];
+	const available = totals ? totalsDimensions(model, register, table.fn) : [];
 	const unknown = dimensions.find((dimension) => !available.includes(dimension));
 	if (unknown !== undefined) throw notInMetadata(unknown, 'Dimensions');
 	if (dimensions.length > 0) {
@@ -410,28 +458,28 @@ export const runRegister: ActionRunner = async (ctx, operation) => {
 	if (codes.length > 0) table.accepts('AccountCondition', 'Account Codes');
 	const { max, returnAll } = limitsOf(ctx);
 
-	// A name chosen as a field is read in any version, and for an AI agent too.
-	const wanted = namesWanted(ctx) || fields.some((field) => linkOfName(field, types) !== undefined);
-	const rows = await namesIfPossible(wanted, async (withText) => {
-		// With grouping 1C has only the chosen dimensions, and fails when asked for the names of the others.
-		const links = linksOf(types).filter((link) => dimensions.includes(link));
-		const texts = dimensions.length > 0 ? links.map(nameField) : [ALL_NAMES];
-		const select: Array<[string, string]> =
-			withText && texts.length > 0 ? [['$select', ['*', ...texts].join(',')]] : [];
-		const read = async (more: TableArg[]) =>
-			await table.call(ctx, [...args, ...more, ...conditionArgs], select);
-		if (codes.length === 0) return await read([]);
+	const select = tableSelect(ctx, types, fields, dimensions, totals);
+	const allowed: Array<[string, string]> = onlyAllowed(ctx) ? [['allowedOnly', 'true']] : [];
+	// A 1C that refuses to choose fields and rows here is asked for the whole table, which is then cut.
+	const read = namesIfPossible(true, async (chosen) => {
+		const query = [...allowed];
+		if (chosen) query.push(['$top', String(max + 1)]);
+		if (chosen && select !== undefined) query.push(['$select', select]);
+		const call = async (more: TableArg[]) =>
+			await table.call(ctx, [...args, ...more, ...conditionArgs], query);
+		if (codes.length === 0) return await call([]);
 		const accounts = await accountKeys(ctx, chartOf(model, register), codes);
 		const found: Row[] = [];
 		for (const group of chunks(accounts, MAX_OR_VALUES)) {
 			if (found.length > max) break;
 			const literal = group.map((key) => `Account_Key eq ${guidLiteral(key)}`).join(' or ');
 			found.push(
-				...(await read([{ name: 'AccountCondition', literal, parameter: 'Account Codes' }])),
+				...(await call([{ name: 'AccountCondition', literal, parameter: 'Account Codes' }])),
 			);
 		}
 		return found;
 	});
+	const rows = await orSayPartly(ctx, read);
 	if (!totals) checkPeriod(ctx, name, args, rows);
 	if (returnAll && rows.length > max) throw tooManyRows();
 
@@ -454,6 +502,36 @@ export const runRegister: ActionRunner = async (ctx, operation) => {
 		max,
 	);
 };
+
+/** The $select of a virtual table; undefined when all its fields are wanted, without the names of links. */
+function tableSelect(
+	ctx: ActionContext,
+	types: Map<string, string>,
+	fields: string[],
+	dimensions: string[],
+	totals: boolean,
+): string | undefined {
+	const names = namesWanted(ctx);
+	if (!totals && fields.length > 0) {
+		// checkPeriod needs the Period, chosen or not.
+		return selectList([...withNameFields(fields, types, names), 'Period']);
+	}
+	// A name chosen as a field is read in any version, and for an AI agent too.
+	if (!names && !fields.some((field) => linkOfName(field, types) !== undefined)) return undefined;
+	// 1C groups totals by the fields it is asked for, so it gives them all, and only the names of links are chosen.
+	// It fails when asked for the name of a link it does not give: the recorder, or a dimension that is not grouped by.
+	const chosen = new Set(
+		[...fields, ...dimensions].map((field) => field.replace(/_(?:Key|Type|Name)$/, '')),
+	);
+	const links = linksOf(types).filter(
+		(link) =>
+			chosen.has(link) &&
+			!OWN_FIELDS.has(link) &&
+			(dimensions.length === 0 || dimensions.includes(link)),
+	);
+	if (chosen.size === 0) return `*,${ALL_NAMES}`;
+	return links.length > 0 ? ['*', ...links.map(nameField)].join(',') : undefined;
+}
 
 function periodArgs(ctx: ActionContext, table: string): TableArg[] {
 	const read = (name: string) => textOf(periodTime(param(ctx, name, ''), ctx.timeZone));

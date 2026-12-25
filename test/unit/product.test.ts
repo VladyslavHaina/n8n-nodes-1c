@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import type { TestContext } from 'node:test';
 import { test } from 'node:test';
-import type { IDataObject } from 'n8n-workflow';
+import type { IDataObject, IExecuteFunctions, IHttpRequestOptions } from 'n8n-workflow';
 import { runProduct } from '../../nodes/OneC/actions/product';
 import { parametersNotApplied } from '../../nodes/OneC/actions/register';
 import { MAX_OR_VALUES, PRODUCT_MAX_LIMIT } from '../../nodes/shared/constants';
@@ -88,6 +88,7 @@ test(
 		assert.equal(result.query, 'Samsung');
 		assert.equal(result.found, 1);
 		assert.equal(result.currency, 'MDL');
+		assert.match(String(result.priceLabels), /^currency and pricesIncludeVat are settings of this/);
 		assert.equal(typeof result.asOf, 'string');
 		assert.deepEqual(itemsOf(result), [
 			{
@@ -663,6 +664,35 @@ test('a price dated exactly now is quoted', TIMEOUT, async (t) => {
 	});
 	const [faked] = await runProduct(ctx, 'checkAvailability');
 	assert.equal(itemsOf(faked.json)[0].price, 2799);
+});
+
+test('a price that is no longer in force is not offered', TIMEOUT, async (t) => {
+	const mock = await startMock(t);
+	const priceOf = async (inForce: boolean) => {
+		const ctx = contextFor(mock, { searchText: 'Samsung', stockSource: 'none' });
+		const send = ctx.fn.helpers.httpRequestWithAuthentication;
+		ctx.fn.helpers.httpRequestWithAuthentication = async function (
+			this: IExecuteFunctions,
+			name: string,
+			options: IHttpRequestOptions,
+		) {
+			if (options.url.includes('SliceLast')) {
+				const row = {
+					Period: '2026-11-01T00:00:00',
+					Номенклатура_Key: IDS.samsung,
+					ВидЦены_Key: IDS.priceRetail,
+					Цена: 2999,
+					Актуальность: inForce,
+				};
+				mock.set({ failNext: { status: 200, body: { value: [row] } } });
+			}
+			return (await send.call(this, name, options)) as unknown;
+		} as typeof send;
+		const [result] = await runProduct(ctx, 'checkAvailability');
+		return itemsOf(result.json)[0].price;
+	};
+	assert.equal(await priceOf(true), 2999);
+	assert.equal(await priceOf(false), null);
 });
 
 test('one price lookup sends one now as Period while the clock moves', TIMEOUT, async (t) => {

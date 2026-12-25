@@ -1,5 +1,6 @@
 import type { INodeProperties } from 'n8n-workflow';
 import {
+	ALLOWED_ONLY,
 	combine,
 	conditionRows,
 	inVersion,
@@ -314,6 +315,7 @@ export const recordProperties: INodeProperties[] = [
 		[
 			{ ...NAMES, displayOptions: show(...READS) },
 			{ ...SKIP, displayOptions: show('getMany', 'search') },
+			{ ...ALLOWED_ONLY, displayOptions: show('getMany', 'search') },
 			{
 				displayName: 'Include All Tables',
 				name: 'includeTables',

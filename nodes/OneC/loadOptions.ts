@@ -20,7 +20,6 @@ import {
 	navigationTargetSet,
 	OBJECT_KINDS,
 	READABLE_KINDS,
-	registerDimensions,
 	registerRecordSet,
 	setKind,
 	TABLES,
@@ -38,6 +37,7 @@ import type {
 } from '../shared/types';
 
 import { NOT_WRITABLE } from './actions/record';
+import { isWritable, totalsDimensions } from './actions/register';
 
 type Option = INodePropertyOptions & { name: string; value: string; description: string };
 
@@ -229,8 +229,14 @@ export async function getDocumentSets(
 export async function getRegisterSets(
 	this: ILoadOptionsFunctions,
 ): Promise<INodePropertyOptions[]> {
+	const operation = current(this, 'operation') ?? '';
+	const table = TABLES[operation];
 	return await load(this, (model) =>
-		setOptions(model, (set) => READABLE_KINDS.has(setKind(set)) && !isRecordTypeSet(set)),
+		setOptions(model, (set) => {
+			if (!READABLE_KINDS.has(setKind(set)) || isRecordTypeSet(set)) return false;
+			if (operation === 'saveRow' || operation === 'deleteRow') return isWritable(model, set);
+			return table === undefined || findFunction(model, set, table) !== undefined;
+		}),
 	);
 }
 
@@ -312,8 +318,9 @@ export async function getDimensions(this: ILoadOptionsFunctions): Promise<INodeP
 	const operation = current(this, 'operation');
 	return await load(this, (model) => {
 		const fn = registerFunction(model, register, operation);
+		if (fn === undefined) return [];
 		const fields = registerFields(model, register, fn);
-		return registerDimensions(model, register, fn).map((name) => ({
+		return totalsDimensions(model, register, fn).map((name) => ({
 			name,
 			value: name,
 			description: fields.find((f) => f.name === name || f.name === `${name}_Key`)?.type ?? '',

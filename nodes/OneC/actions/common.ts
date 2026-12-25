@@ -3,7 +3,7 @@ import { MAX_LIMIT, MAX_TOTAL_ROWS } from '../../shared/constants';
 import { invalid, isRow, OneCError, oneCError, PUBLISH_HINT } from '../../shared/odata/errors';
 import { andAll, buildFilter, checkRawFilter } from '../../shared/odata/filter';
 import { linkOfName } from '../../shared/odata/names';
-import { fetchRows } from '../../shared/odata/paging';
+import { fetchList, tooManyRows } from '../../shared/odata/paging';
 import { assertName } from '../../shared/odata/url';
 import { limitOf } from '../../shared/toolMode';
 import type { ActionContext, EdmProperty, FilterRow, OneCErrorCode } from '../../shared/types';
@@ -133,26 +133,45 @@ export function limitsOf(ctx: ActionContext, fallback = 50): Limits {
 	};
 }
 
-export function tooManyRows(): OneCError {
-	return invalid(`More than ${MAX_TOTAL_ROWS} rows match. Add a filter.`);
+export { tooManyRows };
+
+/** Whether the list may leave out the records that the user may not read. An AI tool always reads lists that way. */
+export function onlyAllowed(ctx: ActionContext): boolean {
+	return param(ctx, 'allowedOnly', false) === true;
+}
+
+/** 1C refuses a whole list when a role lets the user read only some of its records; the refusal then says what helps. */
+export async function orSayPartly<T>(ctx: ActionContext, read: Promise<T>): Promise<T> {
+	return await read.catch((error: unknown) => {
+		const denied = error instanceof OneCError && error.code === 'ACCESS_DENIED';
+		if (denied && !ctx.toolMode && !onlyAllowed(ctx)) {
+			error.message = `The 1C user has no right to this data, or only to some of its records. ${
+				isSimple(ctx)
+					? 'To read those, add the option Only Records the User May Read.'
+					: 'To read those, add a filter that matches only them.'
+			}`;
+		}
+		throw error;
+	});
 }
 
 /** Reads a list. As an AI tool one row more than the limit is read, so that the model learns when it was cut. */
 export async function readList(
 	ctx: ActionContext,
 	path: string,
-	query: { select: string; filter?: string; orderBy: string },
+	query: { select: string; filter?: string; orderBy: string; keys?: string[] },
 	limits: Limits,
 	toJson: (row: Row) => Row,
 ): Promise<INodeExecutionData[]> {
 	const pairs: Array<[string, string]> = [['$select', query.select]];
 	if (query.filter !== undefined) pairs.push(['$filter', query.filter]);
 	pairs.push(['$orderby', query.orderBy]);
-	// With record-level security 1C then leaves out rows the user may not read instead of failing.
-	if (ctx.toolMode) pairs.push(['allowedOnly', 'true']);
+	if (ctx.toolMode || onlyAllowed(ctx)) pairs.push(['allowedOnly', 'true']);
 	const { max, returnAll, skip } = limits;
 	const over = returnAll || ctx.toolMode ? 1 : 0;
-	const rows = await fetchRows(ctx.client, path, pairs, max + over, skip);
+	const { keys = ['Ref_Key'] } = query;
+	const read = fetchList(ctx.client, path, pairs, keys, max + over, skip);
+	const rows = await orSayPartly(ctx, read);
 	if (returnAll && rows.length > max) throw tooManyRows();
 	return cut(
 		rows.map((row) => ({ json: toJson(row) as IDataObject })),
