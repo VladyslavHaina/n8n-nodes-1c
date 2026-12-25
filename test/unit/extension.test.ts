@@ -139,6 +139,8 @@ const client = (sourceId: unknown, extra: IDataObject = {}) => ({
 	...extra,
 });
 const CHECK = { resource: 'metadata', operation: 'checkConnection' };
+const UNKNOWN = 'It is not known whether 1C did this.';
+const actions = (mock: MockExtension) => mock.log.map((entry) => entry.action);
 
 // ---- Query ----
 
@@ -754,14 +756,42 @@ test('Upload sends the bytes as they are under a name with any letters', T, asyn
 		assert.equal(`${sent.method} ${sent.action}`, 'POST file');
 		assert.equal(sent.headers['content-type'], 'application/octet-stream');
 		assert.ok(sent.body.equals(bytes), 'the bytes are unchanged');
-		assert.deepEqual(sent.query, { type: ORDERS, id: IDS.orderPosted, name: expected });
+		const { key, ...named } = sent.query;
+		assert.match(key, /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+		assert.deepEqual(named, { type: ORDERS, id: IDS.orderPosted, name: expected });
 		const stored = mock.files[mock.files.length - 1];
 		const { type, Ref_Key } = stored;
 		const modified = '2026-12-25T10:15:00';
 		assert.deepEqual(json, { type, Ref_Key, name: expected, size: bytes.length, modified });
 	}
 	assert.match(mock.log[0].url, /%2B%20TVA%20%26%20/);
-	assert.match(mock.log[0].url, /%231%20100%25\.png$/);
+	assert.match(mock.log[0].url, /%231%20100%25\.png&key=/);
+});
+
+test('the same file for the same record is attached once by extension 1.1.0', T, async (t) => {
+	const mock = await start(t, { version: '1.1.0' });
+	const before = mock.files.length;
+	const upload = async (text: string, extra: IDataObject = {}) => {
+		const data = { data: Buffer.from(text).toString('base64'), mimeType: 'text/plain' };
+		const parameters = file('upload', { fileName: 'contract.txt', ...extra });
+		const [json] = await run(mock, parameters, { items: [{ json: {}, binary: { data } }] });
+		return [json.Ref_Key, json.result];
+	};
+	const [key, first] = await upload('v1');
+	assert.equal(first, 'created');
+	assert.deepEqual(await upload('v1', { key: IDS.orderPosted.toUpperCase() }), [key, 'unchanged']);
+	// Another content, name or record is another file.
+	const others = [await upload('v2'), await upload('v1', { fileName: 'copy.txt' })];
+	others.push(await upload('v1', { key: IDS.orderDraft }));
+	assert.equal(new Set([key, ...others.map(([other]) => other)]).size, 4);
+	assert.equal(mock.files.length, before + 4);
+	// An older extension would attach it twice, so after a lost answer somebody has to look first.
+	mock.set({ dropNext: true });
+	const { message } = await failure(upload('v1'));
+	assert.ok(
+		message.startsWith(`The connection to 1C broke. ${UNKNOWN} Look at the files`),
+		message,
+	);
 });
 
 test('each input item is uploaded from its own field to its own record', T, async (t) => {
@@ -812,6 +842,124 @@ test('a file request with a wrong key or object is refused before 1C', T, async 
 	mock.set({ noLibrary: true });
 	const { message } = await failure(run(mock, file('getMany')));
 	assert.equal(message, 'This 1C configuration has no standard file subsystem.');
+});
+
+// ---- Update through the extension ----
+
+const update = (entitySet: string, key: string, data: IDataObject, options: IDataObject = {}) => ({
+	...{ resource: 'record', operation: 'update', entitySet, key, dataMode: 'json', data, options },
+});
+
+test('Post Again is one transaction when the extension runs without Safe mode', T, async (t) => {
+	const mock = await start(t, { safeMode: false });
+	const change = update(ORDERS, IDS.orderPosted, { Комментарий: 'nou' }, { repost: true });
+	const [order] = await run(mock, change);
+	assert.deepEqual(actions(mock), ['info', 'batch']);
+	assert.deepEqual(body(mock.log[1]), {
+		items: [
+			{
+				type: ORDERS,
+				mode: 'update',
+				id: IDS.orderPosted,
+				data: { Комментарий: 'nou' },
+				checkRequired: false,
+			},
+		],
+	});
+	const isWrite = ({ method }: { method: string }) => method !== 'GET';
+	assert.equal(mock.odata.log.filter(isWrite).length, 0);
+	// Whether that is so is remembered, and a document that was not posted stays so.
+	const [draft] = await run(mock, { ...change, key: IDS.orderDraft });
+	assert.deepEqual(actions(mock), ['info', 'batch', 'batch']);
+	assert.deepEqual(draft._warnings, [
+		'The document was not posted before, so it was not posted now.',
+	]);
+
+	// The same fields come back in Safe mode, where the node takes the steps over OData.
+	const safe = await start(t, { safeMode: true });
+	const [steps] = await run(safe, change);
+	assert.deepEqual(actions(safe), ['info']);
+	assert.equal(safe.odata.log.filter(isWrite).length, 3);
+	const { DataVersion: one, ...withExtension } = order;
+	const { DataVersion: two, ...withoutExtension } = steps;
+	assert.deepEqual(withExtension, withoutExtension);
+	assert.deepEqual([typeof one, typeof two, order.Posted], ['string', 'string', true]);
+});
+
+test('what the batch action cannot take is written over OData, as before', T, async (t) => {
+	const mock = await start(t, { safeMode: false });
+	const change = update(ORDERS, IDS.orderPosted, { Комментарий: 'nou' }, { repost: true });
+	await run(mock, CHECK);
+	const refusals: Array<[number, string]> = [
+		[400, 'bad_value'],
+		[404, ''],
+	];
+	for (const [status, code] of refusals) {
+		mock.log.length = 0;
+		mock.odata.log.length = 0;
+		await run(mock, { ...change, data: { Комментарий: `${status}` } });
+		if (code) mock.refuseNext(status, code, 'Комментарий: the text has 200 characters.');
+		else mock.set({ failNext: { status } });
+		const [order] = await run(mock, change);
+		assert.deepEqual([order.Комментарий, order.Posted], ['nou', true]);
+		assert.equal(mock.odata.log.filter(({ method }) => method === 'PATCH').length, 1);
+	}
+	// Any other refusal stands: 1C has taken everything back.
+	mock.odata.log.length = 0;
+	mock.refuseNext(422, 'refused', 'Record 1: 1C refused the operation.', ['Не хватает товара']);
+	const { message, description } = await failure(run(mock, change));
+	assert.equal(message, 'Record 1: 1C refused the operation.');
+	assert.match(String(description), /^Не хватает товара /);
+	assert.ok(mock.odata.log.every(({ method }) => method === 'GET'));
+});
+
+test('Expected Data Version is compared by extension 1.1.0 under its lock', T, async (t) => {
+	const DATA = { Description: 'Alfa' };
+	for (const version of ['1.0.0', '1.1.0']) {
+		const mock = await start(t, { safeMode: false, version });
+		const [{ DataVersion }] = await run(mock, update(CLIENTS, IDS.alfaTrade, { ...DATA }));
+		assert.deepEqual(actions(mock), [], 'a plain Update goes over OData');
+		const expected = { expectedDataVersion: DataVersion as string };
+		const [client1] = await run(mock, update(CLIENTS, IDS.alfaTrade, DATA, expected));
+		assert.notEqual(client1.DataVersion, DataVersion);
+		assert.equal(client1.Description, 'Alfa');
+		if (version === '1.0.0') {
+			assert.deepEqual(actions(mock), ['info']);
+			continue;
+		}
+		assert.deepEqual(actions(mock), ['info', 'batch']);
+		const [item] = body(mock.log[1]).items as IDataObject[];
+		assert.equal(item.version, DataVersion);
+		// Another run changes the record between the node's own check and the batch.
+		const now = { expectedDataVersion: client1.DataVersion as string };
+		const fn = context(mock, update(CLIENTS, IDS.alfaTrade, DATA, now));
+		const send = fn.helpers.httpRequestWithAuthentication;
+		fn.helpers.httpRequestWithAuthentication = (async (...args: Parameters<typeof send>) => {
+			if (args[1].method === 'POST') {
+				const rows = mock.odata.state.rows.get(CLIENTS) ?? [];
+				for (const row of rows) row.DataVersion = 'AAAAAAAAAP8=';
+			}
+			return (await send.apply(fn, args)) as unknown;
+		}) as typeof send;
+		const { message, httpCode } = await failure(execute(fn));
+		assert.match(message, /The record changed in 1C since it was read\.$/);
+		assert.equal(httpCode, '409');
+	}
+});
+
+test('a batch that met the lock of another user is sent again, a conflict is not', T, async (t) => {
+	const mock = await start(t);
+	const conflict = (retry: boolean, times: number) => {
+		const error = { code: 'conflict', message: 'Another user has the record open.', retry };
+		mock.set({ failNext: { status: 409, body: { error }, times } });
+		mock.log.length = 0;
+	};
+	conflict(true, 1);
+	const [saved] = await run(mock, together([client('c-1')]));
+	assert.deepEqual([saved.result, mock.log.length], ['created', 2]);
+	conflict(false, 1);
+	const { message } = await failure(run(mock, together([client('c-2')])));
+	assert.deepEqual([message, mock.log.length], ['Another user has the record open.', 1]);
 });
 
 // ---- Save Several Together ----
@@ -1419,7 +1567,10 @@ test('1C that does not answer in time is a time-out, asked once', T, async (t) =
 		const timeout = slow ? 100 : options.timeout;
 		return await send.call(this, name, { ...options, timeout } as IHttpRequestOptions);
 	} as typeof send;
-	assert.equal((await failure(execute(fn))).message, MESSAGES.TIMEOUT);
+	assert.equal(
+		(await failure(execute(fn))).message,
+		`${MESSAGES.TIMEOUT} ${UNKNOWN} Running it again is safe.`,
+	);
 	assert.equal(mock.log.length, 1);
 });
 

@@ -5,7 +5,7 @@
 
 /// <reference types="node" />
 
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { MockOData } from './odata-server';
@@ -24,6 +24,10 @@ export interface MockTable {
 export interface ExtensionSettings {
 	/** 'missing': 1C's empty 404. 'unpublished': the web server's own 404 page. 'noRole': 1C's plain 403. */
 	service?: 'ready' | 'missing' | 'unpublished' | 'noRole';
+	/** Default '1.0.0', which knows neither the version of an item in batch nor the key of a file. */
+	version?: string;
+	/** Default true. */
+	safeMode?: boolean;
 	/** An older version of the extension knows only these, such as 'GET info'. */
 	knows?: string[];
 	/** The configuration has no Standard Subsystems Library. */
@@ -257,9 +261,22 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 				return refuse(status, code, `Record ${i + 1} (${String(item.type)}): ${message}`, messages);
 			}
 		});
-		if (body.dryRun !== true) written.forEach((row, key) => saved.set(key, row));
+		if (body.dryRun !== true) {
+			written.forEach((row, key) => saved.set(key, row));
+			for (const item of body.items as Row[]) {
+				const stored = item.mode === 'update' ? odataRow(item) : undefined;
+				const { Posted } = written.get(`${String(item.type)}/${String(item.id)}`) ?? {};
+				const DataVersion = randomBytes(8).toString('base64');
+				if (stored) Object.assign(stored, item.data, { Posted, DataVersion });
+			}
+		}
 		return { saved: body.dryRun !== true, items, messages: settings.messages ?? [] };
 	}
+
+	/** The same record in the OData simulator. */
+	const odataRow = ({ type, id }: Row) =>
+		odata.state.rows.get(String(type))?.find((row) => row.Ref_Key === id);
+	const isNew = () => (settings.version ?? '1.0.0') !== '1.0.0';
 
 	function save(item: Row, written: Map<string, Row>): Row {
 		const type = String(item.type);
@@ -286,6 +303,10 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 			return describe(row, 'posted');
 		}
 		if (!creating && !existing) refuse(404, 'not_found', `1C has no record ${String(item.id)}.`);
+		const now = creating ? undefined : odataRow(item);
+		if (isNew() && item.version !== undefined && item.version !== now?.DataVersion) {
+			refuse(409, 'conflict', 'The record changed in 1C since it was read.');
+		}
 		if (item.checkRequired !== false && creating && !document && !data.Description) {
 			const said = 'Поле "Наименование" не заполнено';
 			refuse(422, 'refused', "1C's check of required fields failed.", [said]);
@@ -295,7 +316,7 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 			...existing,
 			...data,
 			name: data.Description ?? existing?.name ?? 'Заказ 000000009',
-			...(document ? { Posted: item.post ?? existing?.Posted ?? false } : {}),
+			...(document ? { Posted: item.post ?? now?.Posted ?? existing?.Posted ?? false } : {}),
 		};
 		written.set(key, row);
 		return describe(row, creating ? 'created' : 'updated');
@@ -415,8 +436,8 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 				: yes;
 		return {
 			api: 1,
-			version: '1.0.0',
-			safeMode: true,
+			version: settings.version ?? '1.0.0',
+			safeMode: settings.safeMode ?? true,
 			platform: '8.3.27.1688',
 			configuration: 'Управление торговлей, редакция 11',
 			configurationVersion: '11.5.20.1',
@@ -502,15 +523,18 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 					needLibrary('file');
 					const [type, id, fileName] = [need('type'), need('id'), need('name')];
 					find(type, id, saved);
+					const key = isNew() ? entry.query.key : undefined;
+					const there = files.find(({ Ref_Key }) => Ref_Key === key);
+					if (there) return json({ ...describeFile(there), result: 'unchanged' });
 					const file: MockFile = {
 						owner: `${type}/${id}`,
 						type: FILE_CATALOG,
-						Ref_Key: randomUUID(),
+						Ref_Key: key ?? randomUUID(),
 						name: fileName,
 						content: entry.body,
 					};
 					files.push(file);
-					return json(describeFile(file));
+					return json({ ...describeFile(file), ...(isNew() ? { result: 'created' } : {}) });
 				}
 			}
 		}

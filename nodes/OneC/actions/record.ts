@@ -1,5 +1,5 @@
 import type { IDataObject, INodeExecutionData } from 'n8n-workflow';
-import { extensionRequest } from '../../shared/extension';
+import { batchVersion, saveBatch } from '../../shared/extension';
 import { odataRequest } from '../../shared/odata/client';
 import {
 	invalid,
@@ -75,11 +75,14 @@ export const NOT_WRITABLE = new Set([
 	'Posted',
 	'DeletionMark',
 ]);
+// Writing these changes only the record: 1C starts no process with them and gives the next user no task.
+const PROCESS_STATE = new Set(['Started', 'Completed', 'Executed']);
 // After these errors the record may be in 1C, from this request or another run, so a read by its key decides.
 const NO_ANSWER = new Set<OneCErrorCode>(['TIMEOUT', 'UNREACHABLE', 'UNAVAILABLE']);
 const MAYBE_WRITTEN = new Set<OneCErrorCode>([
 	'TIMEOUT',
 	'UNREACHABLE',
+	'UNAVAILABLE',
 	'RESPONSE_TOO_LARGE',
 	'UNEXPECTED_HTML',
 	'BAD_RESPONSE',
@@ -91,6 +94,28 @@ const POSTING_FIELDS = ['Posted', 'DeletionMark', 'DataVersion'];
 const MAX_KEY_LENGTH = 200;
 // One transaction holds locks in 1C for all its records.
 const MAX_TOGETHER = 200;
+const MAX_NAMES = 30;
+// The kinds of which the batch action of the extension writes every field that OData writes.
+const BATCH_KINDS = new Set<SetKind>(['catalog', 'document']);
+// The extension refuses a text that OData cuts, and may have been removed meanwhile. Nothing is saved then.
+const NOT_IN_BATCH = new Set<OneCErrorCode>(['INVALID_VALUE', 'CONFIGURATION']);
+const SAFE = 'Running it again is safe.';
+// A second run finds an unposted document and leaves it so.
+const POST_FIRST = 'Post it yourself before you run this again.';
+const OLD_MOVEMENTS =
+	'The change is saved, but somebody posted the document at the same moment, so its register records still show the old data. Unpost the document and post it again.';
+
+/** 1C may have done a write whose answer was lost, so the error must not read as if nothing had happened. */
+export function unanswered(error: unknown, again = SAFE): never {
+	if (error instanceof OneCError) {
+		const broken = error.code === 'UNREACHABLE';
+		if (broken || error.code === 'TIMEOUT' || [502, 503, 504].includes(error.httpStatus ?? 0)) {
+			const reason = broken ? 'The connection to 1C broke.' : error.message;
+			error.message = `${reason} It is not known whether 1C did this. ${again}`;
+		}
+	}
+	throw error;
+}
 
 function asRow(value: unknown): Row {
 	if (!isRow(value)) throw oneCError('BAD_RESPONSE');
@@ -273,10 +298,28 @@ async function search(ctx: ActionContext): Promise<INodeExecutionData[]> {
 	return await list(ctx, t, filter, 'Ref_Key asc');
 }
 
-function writable(t: Target, name: string): boolean {
+/** Whether 1C lets this field of an object of this kind be written. */
+export function isWritable(kind: SetKind, name: string): boolean {
+	const process = kind === 'businessProcess' || kind === 'task';
 	return (
-		t.fields.has(name) && !NOT_WRITABLE.has(name) && (name !== 'IsFolder' || t.kind === 'catalog')
+		!NOT_WRITABLE.has(name) &&
+		!(process && PROCESS_STATE.has(name)) &&
+		(name !== 'IsFolder' || kind === 'catalog')
 	);
+}
+
+function writable(t: Target, name: string): boolean {
+	return t.fields.has(name) && isWritable(t.kind, name);
+}
+
+/** The names that a wrong one can be corrected to: the fields of a table, or those of the object with its tables. */
+function namesFor(t: Target, place: string): string {
+	const columns = t.sections.get(place);
+	const names = columns
+		? [...columns.keys()].filter((name) => name !== 'Ref_Key' && name !== 'LineNumber')
+		: [...[...t.fields.keys()].filter((name) => writable(t, name)), ...t.sections.keys()];
+	const more = names.length - MAX_NAMES;
+	return `${place} takes ${names.slice(0, MAX_NAMES).join(', ')}${more > 0 ? ` and ${more} more, which Metadata > Describe Object lists` : ''}.`;
 }
 
 async function tableRows(
@@ -371,26 +414,34 @@ async function prepare(
 	const fieldIn = (types: Map<string, string>, name: string) =>
 		lookUp || types.has(name) ? fieldFor(types, name) : undefined;
 	const refused = new Set<string>();
+	const places = new Set<string>();
 	for (const [name, value] of Object.entries(data)) {
 		const rowFields = t.sections.get(name);
 		const field = fieldIn(t.fields, name);
 		if (rowFields === undefined) {
 			if (field === undefined || !writable(t, field) || (field !== name && field in data)) {
 				refused.add(name);
+				places.add(t.set);
 			}
 		} else if (Array.isArray(value)) {
 			for (const row of value.filter(isRow)) {
 				for (const cell of Object.keys(row)) {
 					const column = fieldIn(rowFields, cell);
 					const twice = column !== undefined && column !== cell && column in row;
-					if ((column === undefined && cell !== 'Ref_Key') || twice) refused.add(`${name}.${cell}`);
+					if ((column === undefined && cell !== 'Ref_Key') || twice) {
+						refused.add(`${name}.${cell}`);
+						places.add(name);
+					}
 				}
 			}
 		}
 	}
 	if (refused.size > 0) {
+		const state = [...refused].some((name) => PROCESS_STATE.has(name) && t.fields.has(name))
+			? ' Started, Completed and Executed change when a user starts the process or completes the task in 1C.'
+			: '';
 		throw invalid(
-			`Data has fields that cannot be written to ${t.set}: ${[...refused].join(', ').slice(0, 300)}. Use field names from the 1C metadata. 1C sets Ref_Key, DataVersion, Predefined and PredefinedDataName itself. To post a document use the Post operation, not Posted, and for DeletionMark use Set Deletion Mark. IsFolder can be written only on catalogs.`,
+			`Data has fields that cannot be written to ${t.set}: ${[...refused].join(', ').slice(0, 300)}. Use field names from the 1C metadata. ${[...places].map((place) => namesFor(t, place)).join(' ')} 1C sets Ref_Key, DataVersion, Predefined and PredefinedDataName itself.${state} To post a document use the Post operation, not Posted, and for DeletionMark use Set Deletion Mark. IsFolder can be written only on catalogs.`,
 		);
 	}
 	const body: Row = {};
@@ -501,7 +552,7 @@ async function createOnce(
 		sent.error instanceof OneCError && MAYBE_WRITTEN.has(sent.error.code)
 			? await findRow(ctx, keyPath(t.set, key)).catch(() => undefined)
 			: undefined;
-	if (recovered === undefined) throw sent.error;
+	if (recovered === undefined) return unanswered(sent.error);
 	return { ...written(ctx, t, key, data, recovered), _replayed: true };
 }
 
@@ -526,29 +577,79 @@ async function update(ctx: ActionContext): Promise<INodeExecutionData[]> {
 	const expected = readText(ctx, 'expectedDataVersion', 'Expected Data Version').trim();
 	const t = await target(ctx);
 	const data = await prepare(ctx, t, givenData(ctx, t));
-	const path = keyPath(t.set, key);
-	const current = await readFields(ctx, t, path, ['DataVersion', 'Posted']);
+	const current = await readFields(ctx, t, keyPath(t.set, key), ['DataVersion', 'Posted']);
 	if (expected !== '' && current.DataVersion !== expected) throw oneCError('CONFLICT');
-	const again = param(ctx, 'repost', false) === true;
-	const repost = again && current.Posted === true;
-	if (current.Posted === true && !repost) {
+	const again = t.kind === 'document' && param(ctx, 'repost', false) === true;
+	if (current.Posted === true && !again) {
 		throw oneCError('CONFIGURATION', {
 			message: isSimple(ctx)
 				? 'The document is posted. Turn on the option Post Again to unpost it, change it and post it again.'
 				: 'The document is posted. Unpost it, update, then post again.',
 		});
 	}
+	const json =
+		(await updateAtOnce(ctx, t, key, data, again, expected)) ??
+		(await updateInSteps(ctx, t, key, data, again, current));
+	if (again && json.Posted === false) {
+		const warnings = Array.isArray(json._warnings) ? json._warnings : [];
+		json._warnings = [...warnings, 'The document was not posted before, so it was not posted now.'];
+	}
+	return [{ json }];
+}
+
+/** The change, and the posting after it, in one transaction of the extension; undefined when that is not possible. */
+async function updateAtOnce(
+	ctx: ActionContext,
+	t: Target,
+	key: string,
+	data: Row,
+	again: boolean,
+	expected: string,
+): Promise<IDataObject | undefined> {
+	if (!BATCH_KINDS.has(t.kind) || (!again && expected === '')) return undefined;
+	const version = await batchVersion(ctx.client);
+	// Version 1.0.0 of the extension does not compare the DataVersion.
+	if (version === undefined || (!again && version === '1.0.0')) return undefined;
+	const item = {
+		type: t.set,
+		mode: 'update',
+		id: key,
+		data,
+		// 1C runs no such check over OData.
+		checkRequired: false,
+		...(expected === '' ? {} : { version: expected }),
+	};
+	try {
+		await saveBatch(ctx.client, { items: [item] });
+	} catch (error) {
+		if (error instanceof OneCError && NOT_IN_BATCH.has(error.code)) return undefined;
+		return unanswered(error);
+	}
+	const stored = await readRow(ctx, keyPath(t.set, key)).catch(() => undefined);
+	return written(ctx, t, key, data, stored);
+}
+
+/** Over OData each step is a request of its own, so another user can change the document between two of them. */
+async function updateInSteps(
+	ctx: ActionContext,
+	t: Target,
+	key: string,
+	data: Row,
+	again: boolean,
+	current: Row,
+): Promise<IDataObject> {
+	const repost = again && current.Posted === true;
 	const change = async () => {
 		const { DataVersion: version } = repost
 			? await setPosted(ctx, t, key, false, { version: current.DataVersion })
 			: current;
 		return await odataRequest(ctx.client, {
 			method: 'PATCH',
-			path,
+			path: keyPath(t.set, key),
 			body: data,
 			kind: 'data',
 			ifMatch: typeof version === 'string' ? version : undefined,
-		});
+		}).catch(unanswered);
 	};
 	const response = await change().catch(async (error: unknown) => {
 		// The change did not go in, so the document goes back to posted, as it was.
@@ -560,18 +661,30 @@ async function update(ctx: ActionContext): Promise<INodeExecutionData[]> {
 					_changed !== false || !(error instanceof OneCError && NO_ANSWER.has(error.code)),
 				() => false,
 			));
-		if (!restored && error instanceof OneCError) {
-			error.message = `${error.message} The document may now be unposted in 1C. Check it, and post it again.`;
-		}
-		throw error;
+		if (restored) throw error;
+		return halfDone(error, `The document may now be unposted in 1C. Check it. ${POST_FIRST}`);
 	});
 	const json = written(ctx, t, key, data, response.json);
-	if (repost) return [{ json: { ...json, ...(await postSaved(ctx, t, key)) } }];
-	if (again && t.kind === 'document') {
-		const warnings = Array.isArray(json._warnings) ? json._warnings : [];
-		json._warnings = [...warnings, 'The document was not posted before, so it was not posted now.'];
+	// 1C changes a posted document and leaves its register records as they were.
+	const postedMeanwhile =
+		t.kind === 'document' && isRow(response.json) && response.json.Posted === true;
+	if (postedMeanwhile && !again) throw oneCError('CONFLICT', { message: OLD_MOVEMENTS });
+	if (!repost && !postedMeanwhile) return json;
+	if (postedMeanwhile) {
+		await setPosted(ctx, t, key, false).catch((error: unknown) => halfDone(error, OLD_MOVEMENTS));
 	}
-	return [{ json }];
+	const posted = await postSaved(ctx, t, key).catch((error: unknown) =>
+		halfDone(error, POST_FIRST),
+	);
+	return { ...json, ...posted };
+}
+
+/** Post Again broke off between two steps, and a second run does not put that right by itself. */
+function halfDone(error: unknown, state: string): never {
+	if (error instanceof OneCError) {
+		error.message = `${error.message.replace(` ${SAFE}`, '')} ${state}`;
+	}
+	throw error;
 }
 
 /** A yes/no value, also when an expression gives it as text. */
@@ -624,9 +737,7 @@ async function saveTogether(ctx: ActionContext): Promise<INodeExecutionData[]> {
 			checkRequired,
 		});
 	}
-	const answer = await extensionRequest(ctx.client, 'POST', 'batch', {
-		body: { dryRun: checkOnly, items },
-	});
+	const answer = await saveBatch(ctx.client, { dryRun: checkOnly, items }).catch(unanswered);
 	const { items: saved, messages } = answer;
 	if (!Array.isArray(saved) || saved.length !== records.length || !saved.every(isRow)) {
 		throw oneCError('BAD_RESPONSE');
@@ -657,7 +768,12 @@ async function setDeletionMark(ctx: ActionContext): Promise<INodeExecutionData[]
 		return [{ json: { ...output(current, t, ctx.toolMode), _changed: false } }];
 	}
 	const body = { DeletionMark: mark };
-	const response = await odataRequest(ctx.client, { method: 'PATCH', path, body, kind: 'data' });
+	const response = await odataRequest(ctx.client, {
+		method: 'PATCH',
+		path,
+		body,
+		kind: 'data',
+	}).catch(unanswered);
 	return [{ json: written(ctx, t, key, body, response.json) }];
 }
 
@@ -700,13 +816,14 @@ async function setPosted(
 	}
 	if (current.Posted === posting) return { ...output(current, t, ctx.toolMode), _changed: false };
 	const declared = found.fn.params.some((param) => param.name === 'PostingModeOperational');
-	await odataRequest(ctx.client, {
+	const after = await odataRequest(ctx.client, {
 		method: 'POST',
 		path: actionPath(t.set, key, action),
 		query: posting && declared ? [['PostingModeOperational', String(operational)]] : [],
 		kind: 'action',
-	});
-	const after = await readFields(ctx, t, path, fields);
+	})
+		.then(async () => await readFields(ctx, t, path, fields))
+		.catch(unanswered);
 	if (after.Posted !== posting) {
 		throw oneCError('REFUSED_BY_1C', {
 			message: posting ? '1C did not post the document.' : '1C did not unpost the document.',
