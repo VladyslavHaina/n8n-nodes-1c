@@ -38,9 +38,14 @@
 			<ConfigurationExtensionPurpose>AddOn</ConfigurationExtensionPurpose>
 			<KeepMappingToExtendedConfigurationObjectsByIDs>true</KeepMappingToExtendedConfigurationObjectsByIDs>
 			<NamePrefix>n8n_</NamePrefix>
-			<ConfigurationExtensionCompatibilityMode>Version8_3_14</ConfigurationExtensionCompatibilityMode>
+			<ConfigurationExtensionCompatibilityMode>Version8_3_11</ConfigurationExtensionCompatibilityMode>
 			<Vendor>Polidataverse</Vendor>
-			<Version>1.0.0</Version>
+			<Version>1.1.0</Version>
+			<BriefInformation><v8:item><v8:lang>ru</v8:lang><v8:content>Доступ n8n к данным 1С</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>Access for n8n to the data of 1C</v8:content></v8:item><v8:item><v8:lang>ro</v8:lang><v8:content>Acces n8n la datele 1C</v8:content></v8:item></BriefInformation>
+			<DetailedInformation><v8:item><v8:lang>ru</v8:lang><v8:content>Дает узлу 1C для n8n то, чего нет в OData: запросы, отчеты, печатные формы, файлы, запись нескольких объектов одной транзакцией и события об изменениях. Объекты конфигурации не меняет.</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>Gives the 1C node for n8n what OData does not have: queries, reports, print forms, files, saving several records in one transaction, and events about changes. It changes no objects of the configuration.</v8:content></v8:item><v8:item><v8:lang>ro</v8:lang><v8:content>Oferă nodului 1C pentru n8n ceea ce lipsește în OData: interogări, rapoarte, formulare de imprimare, fișiere, salvarea mai multor înregistrări într-o singură tranzacție și evenimente despre modificări. Nu modifică obiectele configurației.</v8:content></v8:item></DetailedInformation>
+			<Copyright><v8:item><v8:lang>ru</v8:lang><v8:content>© 2026 Polidataverse. Лицензия MIT</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>© 2026 Polidataverse. MIT License</v8:content></v8:item><v8:item><v8:lang>ro</v8:lang><v8:content>© 2026 Polidataverse. Licența MIT</v8:content></v8:item></Copyright>
+			<VendorInformationAddress><v8:item><v8:lang>ru</v8:lang><v8:content>https://polidataverse.com</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>https://polidataverse.com</v8:content></v8:item><v8:item><v8:lang>ro</v8:lang><v8:content>https://polidataverse.com</v8:content></v8:item></VendorInformationAddress>
+			<ConfigurationInformationAddress><v8:item><v8:lang>ru</v8:lang><v8:content>https://github.com/VladyslavHaina/n8n-nodes-1c#the-1c-extension</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>https://github.com/VladyslavHaina/n8n-nodes-1c#the-1c-extension</v8:content></v8:item><v8:item><v8:lang>ro</v8:lang><v8:content>https://github.com/VladyslavHaina/n8n-nodes-1c#the-1c-extension</v8:content></v8:item></ConfigurationInformationAddress>
 		</Properties>
 		<ChildObjects>
 			<Role>n8n_Доступ</Role>

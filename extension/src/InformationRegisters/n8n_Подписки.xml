@@ -34,6 +34,7 @@
 		<Properties>
 			<Name>n8n_Подписки</Name>
 			<Synonym><v8:item><v8:lang>ru</v8:lang><v8:content>Подписки n8n</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>n8n subscriptions</v8:content></v8:item></Synonym>
+			<UseStandardCommands>false</UseStandardCommands>
 		</Properties>
 		<ChildObjects>
 			<Resource uuid="68b9fb6a-b2cd-52c2-bec6-935594399399">

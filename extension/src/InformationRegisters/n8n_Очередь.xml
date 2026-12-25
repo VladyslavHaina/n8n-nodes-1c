@@ -34,6 +34,7 @@
 		<Properties>
 			<Name>n8n_Очередь</Name>
 			<Synonym><v8:item><v8:lang>ru</v8:lang><v8:content>Очередь событий n8n</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>n8n event queue</v8:content></v8:item></Synonym>
+			<UseStandardCommands>false</UseStandardCommands>
 		</Properties>
 		<ChildObjects>
 			<Resource uuid="84293315-3864-5143-ac88-361509671ee3">
