@@ -9,7 +9,6 @@ import type {
 import { injectDomainRestrictionFields, Workflow } from 'n8n-workflow';
 import { OneCODataApi } from '../../credentials/OneCODataApi.credentials';
 import { normalizeCredentials } from '../../nodes/shared/credentials';
-import { MESSAGES } from '../../nodes/shared/odata/errors';
 import { pressTest } from '../helpers/credential-test';
 import { EMPTY_BASE, startMockOData, TRADE_BASE } from '../mock/odata-server';
 
@@ -227,7 +226,7 @@ test('the credential test asks for the service document of the publication the n
 	}
 });
 
-test('Test says what is wrong: no objects, no such user, no OData there, a refused sign-in', async (t) => {
+test('Test says what is wrong: no objects, no such user, no OData there, 1C closed, a refused sign-in', async (t) => {
 	const mock = await startMockOData();
 	t.after(() => mock.close());
 	const press = async (path: string, username = 'n8n') => {
@@ -239,12 +238,23 @@ test('Test says what is wrong: no objects, no such user, no OData there, a refus
 		await press(TRADE_BASE, 'nobody'),
 		'1C rejected the user name or password. Check both. If the 1C base has no users yet, it rejects every name: create the user first.',
 	);
-	assert.equal(await press('/shop'), MESSAGES.NOT_PUBLISHED);
+	assert.match(await press('/shop'), /letter by letter.*turn on the standard OData interface/);
+	for (const [status, shown] of [
+		[402, /^The password of the 1C user has expired/],
+		[403, /closed for other users right now.*no right to OData/],
+		...[406, 500, 502, 503, 504].map((busy) => [busy, /^1C is busy, or it is being updated/]),
+	] as Array<[number, RegExp]>) {
+		mock.set({ failNext: { status } });
+		assert.match(await press(TRADE_BASE), shown, String(status));
+	}
 	// The Training version answers 400 to a password that is not empty and to a second session.
 	mock.set({ failNext: { status: 400, body: '{"#exception":"Exception"}' } });
 	assert.match(await press(TRADE_BASE), /^The server answered 400 \(bad request\)\. The Training/);
 	mock.set({ cfAccessRedirect: true });
-	assert.match(await press(TRADE_BASE), /redirect\. If Cloudflare Access protects 1C, its service token/);
+	assert.match(
+		await press(TRADE_BASE),
+		/redirect\. If Cloudflare Access protects 1C, its service token/,
+	);
 });
 
 test('the credential test does not follow a redirect, which could take the password elsewhere', () => {
