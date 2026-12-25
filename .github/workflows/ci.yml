@@ -46,10 +46,6 @@ jobs:
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        n8n: ['2.48.4', '3.7.6']
 
     steps:
       - uses: actions/checkout@v4
@@ -65,9 +61,7 @@ jobs:
 
       # The test never pulls images itself.
       - name: Pull n8n
-        run: 'docker pull n8nio/n8n:${{ matrix.n8n }}'
+        run: 'docker pull n8nio/n8n:3.7.6'
 
       - name: Run the end-to-end test
         run: 'npm run test:e2e'
-        env:
-          N8N_IMAGE: n8nio/n8n:${{ matrix.n8n }}

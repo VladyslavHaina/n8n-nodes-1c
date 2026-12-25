@@ -18,6 +18,7 @@ stay on version 1 of the node, with the same fields and results.
 - **Check Connection** says what works with this 1C, and why something does not.
 - **1C Time Zone** in the credential. A date with a zone, such as `{{ $now }}`, is turned into 1C's local time. A
   period that ends on `{{ $today }}` has the whole day in it.
+- Tested on n8n 3. This is the last version that was also tested on n8n 2.
 - Fields and lists that were written twice in the code are now one.
 
 ## 0.2.1

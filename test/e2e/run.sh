@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# End-to-end test of the package in n8n in Docker (design section 15): 2.48.4, or the image in N8N_IMAGE.
+# End-to-end test of the package in n8n in Docker (design section 15): 3.7.6, or the image in N8N_IMAGE.
 # Needs that image locally (never pulled), Node.js, openssl, curl and the host ports 15678,
 # 18445 and 18444. Creates only containers named n8n-1c-e2e*. Temp files go under $TMPDIR and are deleted.
 set -uo pipefail
 umask 077
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-IMAGE=${N8N_IMAGE:-n8nio/n8n:2.48.4}
+IMAGE=${N8N_IMAGE:-n8nio/n8n:3.7.6}
 NAME=n8n-1c-e2e
 BASE=http://localhost:15678
 CTL=http://127.0.0.1:18444/_e2e

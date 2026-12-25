@@ -8,9 +8,8 @@ One node, two levels. With 1C's own OData interface alone it reads and writes re
 free extension installed in 1C, the same node also runs queries and reports, makes PDF and Excel files of invoices,
 handles attached files, saves several records in one transaction, and reacts to every change.
 
-Version 0.3.0: see `CHANGELOG.md`. MIT licence. Tested against a simulated 1C, in n8n 2.48.4,
-and 3.8.2, and against one real 1C: the free Training version of platform 8.3.27. See How it was tested for what that covers
-and what it does not.
+Version 0.3.0: see `CHANGELOG.md`. MIT licence. Tested in n8n 3 against a simulated 1C, and
+against real 1C bases on platform 8.3.27. See How it was tested for what that covers and what it does not.
 
 ## Which path fits your base
 
@@ -40,10 +39,9 @@ under Other Tools.
 
 ## Install
 
-Tested on n8n 2.48.4 with Node.js 22. n8n 2.48.3 and later hold every published n8n security fix. Keep the Execute
-Command node excluded: one advisory on it has no fix. For an n8n that can be reached from the internet, our security
-research recommends the newest 2.48 patch (2.48.8 on 24 November 2026) or stable 2.49.5. The package was also
-tested on 3.8.2. Run the end-to-end test (see Development) on another version before you move a client to it.
+Made for n8n 3 and tested on 3.7.6 and 3.8.2. It also ran on n8n 2.48.4 until this version; from now on new versions
+are not tested on n8n 2. Keep n8n's Execute Command node excluded: one security advisory on it has no fix. Run the
+end-to-end test (see Development) on another version of n8n before you move a client to it.
 
 From version 3 on, n8n loads a package that it has not verified only with `N8N_UNVERIFIED_PACKAGES_ENABLED=true`.
 
@@ -808,7 +806,7 @@ The rest of this section is about **Document Dates**.
   neither base has an exchange with a website.
 - **Mutation tests:** faults put into the code on purpose, one at a time. The tests catch every one in the last
   round, which covered the tool time limit, the exchange login lock, the upload read and the personal-data check.
-- **End-to-end:** in n8n 2.48.4 and 3.8.2 in Docker, against the simulator. The test installs the packed file, imports
+- **End-to-end:** in n8n 3.7.6 and 3.8.2 in Docker, and once more in 2.48.4, against the simulator. The test installs the packed file, imports
   credentials and workflows, tests the credentials over n8n's API, runs reads and a create, a refused read that
   must leave through the error output, the MCP Server Trigger, an AI Agent on a mock model, a CommerceML exchange,
   the polling trigger, a 1C that sends its answer a byte at a time (the tool read stops with TIMEOUT after 30
@@ -816,7 +814,7 @@ The rest of this section is about **Document Dates**.
   nothing or fails.
 - **Not yet tested:** a bought licence, a client/server base, saves over COM or in the ordinary application, a Moldovan configuration, 1C's lock
   after failed logins, 1C messages in a language other than Russian, a repeatable test of n8n against a real 1C, a real
-  exchange from 1C, the Telegram example with a real bot and model, and n8n versions other than 2.48.4 and 3.8.2.
+  exchange from 1C, the Telegram example with a real bot and model, and other versions of n8n.
 
 ## Development
 
@@ -836,7 +834,7 @@ npm test
 npm run test:e2e
 ```
 
-The end-to-end test needs Docker, the local image `n8nio/n8n:2.48.4`, or another one named in `N8N_IMAGE`, and the
+The end-to-end test needs Docker, the local image `n8nio/n8n:3.7.6`, or another one named in `N8N_IMAGE`, and the
 free host ports 15678, 18445 and 18444. GitHub Actions runs all four on each pull request, with n8n's own package scan, and `npm audit` daily.
 
 To release, set the new version in `package.json` and `CHANGELOG.md`, merge, then push a tag with the version alone,
