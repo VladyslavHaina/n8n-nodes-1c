@@ -757,12 +757,11 @@ test('T16: Return All reads all 2,000 records of the Training limit, none twice'
 	const { items = [], sent } = await attempt(all);
 	assert.equal(items.length, 2000);
 	assert.equal(new Set(column(items, 'Ref_Key')).size, 2000);
-	// Four full pages, and an empty one that shows the end.
-	const pages = sent.filter((request) => request.includes('$top=500'));
-	assert.deepEqual(
-		pages.map((request) => /\$skip=\d+/.exec(request)?.[0]),
-		['$skip=0', '$skip=500', '$skip=1000', '$skip=1500', '$skip=2000'],
-	);
+	// A page of 500, the keys of the whole list, and the rest in larger pages.
+	const [first, keys, ...rest] = sent.filter((request) => request.includes('Manufacturers'));
+	assert.match(first, /\$top=500&\$skip=0&/);
+	assert.match(keys, /\$select=Ref_Key&\$top=100001&/);
+	assert.ok(rest.length >= 1 && rest.length <= 2, rest.join('\n'));
 	const full = await failure({
 		...MANUFACTURERS,
 		operation: 'create',
