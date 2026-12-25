@@ -148,7 +148,7 @@ export async function orSayPartly<T>(ctx: ActionContext, read: Promise<T>): Prom
 			error.message = `The 1C user has no right to this data, or only to some of its records. ${
 				isSimple(ctx)
 					? 'To read those, add the option Only Records the User May Read.'
-					: 'To read those, use a filter that matches no others.'
+					: 'To read those, add a filter that matches only them.'
 			}`;
 		}
 		throw error;

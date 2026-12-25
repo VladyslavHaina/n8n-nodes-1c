@@ -509,7 +509,7 @@ test('Only Records the User May Read asks 1C for those alone', T, async (t) => {
 		return await run('balance').catch((error: OneCError) => error.message);
 	};
 	assert.match(String(await refused({}, 2)), /add the option Only Records the User May Read/);
-	assert.match(String(await refused({}, 1)), /use a filter that matches no others/);
+	assert.match(String(await refused({}, 1)), /add a filter that matches only them/);
 	for (const message of [await refused({ allowedOnly: true }, 2), await refused({}, 1, true)]) {
 		assert.equal(message, MESSAGES.ACCESS_DENIED);
 	}
