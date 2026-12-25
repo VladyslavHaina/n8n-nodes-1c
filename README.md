@@ -263,7 +263,8 @@ have been tested. If other programs write to your base over COM, try the extensi
   field with another name passes. For such data, call a sub-workflow with a 1C node (Call n8n Workflow Tool): there
   the node runs in normal mode, and you decide what the agent gets.
 - **A query as a tool:** the model can fill only the parameters. When the query has ПОДОБНО (LIKE), the node refuses
-  `%`, `_` and `[` in their text, because a lone `%` would match every row.
+  `%`, `_` and `[` in a parameter given by an expression, because a lone `%` would match every row. Put the wildcards
+  of a pattern in the query: `ПОДОБНО "%" + &Name + "%"`.
 - **Treat 1C text as untrusted.** The node removes HTML markup, links and invisible characters from what the model
   sees. Links are any `scheme://`; `mailto:`, `tg:`, `tel:`, `sms:`, `viber:`, `whatsapp:` and `javascript:`; `data:`
   URIs; `www.`; a host with a path, also with a port, such as `t.me:443/bot`; Telegram @names, an @ and five or more
@@ -482,7 +483,8 @@ What only version 2 does:
   Values, empty means the first values ever recorded. A balance at a moment leaves out the movements of that very
   second; latest values and turnovers include theirs. A date without a time means the whole day: Get Balance and
   Get Latest Values answer as of its end, Get First Values from its start, Start Period begins at 00:00:00 and End
-  Period ends at 23:59:59. `{{ $today }}`, the first moment of a day with a time zone, means that day too.
+  Period ends at 23:59:59. `{{ $today }}`, the exact first moment of a day, means that day too, also when the
+  workflow and 1C have different time zones.
 - **Balances, turnovers and slices** return at most Limit rows unless Return All is on. Return All keeps up to
   100,000 rows; above that, the node asks for a condition. When Limit cuts rows, the last item has
   `truncated: true`. 1C computes the whole table before the node cuts it, so narrow it with Conditions.
@@ -655,7 +657,7 @@ deactivated; importing a 128 MiB file needs about 0.5 to 1 GB of RAM.
   they come again. By default changes made with the 1C user of the credential are left out, so that a workflow does
   not start itself. The trigger shows only records that this 1C user may read; of a deleted record it always shows
   the key, the time and the user who deleted it.
-- **Comparing Records:** the first poll remembers what exists. A poll hands over at most 500 records; the next one goes
+- **Comparing Records:** the first poll remembers what exists. A poll hands over at most 100 records; the next one goes
   on with the rest.
 
 The rest of this section is about **Document Dates**.

@@ -127,26 +127,38 @@ export function nowLocal(timeZone: string, now: Date = new Date()): string {
 	return `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}:${part('second')}`;
 }
 
-/** A date and time with a zone, such as {{ $now }}, as 1C's local time; any other value as it is. */
-export function localTime(value: unknown, timeZone: string): unknown {
+/** What n8n hands over for a date, as text; any other value as it is. */
+function dateText(value: unknown): unknown {
+	const luxon = isLuxon(value);
 	// A date that n8n could not parse must not pass for an empty one.
-	if (value instanceof Date ? Number.isNaN(value.getTime()) : isLuxon(value) && !value.toISO()) {
+	if (value instanceof Date ? Number.isNaN(value.getTime()) : luxon && !value.toISO()) {
 		throw invalid(DATE_MESSAGE);
 	}
-	const text = value instanceof Date ? value.toISOString() : isLuxon(value) ? value.toISO() : value;
+	return value instanceof Date ? value.toISOString() : luxon ? value.toISO() : value;
+}
+
+/** A date and time with a zone, such as {{ $now }}, as 1C's local time; any other value as it is. */
+export function localTime(value: unknown, timeZone: string): unknown {
+	const text = dateText(value);
 	if (typeof text !== 'string' || !ZONED.test(text.trim())) return text;
 	const at = new Date(text.trim());
 	return Number.isNaN(at.getTime()) ? text : nowLocal(timeZone, at);
 }
 
+const MIDNIGHT = /^(\d{4}-\d{2}-\d{2})T00:00(?::00(?:\.0+)?)?(?:Z|[+-]\d{2}:?\d{2})$/;
+
 /**
- * One bound of a period as 1C's local time. {{ $today }} is the day's first moment with a zone. As a bound it means
- * the day, as the typed date does, or a period that ends today would leave today out.
+ * One bound of a period as 1C's local time. {{ $today }} is the exact first moment of a day in the zone of the
+ * workflow, which can differ from 1C's. As a bound it means that day, as the typed date does, or a period that ends
+ * today would leave today out.
  */
 export function periodTime(value: unknown, timeZone: string): unknown {
-	const local = localTime(value, timeZone);
-	const zoned = value instanceof Date || isLuxon(value) || local !== value;
-	return zoned && typeof local === 'string' ? local.replace(/T00:00:00$/, '') : local;
+	const text = dateText(value);
+	const local = localTime(text, timeZone);
+	if (typeof text !== 'string' || typeof local !== 'string' || local === text) return local;
+	const own = MIDNIGHT.exec(text.trim());
+	if (own) return own[1];
+	return new Date(text.trim()).getTime() % 1000 === 0 ? local.replace(/T00:00:00$/, '') : local;
 }
 
 function isLuxon(value: unknown): value is { toISO(): string | null } {

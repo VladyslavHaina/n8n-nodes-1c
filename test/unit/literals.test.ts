@@ -260,6 +260,12 @@ test('a bound of a period given as the first moment of a day means that day', ()
 	assert.equal(at(new Date('2026-07-01T00:00:00+03:00')), '2026-07-01');
 	assert.equal(at('2026-12-23T22:00:00Z'), '2026-12-24');
 	assert.equal(at(luxon('2026-12-24T00:00:01.000+02:00')), '2026-12-24T00:00:01');
+	// {{ $today }} of a workflow whose time zone is not that of 1C.
+	assert.equal(at(luxon('2026-12-24T00:00:00.000-05:00')), '2026-12-24');
+	assert.equal(at(luxon('2026-12-24T00:00:00.000Z')), '2026-12-24');
+	// {{ $now }} of a workflow that runs at midnight is a moment.
+	assert.equal(at(luxon('2026-12-24T00:00:00.412+02:00')), '2026-12-24T00:00:00');
+	assert.equal(at(new Date('2026-12-23T22:00:00.412Z')), '2026-12-24T00:00:00');
 	// Typed without a zone it is that very moment.
 	assert.equal(at('2026-12-24T00:00:00'), '2026-12-24T00:00:00');
 	assert.equal(at('2026-12-24'), '2026-12-24');

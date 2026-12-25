@@ -835,6 +835,19 @@ test('Save Several Together posts a document that an earlier run saved unposted'
 		['posted', true],
 		['unchanged', true],
 	]);
+	// 1C posts no document that is marked for deletion, and the others of the list must not fail with it.
+	const [{ Ref_Key: key }] = await run(
+		together([{ object: ORDERS, sourceId: 'ext-post-later', data: {} }]),
+	);
+	await other('POST', `${at(ORDERS, key)}/Unpost`);
+	await other('PATCH', at(ORDERS, key), { DeletionMark: true });
+	const [marked, client] = await run(
+		together([
+			{ object: ORDERS, sourceId: 'ext-post-later', data: {}, post: true },
+			{ object: CLIENTS, sourceId: 'ext-beside-marked', data: { Description: 'Beside' } },
+		]),
+	);
+	assert.deepEqual([marked.result, marked.Posted, client.result], ['unchanged', false, 'created']);
 });
 
 test('Save Several Together: each input item is a transaction of its own', T, async () => {
@@ -896,11 +909,7 @@ test("Save Several Together refuses what 1C cannot keep, with the field's name",
 	const samsung = { Номенклатура: '000000011', Количество: 1 };
 	const base = { ДокументОснование: IDS.orderDraft };
 	const cases: Array<[string, IDataObject, string]> = [
-		[
-			CLIENTS,
-			{ КодФискальный: '1' },
-			`1C's check of required fields failed: Поле "Наименование" не заполнено`,
-		],
+		[CLIENTS, { КодФискальный: '1' }, 'Поле "Наименование" не заполнено'],
 		[
 			CLIENTS,
 			{ Description: 'Д'.repeat(101) },

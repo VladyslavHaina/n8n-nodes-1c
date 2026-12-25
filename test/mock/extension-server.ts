@@ -277,12 +277,13 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 			...(document ? { Number: '000000009', Date: row.Date, Posted: row.Posted } : {}),
 		});
 		if (creating && existing) {
-			if (item.post !== true || !document || existing.Posted === true) {
+			const { Posted: posted, DeletionMark: marked } = existing;
+			if (item.post !== true || !document || posted === true || marked === true) {
 				return describe(existing, 'unchanged');
 			}
-			const posted = { ...existing, Posted: true };
-			written.set(key, posted);
-			return describe(posted, 'posted');
+			const row = { ...existing, Posted: true };
+			written.set(key, row);
+			return describe(row, 'posted');
 		}
 		if (!creating && !existing) refuse(404, 'not_found', `1C has no record ${String(item.id)}.`);
 		if (item.checkRequired !== false && creating && !document && !data.Description) {

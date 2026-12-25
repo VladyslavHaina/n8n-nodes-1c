@@ -4,6 +4,7 @@
 		<Properties>
 			<Name>n8n_Отчеты</Name>
 			<Synonym><v8:item><v8:lang>ru</v8:lang><v8:content>n8n: отчеты</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>n8n: reports</v8:content></v8:item></Synonym>
+			<ClientOrdinaryApplication>false</ClientOrdinaryApplication>
 			<Server>true</Server>
 		</Properties>
 	</CommonModule>

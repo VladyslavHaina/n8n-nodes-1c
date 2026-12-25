@@ -1,6 +1,6 @@
 import type { IDataObject } from 'n8n-workflow';
 import { extensionRequest, rowsOf } from '../../shared/extension';
-import { invalid, oneCError } from '../../shared/odata/errors';
+import { invalid, isRow, oneCError } from '../../shared/odata/errors';
 import {
 	booleanLiteral,
 	localTime,
@@ -24,7 +24,9 @@ function valueFor(ctx: ActionContext, type: string, value: unknown, like: boolea
 			if (ctx.toolMode && textOf(value) === '') throw invalid('A value is required.');
 			// So would its wildcards.
 			if (ctx.toolMode && like && /[%_[]/.test(textOf(value))) {
-				throw invalid('The value may not have %, _ or [ in it. Leave them out.');
+				throw invalid(
+					'The value may not have %, _ or [ in it. Those of a pattern belong in the query: ПОДОБНО "%" + &Name + "%".',
+				);
 			}
 			return String(value ?? '');
 		case 'number':
@@ -40,7 +42,13 @@ function valueFor(ctx: ActionContext, type: string, value: unknown, like: boolea
 
 /** The parameters of the query text, written there as &Name. */
 function parameters(ctx: ActionContext, like: boolean): Row[] {
-	return readRows(ctx, 'queryParameters', 'parameters', 'Query Parameters').map((row) => {
+	// A value typed in the node is the author's; only an expression may carry text from the model.
+	const stored: unknown = ctx.fn.getNode().parameters.queryParameters;
+	const raw: unknown[] = isRow(stored) && Array.isArray(stored.parameters) ? stored.parameters : [];
+	return readRows(ctx, 'queryParameters', 'parameters', 'Query Parameters').map((row, i) => {
+		const typed = raw[i];
+		const source = isRow(typed) ? typed.value : undefined;
+		const fixed = typeof source === 'string' && !source.startsWith('=');
 		const name = textOf(row.name).replace(/^&/, '');
 		if (!PARAMETER_NAME.test(name)) {
 			throw invalid(
@@ -54,7 +62,7 @@ function parameters(ctx: ActionContext, like: boolean): Row[] {
 		// A list, for conditions such as Ссылка В (&Список).
 		const convert = (value: unknown) => {
 			try {
-				return valueFor(ctx, type, value, like);
+				return valueFor(ctx, type, value, like && !fixed);
 			} catch (error) {
 				throw invalid(`Query parameter ${name}: ${(error as Error).message}`);
 			}

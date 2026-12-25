@@ -17,8 +17,8 @@ import { IDS, startMockOData, TRADE_BASE } from '../mock/odata-server';
 const T = { timeout: 30_000 };
 const CLIENTS = 'Catalog_Контрагенты';
 const ORDERS = 'Document_ЗаказКлиента';
-const PER_POLL = 500;
-const EVENTS_WITH_RECORDS = 100;
+const RECORDS_PER_POLL = 100;
+const EVENTS_PER_POLL = 500;
 const COMPARE_MAX = 20_000;
 
 type FailNext = NonNullable<MockSettings['failNext']>;
@@ -306,7 +306,7 @@ test('a record that is deleted before it can be read starts nothing as new', T, 
 
 test('more changes than one poll takes come with the next polls, each once', T, async (t) => {
 	const { mock, state, next } = await watchClients(t);
-	const keys = addMany(mock, CLIENTS, 2 * PER_POLL + 30);
+	const keys = addMany(mock, CLIENTS, 2 * RECORDS_PER_POLL + 30);
 	change(mock, CLIENTS, IDS.veter);
 	const seen: unknown[] = [];
 	const sizes: number[] = [];
@@ -317,7 +317,7 @@ test('more changes than one poll takes come with the next polls, each once', T, 
 			items.every((item) => item._event === (item.Ref_Key === IDS.veter ? 'changed' : 'new')),
 		);
 	}
-	assert.deepEqual(sizes, [PER_POLL, PER_POLL, 31]);
+	assert.deepEqual(sizes, [RECORDS_PER_POLL, RECORDS_PER_POLL, 31]);
 	assert.deepEqual(seen, [...keys, IDS.veter]);
 	assert.equal(Object.keys(state.versions as object).length, keys.length + 4);
 	// 1C fails on a longer chain of conditions, so the records are read ten at a time.
@@ -330,14 +330,14 @@ test('more changes than one poll takes come with the next polls, each once', T, 
 test('more deletions than one poll takes come with the next polls', T, async (t) => {
 	const mock = await startMockOData();
 	t.after(() => mock.close());
-	const keys = addMany(mock, CLIENTS, PER_POLL + 20);
+	const keys = addMany(mock, CLIENTS, RECORDS_PER_POLL + 20);
 	const parameters = comparing(CLIENTS, ['deleted']);
 	const state: IDataObject = {};
 	await poll(mock.url, { parameters, state });
 	mock.state.rows.set(CLIENTS, []);
 	const first = await poll(mock.url, { parameters, state });
 	const second = await poll(mock.url, { parameters, state });
-	assert.deepEqual([first?.length, second?.length], [PER_POLL, 24]);
+	assert.deepEqual([first?.length, second?.length], [RECORDS_PER_POLL, 24]);
 	const seen = new Set([...(first ?? []), ...(second ?? [])].map((item) => item.Ref_Key));
 	assert.ok(keys.every((key) => seen.has(key)) && seen.has(IDS.veter));
 	assert.equal(await poll(mock.url, { parameters, state }), null);
@@ -346,7 +346,7 @@ test('more deletions than one poll takes come with the next polls', T, async (t)
 test('changes nobody asked for do not hold up the others', T, async (t) => {
 	const { mock, next } = await watchClients(t, CLIENTS, ['changed']);
 	// The new ones come first in the order of the keys, and there are more of them than one poll takes.
-	const keys = addMany(mock, CLIENTS, PER_POLL + 100);
+	const keys = addMany(mock, CLIENTS, RECORDS_PER_POLL + 100);
 	change(mock, CLIENTS, IDS.veter);
 	assert.deepEqual(brief(await next()), [['changed', IDS.veter]]);
 	assert.equal(await next(), null);
@@ -664,7 +664,7 @@ test('the first poll subscribes to the chosen objects and starts nothing', T, as
 		types: [ORDERS, CLIENTS],
 		confirm: [],
 		ignoreOwn: true,
-		limit: EVENTS_WITH_RECORDS,
+		limit: RECORDS_PER_POLL,
 	});
 	assert.equal(state.subscription, subscription);
 	assert.deepEqual(warnings, [], 'a new subscription is not a dropped one');
@@ -901,14 +901,14 @@ test('several objects keep the order of 1C, and each record is read once', T, as
 
 test('more events than one poll takes come in order over several polls', T, async (t) => {
 	const { mock, extension, next } = await subscribe(t);
-	const keys = Array.from({ length: EVENTS_WITH_RECORDS + 12 }, (_, i) => ref(i + 1));
+	const keys = Array.from({ length: RECORDS_PER_POLL + 12 }, (_, i) => ref(i + 1));
 	for (const key of keys) {
 		mock.addRow(ORDERS, { Ref_Key: key, Number: key.slice(-4), Date: '2026-12-25T10:00:00' });
 		extension.changed('posted', ORDERS, key);
 	}
 	const first = await next();
 	const second = await next();
-	assert.deepEqual([first?.length, second?.length], [EVENTS_WITH_RECORDS, 12]);
+	assert.deepEqual([first?.length, second?.length], [RECORDS_PER_POLL, 12]);
 	const seen = [...(first ?? []), ...(second ?? [])];
 	assert.deepEqual(
 		seen.map((item) => [item.Ref_Key, item.Number]),
@@ -920,7 +920,7 @@ test('more events than one poll takes come in order over several polls', T, asyn
 
 test('without the records one poll takes more events', T, async (t) => {
 	const { extension } = await subscribe(t, watching([ORDERS], { includeRecord: false }));
-	assert.equal(extension.asked[0].limit, PER_POLL);
+	assert.equal(extension.asked[0].limit, EVENTS_PER_POLL);
 });
 
 test('a poll that starts while a slow one still runs does nothing', T, async (t) => {

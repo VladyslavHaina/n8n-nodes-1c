@@ -1722,19 +1722,32 @@ test(
 
 test('the model cannot widen a condition of a query with wildcards', T, async (t) => {
 	const mock = await start(t);
-	const row = (value: string) => withParameters({ name: 'Номер', type: 'text', value });
+	const row = (value: string) => ({ name: 'Номер', type: 'text', value });
+	const byModel = {
+		...TOOL,
+		rawParameters: withParameters(row("={{ $fromAI('number') }}")),
+	};
 	for (const like of ['ПОДОБНО', 'like']) {
 		const queryText = `${TEXT} ГДЕ Т.Номер ${like} &Номер`;
 		for (const value of ['%', '1_', '[0-9]', '%%%']) {
-			const [output] = await run(mock, { ...row(value), queryText }, TOOL);
+			const [output] = await run(mock, { ...withParameters(row(value)), queryText }, byModel);
 			assert.equal(output?.error, 'INVALID_INPUT', value);
 		}
 	}
 	assert.equal(mock.log.length, 0);
-	// Without such a condition they are plain text, and in a normal workflow they are the author's.
-	await run(mock, { ...row('AB_1'), queryText: `${TEXT} ГДЕ Т.Likes = &Номер` }, TOOL);
-	await run(mock, { ...row('%'), queryText: `${TEXT} ГДЕ Т.Номер ПОДОБНО &Номер` });
-	assert.equal(mock.log.length, 2);
+	// Without such a condition they are plain text.
+	const plain = { ...withParameters(row('AB_1')), queryText: `${TEXT} ГДЕ Т.Likes = &Номер` };
+	await run(mock, plain, byModel);
+	// What the author typed stays as it is: as a tool beside the model's value, and in a normal workflow.
+	const series = { name: 'Серия', type: 'text', value: 'TEST_%' };
+	const both = {
+		...withParameters(series, row('10')),
+		queryText: `${TEXT} ГДЕ Т.Серия ПОДОБНО &Серия И Т.Номер = &Номер`,
+	};
+	const rawParameters = withParameters(series, row("={{ $fromAI('number') }}"));
+	await run(mock, both, { ...TOOL, rawParameters });
+	await run(mock, { ...withParameters(row('%')), queryText: `${TEXT} ГДЕ Т.Номер ПОДОБНО &Номер` });
+	assert.equal(mock.log.length, 3);
 });
 
 test('the model may fill values of a query and a report, never what they read', T, async (t) => {

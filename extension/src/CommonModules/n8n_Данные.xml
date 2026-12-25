@@ -4,6 +4,7 @@
 		<Properties>
 			<Name>n8n_Данные</Name>
 			<Synonym><v8:item><v8:lang>ru</v8:lang><v8:content>n8n: запросы и запись</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>n8n: queries and saving</v8:content></v8:item></Synonym>
+			<ClientOrdinaryApplication>false</ClientOrdinaryApplication>
 			<Server>true</Server>
 		</Properties>
 	</CommonModule>

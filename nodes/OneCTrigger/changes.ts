@@ -22,9 +22,9 @@ import type { ClientContext } from '../shared/types';
 /** The state of a comparison is kept in the workflow, so it must stay small. */
 const COMPARE_MAX = 20000;
 /** Records read and emitted by one poll; the next poll goes on with the rest. */
-const PER_POLL = 500;
-// n8n 3 gives a poll 45 seconds, and the records of the events are read ten at a time.
-const EVENTS_WITH_RECORDS = 100;
+// n8n 3 gives a poll 45 seconds, and records are read ten at a time.
+const RECORDS_PER_POLL = 100;
+const EVENTS_PER_POLL = 500;
 
 function watched(model: ODataModel, set: unknown): string {
 	if (set === '' || set === undefined) throw invalid('Choose what to watch.');
@@ -183,12 +183,12 @@ export async function pollByComparing(
 	const known = new Map(Object.entries(before).map(([key, version]) => [key, String(version)]));
 	const eventOf = (key: string) => (known.has(key) ? 'changed' : 'new');
 	const differing = [...now].filter(([key, version]) => known.get(key) !== version);
-	const touched = differing.filter(([key]) => events.has(eventOf(key))).slice(0, PER_POLL);
+	const touched = differing.filter(([key]) => events.has(eventOf(key))).slice(0, RECORDS_PER_POLL);
 	// Changes nobody asked for are only remembered, so that they do not hold up the others.
 	for (const [key, version] of differing.filter(([key]) => !events.has(eventOf(key)))) {
 		known.set(key, version);
 	}
-	const absent = [...known.keys()].filter((key) => !now.has(key)).slice(0, PER_POLL);
+	const absent = [...known.keys()].filter((key) => !now.has(key)).slice(0, RECORDS_PER_POLL);
 	if (differing.length === 0 && absent.length === 0) return [];
 
 	const items: INodeExecutionData[] = [];
@@ -240,7 +240,7 @@ export async function pollExtension(
 			types,
 			confirm: known && Array.isArray(data.received) ? data.received : [],
 			ignoreOwn: fn.getNodeParameter('ignoreOwn', true) === true,
-			limit: includeRecord ? EVENTS_WITH_RECORDS : PER_POLL,
+			limit: includeRecord ? RECORDS_PER_POLL : EVENTS_PER_POLL,
 		},
 	});
 	if (!Array.isArray(answer.events) || !answer.events.every(isRow)) throw oneCError('BAD_RESPONSE');
