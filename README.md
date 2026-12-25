@@ -741,8 +741,8 @@ deactivated; importing a 128 MiB file needs about 0.5 to 1 GB of RAM.
 - **After a restored backup** 1C gives the records new versions. When more than 20 and more than half of the records that
   Comparing Records or Document Dates knows change at once, the trigger does not report them as changed: it remembers the
   new versions and adds one failed execution that says so. A mass change, such as a price import over the whole catalog
-  or a month-end re-posting, looks the same: read the records once with Get Many, or use the 1C extension. Up
-  to 20 changed records are always reported.
+  or a month-end re-posting, looks the same: read the records once with Get Many, or use the 1C extension. Up to 20
+  changed records are always reported.
 
 The rest of this section is about **Document Dates**.
 
