@@ -49,6 +49,10 @@ const KIND_NAMES: Partial<Record<SetKind, string>> = {
 // 1C keeps no stock of these item types, so a missing balance does not mean sold out.
 const UNTRACKED_TYPES = new Set(['Услуга', 'Работа', 'Набор', 'Service']);
 const NOT_TRACKED = { available: null, stock: 'not tracked' };
+// Retail and UNF end a price with a newer row in which this field is No.
+const IN_FORCE = 'Актуальность';
+const PRICE_LABELS =
+	'currency and pricesIncludeVat are settings of this node; they are not read from 1C.';
 
 function lower(value: unknown): string {
 	return typeof value === 'string' ? value.toLowerCase() : '';
@@ -376,7 +380,7 @@ function latestPrices(
 				if (priceType && lower(row[priceType.field]) !== priceType.key)
 					throw parametersNotApplied(ctx.creds.virtualTableParameters);
 				const price = Math.round(Number(row[priceField]) * 100) / 100;
-				if (!Number.isFinite(price) || price === 0) continue;
+				if (!Number.isFinite(price) || price === 0 || row[IN_FORCE] === false) continue;
 				const key = lower(row[item.key]);
 				prices.set(key, (prices.get(key) ?? new Set<number>()).add(price));
 			}
@@ -517,7 +521,7 @@ export const runProduct: ActionRunner = async (ctx) => {
 		found: items.length,
 		more,
 		items,
-		...(priceSets ? { currency } : {}),
+		...(priceSets ? { currency, priceLabels: PRICE_LABELS } : {}),
 		asOf: new Date().toISOString(),
 		// Without the field a service cannot be told from goods that are sold out.
 		...(typeName !== typeField
