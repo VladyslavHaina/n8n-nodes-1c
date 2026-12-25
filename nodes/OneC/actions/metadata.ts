@@ -1,9 +1,12 @@
 import type { IDataObject } from 'n8n-workflow';
+import { version as NODE_VERSION } from '../../../package.json';
 import { extensionRequest } from '../../shared/extension';
-import { OneCError, oneCError } from '../../shared/odata/errors';
+import { isRow, NOTHING_PUBLISHED, OneCError, oneCError } from '../../shared/odata/errors';
+import { nowLocal } from '../../shared/odata/literals';
 import {
 	compositeFields,
 	entityTypeOf,
+	forgetModel,
 	functionsOf,
 	isTabularSection,
 	setKind,
@@ -18,23 +21,103 @@ function fieldList(fields: EdmProperty[]) {
 	return fields.map(({ name, type, nullable }) => ({ name, type, nullable }));
 }
 
-/** What works with this 1C: the published objects, and the extension with the reasons for what it cannot do. */
+/** The version of the 1C extension that this node was built with. */
+const EXTENSION_VERSION = '1.1.0';
+const CLOCK_TOLERANCE_MS = 5 * 60_000;
+const CAPABILITY_NAMES: Record<string, string> = {
+	batch: 'Save Several Together',
+	events: 'The trigger by events',
+	pdf: 'PDF files',
+};
+
+/** What works with this 1C, read from 1C at this moment, and in `problems` what does not and what to do about it. */
 async function checkConnection(ctx: ActionContext): Promise<IDataObject> {
+	forgetModel(ctx.client);
 	const model = await ctx.model();
 	const kinds: Record<string, number> = {};
 	for (const name of model.entitySets.keys()) {
 		if (!isTabularSection(model, name)) kinds[setKind(name)] = (kinds[setKind(name)] ?? 0) + 1;
 	}
+	const problems = model.entitySets.size === 0 ? [NOTHING_PUBLISHED] : [];
 	const extension = await extensionRequest(ctx.client, 'GET', 'info').then(
-		(info) => ({ installed: true, ...info }),
+		(info) => {
+			problems.push(...extensionProblems(ctx, info));
+			return { installed: true, ...info };
+		},
 		(error: unknown) => {
 			if (!(error instanceof OneCError)) throw error;
+			const reason = [error.message, error.oneCMessage].filter(Boolean).join(' ');
+			problems.push(`Queries, reports, print forms, files and events do not work. ${reason}`);
 			// Only a missing answer means that it is not there; without the role, for example, it is.
 			const absent = error.code === 'CONFIGURATION';
-			return { ...(absent ? { installed: false } : {}), reason: error.message };
+			return { ...(absent ? { installed: false } : {}), reason };
 		},
 	);
-	return { access: ctx.creds.access, publishedObjects: kinds, extension };
+	return {
+		access: ctx.creds.access,
+		nodeVersion: NODE_VERSION,
+		publishedObjects: kinds,
+		extension,
+		problems,
+	};
+}
+
+/** An older extension leaves out what it does not know, and then nothing is said about it. */
+function extensionProblems(ctx: ActionContext, info: Record<string, unknown>): string[] {
+	const problems: string[] = [];
+	const version = String(info.version);
+	if (version.localeCompare(EXTENSION_VERSION, 'en', { numeric: true }) < 0) {
+		problems.push(
+			`The extension in 1C is version ${version}, and this node was built for ${EXTENSION_VERSION}. Update the extension.`,
+		);
+	}
+	const objects = isRow(info.objects) ? info.objects : {};
+	if (objects.published !== 0 && objects.readable === 0) {
+		problems.push(
+			'The 1C user may read none of the published objects. Ask your 1C partner to give the user a role for them.',
+		);
+	} else if (
+		objects.published !== 0 &&
+		objects.writable === 0 &&
+		ctx.creds.access === 'readWrite'
+	) {
+		problems.push(
+			'The credential allows changes, but the 1C user may change none of the published objects. Ask your 1C partner to give the user a role for them.',
+		);
+	}
+	if (info.userInList === false) {
+		problems.push(
+			'The 1C user is not in the list Users of this configuration, so printing, files and some saves fail. Create the user there, not in Designer.',
+		);
+	}
+	const distributed = isRow(info.distributed) ? info.distributed : {};
+	if (distributed.extensionsInExchange === true && distributed.usedInDistributed === false) {
+		problems.push(
+			'This is a distributed base that passes extensions to its other bases, and 1C stops that exchange while the extension n8n_Polidataverse is not marked for it. Tick "Used in distributed infobase" for it in Configuration extensions.',
+		);
+	}
+	for (const [name, capability] of Object.entries(
+		isRow(info.capabilities) ? info.capabilities : {},
+	)) {
+		if (!isRow(capability) || typeof capability.reason !== 'string') continue;
+		// A configuration without reports, print forms or files is a fact, not a fault.
+		if (capability.available === true || name === 'events' || name === 'pdf') {
+			problems.push(`${CAPABILITY_NAMES[name] ?? name}: ${capability.reason}`);
+		}
+	}
+	return [...problems, ...clockProblem(ctx, info.time)];
+}
+
+function clockProblem({ timeZone, creds }: ActionContext, time: unknown): string[] {
+	const here = nowLocal(timeZone);
+	const apart = Math.abs(Date.parse(`${String(time)}Z`) - Date.parse(`${here}Z`));
+	if (!(apart > CLOCK_TOLERANCE_MS)) return [];
+	const advice = creds.timeZone
+		? 'Correct 1C Time Zone in the credential, or the clock of the 1C server.'
+		: 'Fill in 1C Time Zone in the credential, or correct the clock of the 1C server.';
+	return [
+		`The clock of 1C shows ${String(time)}, but in the time zone ${timeZone}, which n8n uses for 1C, it is ${here}. Documents and prices would get the wrong time. ${advice}`,
+	];
 }
 
 export const runMetadata: ActionRunner = async (ctx, operation) => {
