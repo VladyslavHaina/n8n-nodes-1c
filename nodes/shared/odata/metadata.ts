@@ -8,7 +8,7 @@ import type {
 	XmlElement,
 } from '../types';
 import { parseXml } from '../xml/reader';
-import { odataRequest } from './client';
+import { mayHaveWritten, odataRequest } from './client';
 import { OneCError, oneCError, PUBLISH_HINT } from './errors';
 import { assertName } from './url';
 
@@ -223,6 +223,35 @@ interface CachedModel {
 
 const modelCache = new Map<string, CachedModel>();
 
+/** The youngest description that is read again for the sake of a name it does not have. */
+const REREAD_AFTER_MS = 60_000;
+
+/** The next getModel reads the description from 1C again. */
+export function forgetModel(ctx: ClientContext): void {
+	modelCache.delete(ctx.creds.cacheKey);
+}
+
+/**
+ * Runs `work`. When it refuses a name that the kept description does not have, the name may be new in 1C: the
+ * description is then read again, at most once a minute, and `work` runs once more.
+ */
+export async function withFreshNames<T>(ctx: ClientContext, work: () => Promise<T>): Promise<T> {
+	let failure: unknown;
+	try {
+		return await work();
+	} catch (error) {
+		failure = error;
+	}
+	// With an HTTP status it is 1C itself that does not know the name.
+	const unknownName =
+		failure instanceof OneCError && failure.code === 'NAME_NOT_FOUND' && !failure.httpStatus;
+	const cached = modelCache.get(ctx.creds.cacheKey);
+	const old = cached && cached.expiresAt - METADATA_TTL_MS + REREAD_AFTER_MS <= Date.now();
+	if (!unknownName || !old || mayHaveWritten(ctx)) throw failure;
+	forgetModel(ctx);
+	return await work();
+}
+
 async function loadModel(ctx: ClientContext): Promise<ODataModel> {
 	const res = await odataRequest(ctx, { method: 'GET', path: '$metadata', kind: 'metadata' });
 	if (res.text === undefined) throw unreadable('it is not XML.');
@@ -260,14 +289,14 @@ async function cachedModel(ctx: ClientContext): Promise<ODataModel> {
 		if (modelCache.size <= METADATA_CACHE_ENTRIES) break;
 		modelCache.delete(oldest);
 	}
-	void entry.model.then(
-		() => {
-			entry.expiresAt = Date.now() + METADATA_TTL_MS;
-		},
-		() => {
-			if (modelCache.get(key) === entry) modelCache.delete(key);
-		},
-	);
+	const drop = () => {
+		if (modelCache.get(key) === entry) modelCache.delete(key);
+	};
+	void entry.model.then((model) => {
+		entry.expiresAt = Date.now() + METADATA_TTL_MS;
+		// Nothing is published yet, and somebody is about to change that.
+		if (model.entitySets.size === 0) drop();
+	}, drop);
 	return await entry.model;
 }
 

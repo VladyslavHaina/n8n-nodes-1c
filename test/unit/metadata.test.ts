@@ -32,7 +32,7 @@ import {
 import type { ClientContext, EdmFunction, ODataModel } from '../../nodes/shared/types';
 import { createExecuteContext } from '../helpers/fake-context';
 import { edmx } from '../mock/odata-edmx';
-import { MODEL } from '../mock/odata-model';
+import { EMPTY_MODEL, MODEL } from '../mock/odata-model';
 import type { MockOData, MockODataOptions } from '../mock/odata-server';
 import { startMockOData, TRADE_BASE } from '../mock/odata-server';
 
@@ -503,6 +503,19 @@ test(
 		assert.equal(metadataRequests(mock), METADATA_CACHE_ENTRIES + 1);
 		await getModel(contexts[1].ctx);
 		assert.equal(metadataRequests(mock), METADATA_CACHE_ENTRIES + 2);
+	},
+);
+
+test(
+	'a description without any object is not kept: somebody is about to publish them',
+	T,
+	async (t) => {
+		const mock = await start(t, { failNext: { status: 200, body: edmx(EMPTY_MODEL) } });
+		const { ctx } = clientFor(mock, 'empty');
+		assert.equal((await getModel(ctx)).entitySets.size, 0);
+		assert.ok((await getModel(ctx)).entitySets.has('Catalog_Номенклатура'));
+		await getModel(ctx);
+		assert.equal(metadataRequests(mock), 2);
 	},
 );
 
