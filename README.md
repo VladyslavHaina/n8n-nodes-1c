@@ -263,8 +263,8 @@ have been tested. If other programs write to your base over COM, try the extensi
   field with another name passes. For such data, call a sub-workflow with a 1C node (Call n8n Workflow Tool): there
   the node runs in normal mode, and you decide what the agent gets.
 - **A query as a tool:** the model can fill only the parameters. When the query has ПОДОБНО (LIKE), the node refuses
-  `%`, `_` and `[` in a parameter given by an expression, because a lone `%` would match every row. Put the wildcards
-  of a pattern in the query: `ПОДОБНО "%" + &Name + "%"`.
+  `%`, `_` and `[` in a parameter given by an expression, because a lone `%` would match every row, and wants at least
+  3 characters for a parameter of such a pattern. Put the wildcards in the query: `ПОДОБНО "%" + &Name + "%"`.
 - **Treat 1C text as untrusted.** The node removes HTML markup, links and invisible characters from what the model
   sees. Links are any `scheme://`; `mailto:`, `tg:`, `tel:`, `sms:`, `viber:`, `whatsapp:` and `javascript:`; `data:`
   URIs; `www.`; a host with a path, also with a port, such as `t.me:443/bot`; Telegram @names, an @ and five or more

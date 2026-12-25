@@ -1734,7 +1734,22 @@ test('the model cannot widen a condition of a query with wildcards', T, async (t
 			assert.equal(output?.error, 'INVALID_INPUT', value);
 		}
 	}
+	// A short text would match most of the table, wherever the pattern has its wildcards.
+	for (const pattern of ['"%" + &Номер + "%"', '("%"+&номер+"%")', '&Префикс + &Номер']) {
+		const queryText = `${TEXT} ГДЕ Т.Номер ПОДОБНО ${pattern}`;
+		const given = { ...withParameters(row('ab')), queryText };
+		const [output] = await run(mock, given, byModel);
+		assert.equal(output?.error, 'INVALID_INPUT', pattern);
+	}
 	assert.equal(mock.log.length, 0);
+	// Beside such a condition a short value is fine, such as a size.
+	const size = withParameters(row('M'), { name: 'Текст', type: 'text', value: 'tricou' });
+	const queryText = `${TEXT} ГДЕ Т.Номер = &Номер И Т.Имя ПОДОБНО "%" + &Текст + "%" И Т.Код <> &Номер`;
+	const text = { name: 'Текст', type: 'text', value: "={{ $fromAI('text') }}" };
+	const sizeByModel = withParameters(row("={{ $fromAI('size') }}"), text);
+	await run(mock, { ...size, queryText }, { ...TOOL, rawParameters: sizeByModel });
+	assert.equal(mock.log.length, 1);
+	mock.log.length = 0;
 	// Without such a condition they are plain text.
 	const plain = { ...withParameters(row('AB_1')), queryText: `${TEXT} ГДЕ Т.Likes = &Номер` };
 	await run(mock, plain, byModel);

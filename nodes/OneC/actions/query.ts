@@ -1,4 +1,5 @@
 import type { IDataObject } from 'n8n-workflow';
+import { TOOL_MIN_SEARCH_LENGTH } from '../../shared/constants';
 import { extensionRequest, rowsOf } from '../../shared/extension';
 import { invalid, isRow, oneCError } from '../../shared/odata/errors';
 import {
@@ -13,20 +14,35 @@ import type { Row } from './common';
 import { guidOf } from './values';
 import { cut, limitsOf, readRows, readText, textOf, tooManyRows } from './common';
 
-const LIKE = /(?<![\p{L}\p{N}_])(?:ПОДОБНО|LIKE)(?![\p{L}\p{N}_])/iu;
+const LIKE = '(?<![\\p{L}\\p{N}_])(?:ПОДОБНО|LIKE)(?![\\p{L}\\p{N}_])';
 const PARAMETER_NAME = /^[\p{L}_][\p{L}\p{N}_]{0,79}$/u;
 
-function valueFor(ctx: ActionContext, type: string, value: unknown, like: boolean): unknown {
+/** Whether the query has a condition ПОДОБНО (LIKE) at all, or one with this parameter in its pattern. */
+function hasLike(text: string, name?: string): boolean {
+	const pattern = '(?:[\\s+(]|"[^"]*"|&[\\p{L}\\p{N}_]+)*';
+	const parameter = name === undefined ? '' : `${pattern}&${name}(?![\\p{L}\\p{N}_])`;
+	return new RegExp(LIKE + parameter, 'iu').test(text);
+}
+
+/** `query` is the text of the query when the value may come from an AI model. */
+function valueFor(ctx: ActionContext, type: string, value: unknown, name: string, query?: string) {
 	switch (type) {
 		case 'text':
 			if (typeof value === 'object' && value !== null) throw invalid('Expected text.');
 			// An empty text from an AI model would match everything in a condition such as ПОДОБНО.
 			if (ctx.toolMode && textOf(value) === '') throw invalid('A value is required.');
-			// So would its wildcards.
-			if (ctx.toolMode && like && /[%_[]/.test(textOf(value))) {
+			// So would its wildcards, and a letter or two would match most of it.
+			if (query !== undefined && hasLike(query) && /[%_[]/.test(textOf(value))) {
 				throw invalid(
 					'The value may not have %, _ or [ in it. Leave them out. Those of a pattern belong in the query: ПОДОБНО "%" + &Name + "%".',
 				);
+			}
+			if (
+				query !== undefined &&
+				hasLike(query, name) &&
+				textOf(value).length < TOOL_MIN_SEARCH_LENGTH
+			) {
+				throw invalid(`The value needs at least ${TOOL_MIN_SEARCH_LENGTH} characters.`);
 			}
 			return String(value ?? '');
 		case 'number':
@@ -41,7 +57,7 @@ function valueFor(ctx: ActionContext, type: string, value: unknown, like: boolea
 }
 
 /** The parameters of the query text, written there as &Name. */
-function parameters(ctx: ActionContext, like: boolean): Row[] {
+function parameters(ctx: ActionContext, text: string): Row[] {
 	// A value typed in the node is the author's; only an expression may carry text from the model.
 	const stored: unknown = ctx.fn.getNode().parameters.queryParameters;
 	const raw: unknown[] = isRow(stored) && Array.isArray(stored.parameters) ? stored.parameters : [];
@@ -62,7 +78,7 @@ function parameters(ctx: ActionContext, like: boolean): Row[] {
 		// A list, for conditions such as Ссылка В (&Список).
 		const convert = (value: unknown) => {
 			try {
-				return valueFor(ctx, type, value, like && !fixed);
+				return valueFor(ctx, type, value, name, ctx.toolMode && !fixed ? text : undefined);
 			} catch (error) {
 				throw invalid(`Query parameter ${name}: ${(error as Error).message}`);
 			}
@@ -82,7 +98,7 @@ export const runQuery: ActionRunner = async (ctx, operation) => {
 	if (text === '') throw invalid('Enter the query.');
 	const { max, returnAll } = limitsOf(ctx);
 	const answer = await extensionRequest(ctx.client, 'POST', 'query', {
-		body: { text, parameters: parameters(ctx, LIKE.test(text)), limit: max },
+		body: { text, parameters: parameters(ctx, text), limit: max },
 	});
 	if (returnAll && answer.truncated === true) throw tooManyRows();
 	const items = rowsOf(answer, ctx.toolMode).map((row) => ({
