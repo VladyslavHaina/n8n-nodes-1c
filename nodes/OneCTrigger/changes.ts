@@ -3,7 +3,8 @@ import type { IDataObject, INodeExecutionData, IPollFunctions } from 'n8n-workfl
 import { namesIfPossible } from '../OneC/actions/common';
 import { MANUAL_SAMPLE, MAX_OR_VALUES } from '../shared/constants';
 import { extensionRequest } from '../shared/extension';
-import { invalid, isRow, oneCError, PUBLISH_HINT } from '../shared/odata/errors';
+import { odataRequest } from '../shared/odata/client';
+import { invalid, isRow, oneCError, PUBLISH_HINT, toNodeError } from '../shared/odata/errors';
 import { guidLiteral } from '../shared/odata/literals';
 import type { ODataModel } from '../shared/odata/metadata';
 import {
@@ -21,10 +22,38 @@ import type { ClientContext } from '../shared/types';
 
 /** The state of a comparison is kept in the workflow, so it must stay small. */
 const COMPARE_MAX = 20000;
-/** Records read and emitted by one poll; the next poll goes on with the rest. */
+/** Changes found by a comparison that one poll reads and emits; the next poll goes on with the rest. */
+const CHANGES_PER_POLL = 100;
+/** Events of the extension that one poll takes, with their records and without. */
 // n8n 3 gives a poll 45 seconds, and records are read ten at a time.
 const RECORDS_PER_POLL = 100;
 const EVENTS_PER_POLL = 500;
+
+/**
+ * Shows a gap in the changes as one failed execution, which also starts the Error Workflow, while the poll goes on.
+ * Throwing would show it too, but n8n 3 then drops the state of the poll, and each later poll would fail as well.
+ */
+function reportGap(fn: IPollFunctions, message: string): void {
+	fn.__emitError(toNodeError(fn, oneCError('CONFIGURATION', { message }), 0, false));
+}
+
+/**
+ * True when so many known records have a new version that 1C must have been restored from a backup, which renews them
+ * all. The caller then remembers the versions and emits no changes.
+ */
+export function allRenewed(
+	fn: IPollFunctions,
+	set: string,
+	changed: number,
+	known: number,
+): boolean {
+	if (changed <= 20 || changed <= known / 2) return false;
+	reportGap(
+		fn,
+		`${changed} of ${known} known records of ${set} have a new version at once, as after a 1C backup was restored or after a mass change. They were not reported as changed; later changes will be. If you need them, read them once with Get Many of the 1C node.`,
+	);
+	return true;
+}
 
 function watched(model: ODataModel, set: unknown): string {
 	if (set === '' || set === undefined) throw invalid('Choose what to watch.');
@@ -152,6 +181,23 @@ export async function pollByComparing(
 ): Promise<INodeExecutionData[]> {
 	const set = watched(model, fn.getNodeParameter('compareSet', ''));
 	const events = chosen(fn, 'compareEvents', ['new', 'changed']);
+	const { json } = await odataRequest(client, {
+		method: 'GET',
+		path: entityPath(set),
+		query: [
+			['$select', 'Ref_Key'],
+			['$top', '0'],
+			['$inlinecount', 'allpages'],
+		],
+		kind: 'data',
+	});
+	const count = Number(isRow(json) ? json['odata.count'] : undefined);
+	if (!Number.isInteger(count)) throw oneCError('BAD_RESPONSE');
+	if (count > COMPARE_MAX) {
+		throw oneCError('CONFIGURATION', {
+			message: `${set} has ${count} records, and at most ${COMPARE_MAX} can be compared. Watch it with the 1C extension, or documents by their date.`,
+		});
+	}
 	if (fn.getMode() === 'manual') return await sample(client, model, set, 'new');
 
 	const rows = await fetchRows(
@@ -161,13 +207,8 @@ export async function pollByComparing(
 			['$select', 'Ref_Key,DataVersion'],
 			['$orderby', 'Ref_Key asc'],
 		],
-		COMPARE_MAX + 1,
+		COMPARE_MAX,
 	);
-	if (rows.length > COMPARE_MAX) {
-		throw oneCError('CONFIGURATION', {
-			message: `${set} has more than ${COMPARE_MAX} records, too many to compare. Watch it with the 1C extension, or documents by their date.`,
-		});
-	}
 	const now = new Map(
 		rows.map((row) => [String(row.Ref_Key).toLowerCase(), String(row.DataVersion)]),
 	);
@@ -183,12 +224,14 @@ export async function pollByComparing(
 	const known = new Map(Object.entries(before).map(([key, version]) => [key, String(version)]));
 	const eventOf = (key: string) => (known.has(key) ? 'changed' : 'new');
 	const differing = [...now].filter(([key, version]) => known.get(key) !== version);
-	const touched = differing.filter(([key]) => events.has(eventOf(key))).slice(0, RECORDS_PER_POLL);
+	const changed = differing.filter(([key]) => known.has(key)).length;
+	if (events.has('changed') && allRenewed(fn, set, changed, known.size)) events.delete('changed');
+	const touched = differing.filter(([key]) => events.has(eventOf(key))).slice(0, CHANGES_PER_POLL);
 	// Changes nobody asked for are only remembered, so that they do not hold up the others.
 	for (const [key, version] of differing.filter(([key]) => !events.has(eventOf(key)))) {
 		known.set(key, version);
 	}
-	const absent = [...known.keys()].filter((key) => !now.has(key)).slice(0, RECORDS_PER_POLL);
+	const absent = [...known.keys()].filter((key) => !now.has(key)).slice(0, CHANGES_PER_POLL);
 	if (differing.length === 0 && absent.length === 0) return [];
 
 	const items: INodeExecutionData[] = [];

@@ -23,7 +23,7 @@ import { fetchRows } from '../shared/odata/paging';
 import { entityPath, selectList } from '../shared/odata/url';
 import { cleanRecord } from '../shared/output';
 import type { ClientContext } from '../shared/types';
-import { pollByComparing, pollExtension } from './changes';
+import { allRenewed, pollByComparing, pollExtension } from './changes';
 
 const STATE_VERSION = 1;
 const ALWAYS_FIELDS = ['Ref_Key', 'DataVersion', 'Number', 'Date', 'Posted', 'DeletionMark'];
@@ -293,7 +293,8 @@ async function pollDocuments(
 		rows.length = POLL_MAX_ROWS;
 		next = last.date;
 	}
-	const items: INodeExecutionData[] = [];
+	let items: INodeExecutionData[] = [];
+	let met = 0;
 	let anchor = state.anchor;
 	// A document read twice, as after a new query, is handled once, where it was first read, with its last read.
 	for (const row of new Map(rows.map((r) => [r.Ref_Key, r])).values()) {
@@ -304,11 +305,15 @@ async function pollDocuments(
 		if (state.baselined) {
 			if (known === undefined) items.push(toItem(row, 'new'));
 			else if (settings.emitChanges && known[0] !== key.version) items.push(toItem(row, 'changed'));
+			if (known !== undefined) met++;
 		}
 		state.seen.set(key.ref, [key.version, key.date]);
 		// A future anchor ends the window at now, so an outage longer than Look Back loses its backlog.
 		if (key.date <= now && (anchor === null || key.date > anchor)) anchor = key.date;
 	}
+
+	const added = items.filter((item) => item.json._event === 'new');
+	if (allRenewed(fn, settings.set, items.length - added.length, met)) items = added;
 
 	// Until a document is seen, the first poll is the anchor, so an outage before the first order is caught up too.
 	const newest = anchor ?? now;

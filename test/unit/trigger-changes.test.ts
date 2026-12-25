@@ -17,6 +17,7 @@ import { IDS, startMockOData, TRADE_BASE } from '../mock/odata-server';
 const T = { timeout: 30_000 };
 const CLIENTS = 'Catalog_Контрагенты';
 const ORDERS = 'Document_ЗаказКлиента';
+const CHANGES_PER_POLL = 100;
 const RECORDS_PER_POLL = 100;
 const EVENTS_PER_POLL = 500;
 const COMPARE_MAX = 20_000;
@@ -31,12 +32,16 @@ interface PollOptions {
 	/** Runs before each request of the poll, with its decoded address. */
 	before?: (url: string) => void;
 	timeout?: number;
+	/** Collects the failed executions that a poll reports while it goes on. Without it such a report fails the poll. */
+	gaps?: string[];
+	/** The time n8n still gives this poll. */
+	budgetMs?: number;
 }
 
 /** One poll of the trigger, as n8n runs it. Null means that the workflow does not start. */
 async function poll(
 	origin: string,
-	{ parameters, state, mode, before, timeout }: PollOptions,
+	{ parameters, state, mode, before, timeout, gaps, budgetMs }: PollOptions,
 	see?: (fn: FakePollContext) => void,
 ): Promise<IDataObject[] | null> {
 	const fn = createPollContext({
@@ -56,6 +61,12 @@ async function poll(
 		before?.(decodeURIComponent(options.url));
 		return await send.call(this, name, timeout === undefined ? options : { ...options, timeout });
 	} as typeof send;
+	fn.__emitError = (error) => {
+		if (gaps === undefined) throw error;
+		assert.ok(error instanceof NodeApiError || error instanceof NodeOperationError);
+		gaps.push(error.message);
+	};
+	if (budgetMs !== undefined) fn.getPollBudgetMs = () => budgetMs;
 	see?.(fn);
 	const result = await new OneCTrigger().poll.call(fn);
 	return result && result[0].map((item) => item.json);
@@ -77,8 +88,20 @@ function last<V>(list: V[]): V {
 	return list[list.length - 1];
 }
 
+/** Requests for records: neither the metadata nor the count that a comparison asks for first. */
 function dataRequests(mock: MockOData): RequestLog[] {
-	return mock.log.filter((r) => !r.path.endsWith('$metadata'));
+	return mock.log.filter(
+		(r) => !r.path.endsWith('$metadata') && option(r, '$inlinecount') === undefined,
+	);
+}
+
+/** One poll as n8n 3 does it: with its own copy of the state, which is kept only when the poll does not fail. */
+async function pollOf3(origin: string, options: PollOptions & { state: IDataObject }) {
+	const state = structuredClone(options.state);
+	const items = await poll(origin, { ...options, state });
+	for (const key of Object.keys(options.state)) delete options.state[key];
+	Object.assign(options.state, state);
+	return items;
 }
 
 function stored(mock: MockOData, set: string, key: string): Row {
@@ -306,7 +329,7 @@ test('a record that is deleted before it can be read starts nothing as new', T, 
 
 test('more changes than one poll takes come with the next polls, each once', T, async (t) => {
 	const { mock, state, next } = await watchClients(t);
-	const keys = addMany(mock, CLIENTS, 2 * RECORDS_PER_POLL + 30);
+	const keys = addMany(mock, CLIENTS, 2 * CHANGES_PER_POLL + 30);
 	change(mock, CLIENTS, IDS.veter);
 	const seen: unknown[] = [];
 	const sizes: number[] = [];
@@ -317,7 +340,7 @@ test('more changes than one poll takes come with the next polls, each once', T, 
 			items.every((item) => item._event === (item.Ref_Key === IDS.veter ? 'changed' : 'new')),
 		);
 	}
-	assert.deepEqual(sizes, [RECORDS_PER_POLL, RECORDS_PER_POLL, 31]);
+	assert.deepEqual(sizes, [CHANGES_PER_POLL, CHANGES_PER_POLL, 31]);
 	assert.deepEqual(seen, [...keys, IDS.veter]);
 	assert.equal(Object.keys(state.versions as object).length, keys.length + 4);
 	// 1C fails on a longer chain of conditions, so the records are read ten at a time.
@@ -330,23 +353,67 @@ test('more changes than one poll takes come with the next polls, each once', T, 
 test('more deletions than one poll takes come with the next polls', T, async (t) => {
 	const mock = await startMockOData();
 	t.after(() => mock.close());
-	const keys = addMany(mock, CLIENTS, RECORDS_PER_POLL + 20);
+	const keys = addMany(mock, CLIENTS, CHANGES_PER_POLL + 20);
 	const parameters = comparing(CLIENTS, ['deleted']);
 	const state: IDataObject = {};
 	await poll(mock.url, { parameters, state });
 	mock.state.rows.set(CLIENTS, []);
 	const first = await poll(mock.url, { parameters, state });
 	const second = await poll(mock.url, { parameters, state });
-	assert.deepEqual([first?.length, second?.length], [RECORDS_PER_POLL, 24]);
+	assert.deepEqual([first?.length, second?.length], [CHANGES_PER_POLL, 24]);
 	const seen = new Set([...(first ?? []), ...(second ?? [])].map((item) => item.Ref_Key));
 	assert.ok(keys.every((key) => seen.has(key)) && seen.has(IDS.veter));
 	assert.equal(await poll(mock.url, { parameters, state }), null);
 });
 
+test(
+	'after a restored backup the new versions are remembered, and it is said once',
+	T,
+	async (t) => {
+		const mock = await startMockOData();
+		t.after(() => mock.close());
+		const keys = addMany(mock, CLIENTS, 30);
+		const state: IDataObject = {};
+		const gaps: string[] = [];
+		const parameters = comparing(CLIENTS);
+		const next = async () => await pollOf3(mock.url, { parameters, state, gaps });
+		assert.equal(await next(), null);
+		// 1C gives every record a new version when a backup is restored.
+		for (const row of mock.state.rows.get(CLIENTS) ?? [])
+			row.DataVersion = `restored-${row.Ref_Key}`;
+		mock.addRow(CLIENTS, { Ref_Key: ref(99), Description: 'Nou' });
+		assert.deepEqual(brief(await next()), [['new', ref(99)]], 'a new record is still new');
+		assert.equal(gaps.length, 1);
+		assert.match(
+			gaps[0],
+			/^34 of 34 known records of Catalog_Контрагенты have a new version at once/,
+		);
+		assert.equal(await next(), null);
+		change(mock, CLIENTS, keys[3]);
+		assert.deepEqual(brief(await next()), [['changed', keys[3]]]);
+		assert.equal(gaps.length, 1);
+	},
+);
+
+test('a change of many records, but not of most, is reported', T, async (t) => {
+	const mock = await startMockOData();
+	t.after(() => mock.close());
+	const keys = addMany(mock, CLIENTS, 60);
+	const state: IDataObject = {};
+	const parameters = comparing(CLIENTS);
+	assert.equal(await poll(mock.url, { parameters, state }), null);
+	for (const key of keys.slice(0, 32)) change(mock, CLIENTS, key);
+	assert.equal((await poll(mock.url, { parameters, state }))?.length, 32);
+	// Most of a short list is an ordinary day's work.
+	const few = await watchClients(t);
+	for (const key of [IDS.veter, IDS.stefan, IDS.popescu]) change(few.mock, CLIENTS, key);
+	assert.equal((await few.next())?.length, 3);
+});
+
 test('changes nobody asked for do not hold up the others', T, async (t) => {
 	const { mock, next } = await watchClients(t, CLIENTS, ['changed']);
 	// The new ones come first in the order of the keys, and there are more of them than one poll takes.
-	const keys = addMany(mock, CLIENTS, RECORDS_PER_POLL + 100);
+	const keys = addMany(mock, CLIENTS, CHANGES_PER_POLL + 100);
 	change(mock, CLIENTS, IDS.veter);
 	assert.deepEqual(brief(await next()), [['changed', IDS.veter]]);
 	assert.equal(await next(), null);
@@ -372,14 +439,18 @@ test(
 		assert.equal(Object.keys(state.versions as object).length, COMPARE_MAX);
 		const same = keeps(state);
 		rows.push({ Ref_Key: ref(COMPARE_MAX + 1), DataVersion: 'v1' });
-		await assert.rejects(poll(mock.url, { parameters, state }), (error: unknown) => {
-			assert.ok(error instanceof NodeOperationError);
-			assert.equal(
-				error.message,
-				`${CLIENTS} has more than ${COMPARE_MAX} records, too many to compare. Watch it with the 1C extension, or documents by their date.`,
-			);
-			return true;
-		});
+		const read = dataRequests(mock).length;
+		for (const mode of ['trigger', 'manual'] as const) {
+			await assert.rejects(poll(mock.url, { parameters, state, mode }), (error: unknown) => {
+				assert.ok(error instanceof NodeOperationError);
+				assert.equal(
+					error.message,
+					`${CLIENTS} has ${COMPARE_MAX + 1} records, and at most ${COMPARE_MAX} can be compared. Watch it with the 1C extension, or documents by their date.`,
+				);
+				return true;
+			});
+		}
+		assert.equal(dataRequests(mock).length, read, 'the count is enough to refuse');
 		same();
 	},
 );
