@@ -444,7 +444,7 @@ function createBase(opts: CommonContextOptions, type: FakeNodeType) {
 
 export function createExecuteContext(opts: ExecuteContextOptions = {}): FakeExecuteContext {
 	const base = createBase(opts, opts.nodeType ?? 'oneC');
-	const items = opts.items ?? [{ json: {} }];
+	const items: INodeExecutionData[] = opts.items ?? [{ json: {} }];
 	const signal = opts.abortSignal ?? new AbortController().signal;
 	const context = {
 		...base.common,
@@ -466,6 +466,16 @@ export function createExecuteContext(opts: ExecuteContextOptions = {}): FakeExec
 		getExecutionCancelSignal: () => signal,
 		getMode: () => opts.mode ?? 'manual',
 		helpers: {
+			assertBinaryData: (index: number, field: string) => {
+				const file = items[index].binary?.[field];
+				if (!file)
+					throw new UserError(
+						`This operation expects the node's input data to contain a binary file '${field}', but none was found`,
+					);
+				return file;
+			},
+			getBinaryDataBuffer: async (index: number, field: string) =>
+				Buffer.from(items[index].binary?.[field].data ?? '', 'base64'),
 			httpRequestWithAuthentication: base.httpRequestWithAuthentication,
 			prepareBinaryData,
 			returnJsonArray,

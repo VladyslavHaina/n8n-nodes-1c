@@ -67,6 +67,12 @@ interface RawResponse {
 	headers: Record<string, string>;
 }
 
+interface SendOptions {
+	timeout?: number;
+	/** 1C refuses a call for want of a free session before any code of it runs, so even a write may be repeated then. */
+	repeatBusy?: boolean;
+}
+
 type Attempt = { response: RawResponse } | { error: OneCError; retryAfterMs?: number };
 
 interface Slots {
@@ -198,10 +204,11 @@ async function send(
 	kind: RequestKind,
 	headers: IDataObject,
 	body: unknown,
+	{ timeout = TIMEOUT_MS[kind], repeatBusy = false }: SendOptions = {},
 ): Promise<RawResponse> {
 	const signal =
 		'getExecutionCancelSignal' in ctx.fn ? ctx.fn.getExecutionCancelSignal() : undefined;
-	const toolCaps = ctx.toolMode && (kind === 'data' || kind === 'virtualTable');
+	const toolCaps = ctx.toolMode && kind !== 'metadata';
 	const options: IHttpRequestOptions = {
 		method,
 		url,
@@ -211,12 +218,13 @@ async function send(
 		returnFullResponse: true,
 		ignoreHttpStatusErrors: true,
 		disableFollowRedirect: true,
-		timeout: toolCaps ? TIMEOUT_TOOL_MS : TIMEOUT_MS[kind],
+		timeout: toolCaps ? TIMEOUT_TOOL_MS : timeout,
 		maxResponseBodyBytes: toolCaps ? MAX_BYTES_TOOL : MAX_BYTES[kind],
 	};
 	if (body !== undefined && method !== 'GET') {
-		options.body = Buffer.from(JSON.stringify(body), 'utf8');
-		headers['Content-Type'] = 'application/json; charset=utf-8';
+		const file = Buffer.isBuffer(body);
+		options.body = file ? body : Buffer.from(JSON.stringify(body), 'utf8');
+		headers['Content-Type'] = file ? 'application/octet-stream' : 'application/json; charset=utf-8';
 	}
 	// axios's timeout limits each wait for the next bytes, so a tool needs a deadline for the whole request.
 	const deadline = toolCaps ? AbortSignal.timeout(TIMEOUT_TOOL_MS) : undefined;
@@ -225,19 +233,16 @@ async function send(
 	if (abortSignal) options.abortSignal = abortSignal;
 
 	// Only OData reads are repeated (I11); an HTTP service may change data even on GET.
-	const maxAttempts =
-		method !== 'GET' || kind === 'hs'
-			? 1
-			: ctx.toolMode
-				? TOOL_RETRY_MAX_ATTEMPTS
-				: RETRY_MAX_ATTEMPTS;
+	const attempts = ctx.toolMode ? TOOL_RETRY_MAX_ATTEMPTS : RETRY_MAX_ATTEMPTS;
+	const repeats = method === 'GET' && kind !== 'hs';
 	for (let attempt = 1; ; attempt++) {
 		const result = await attemptOnce(ctx, options, kind, signal, deadline);
 		if ('response' in result) return result.response;
 		// 1C frees its only session within about 0.1 s, so a busy 1C gets one early repeat more.
-		const busy = result.error.code === 'BUSY' && maxAttempts > 1;
+		const busy = result.error.code === 'BUSY' && (repeats || repeatBusy);
 		const delays = busy ? [BUSY_FIRST_DELAY_MS, ...RETRY_DELAYS_MS] : RETRY_DELAYS_MS;
-		if (!result.error.retryable || attempt >= maxAttempts + (busy ? 1 : 0)) throw result.error;
+		const maxAttempts = busy ? attempts + 1 : repeats ? attempts : 1;
+		if (!result.error.retryable || attempt >= maxAttempts) throw result.error;
 		// Two requests that 1C refused at the same moment must not come back at the same moment.
 		const delay =
 			result.retryAfterMs ?? delays[Math.min(attempt, delays.length) - 1] * (1 + Math.random());
@@ -292,12 +297,17 @@ export async function odataRequest(ctx: ClientContext, req: ODataRequest): Promi
 
 export async function hsRequest(
 	ctx: ClientContext,
-	req: { method: string; path: string; query?: Array<[string, string]>; body?: unknown },
+	req: {
+		method: string;
+		path: string;
+		query?: Array<[string, string]>;
+		body?: unknown;
+	} & SendOptions,
 ): Promise<{ status: number; body: Buffer; headers: Record<string, string> }> {
 	const method = HS_METHODS.find((allowed) => allowed === req.method);
 	if (method === undefined) {
 		throw oneCError('INTERNAL', { message: 'This HTTP method is not supported.' });
 	}
 	const url = ctx.creds.hsRoot + req.path + queryString(req.query ?? []);
-	return await send(ctx, method, url, 'hs', {}, req.body);
+	return await send(ctx, method, url, 'hs', {}, req.body, req);
 }

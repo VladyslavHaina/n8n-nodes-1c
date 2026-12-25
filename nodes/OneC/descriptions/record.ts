@@ -1,5 +1,35 @@
 import type { INodeProperties } from 'n8n-workflow';
-import { MAX_LIMIT } from '../../shared/constants';
+import {
+	combine,
+	conditionRows,
+	inVersion,
+	limit,
+	NAMES,
+	needsExtension,
+	optional,
+	rawFilter,
+	show as showFor,
+	SKIP,
+	sortRows,
+} from './shared';
+
+const READS = ['get', 'getMany', 'search'];
+const show = (...operation: string[]) => showFor('record', operation);
+const OF_OBJECT = (loadOptionsMethod: string) => ({
+	loadOptionsMethod,
+	loadOptionsDependsOn: ['entitySet'],
+});
+
+const DATA: INodeProperties = {
+	displayName: 'Data',
+	name: 'data',
+	type: 'json',
+	required: true,
+	default: '{}',
+	description:
+		'The fields to write as a JSON object with 1C field names, for example {"Description": "Chair"}. A tabular section is a list of rows and replaces all rows of that section. A link takes the key of its record, such as Контрагент_Key. A new document needs a Date, such as 2026-11-24T10:15:00 in the 1C server\'s time: 1C does not date a document itself, and the node does not fill it in.',
+	displayOptions: show('create', 'update'),
+};
 
 export const recordProperties: INodeProperties[] = [
 	{
@@ -34,6 +64,13 @@ export const recordProperties: INodeProperties[] = [
 				action: 'Write to 1C by posting a document',
 			},
 			{
+				name: 'Save Several Together',
+				value: 'saveTogether',
+				description:
+					'Create, change and post several records in one 1C transaction: all of them or none. Needs the 1C extension.',
+				action: 'Write several records in one transaction',
+			},
+			{
 				name: 'Search',
 				value: 'search',
 				description: 'Find records whose name or other text fields contain the words',
@@ -55,12 +92,13 @@ export const recordProperties: INodeProperties[] = [
 				name: 'Update',
 				value: 'update',
 				description:
-					'Change fields of an existing record. A posted document needs Unpost first and Post after: nothing posts it again.',
+					'Change fields of an existing record. A posted document needs the option Post Again, or Unpost before and Post after.',
 				action: 'Write changes to a record',
 			},
 		],
 		default: 'get',
 	},
+	needsExtension('record', ['saveTogether']),
 	{
 		displayName: 'Object Name or ID',
 		name: 'entitySet',
@@ -70,7 +108,7 @@ export const recordProperties: INodeProperties[] = [
 		default: '',
 		description:
 			'The catalog, document or other object, for example Catalog_Номенклатура. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
-		displayOptions: { show: { resource: ['record'] } },
+		displayOptions: show(...READS, 'create', 'update', 'setDeletionMark', 'post', 'unpost'),
 	},
 	{
 		displayName: 'Key',
@@ -80,59 +118,7 @@ export const recordProperties: INodeProperties[] = [
 		default: '',
 		placeholder: 'e.g. 8d04ce3c-1c4a-11e6-80c4-00155d0a0b00',
 		description: 'The Ref_Key of the record, a GUID',
-		displayOptions: {
-			show: {
-				resource: ['record'],
-				operation: ['get', 'update', 'setDeletionMark', 'post', 'unpost'],
-			},
-		},
-	},
-	{
-		displayName: 'Idempotency Key',
-		name: 'idempotencyKey',
-		type: 'string',
-		required: true,
-		default: '',
-		placeholder: 'e.g. shop-order-1042',
-		description:
-			"A stable ID from the source, such as the shop's order number. Running the node again with the same key returns the record created the first time instead of creating a second one. The key must be unique across every source that creates records in this object, now and later, so start it with the source, for example shop-a:1042.",
-		displayOptions: { show: { resource: ['record'], operation: ['create'] } },
-	},
-	{
-		displayName: 'Data',
-		name: 'data',
-		type: 'json',
-		required: true,
-		default: '{}',
-		description:
-			'The fields to write as a JSON object with 1C field names, for example {"Description": "Chair"}. A tabular section is a list of rows and replaces all rows of that section. A new document needs a Date, such as 2026-11-24T10:15:00 in the 1C server\'s time: 1C does not date a document itself, and the node does not fill it in.',
-		displayOptions: { show: { resource: ['record'], operation: ['create', 'update'] } },
-	},
-	{
-		displayName: 'Expected Data Version',
-		name: 'expectedDataVersion',
-		type: 'string',
-		default: '',
-		description:
-			'The DataVersion read before. If 1C holds another version, the update stops with a conflict instead of overwriting changes made since. Leave empty to skip the check.',
-		displayOptions: { show: { resource: ['record'], operation: ['update'] } },
-	},
-	{
-		displayName: 'Mark for Deletion',
-		name: 'mark',
-		type: 'boolean',
-		default: true,
-		description: 'Whether to set the deletion mark (on) or clear it (off)',
-		displayOptions: { show: { resource: ['record'], operation: ['setDeletionMark'] } },
-	},
-	{
-		displayName: 'Operational Posting',
-		name: 'operational',
-		type: 'boolean',
-		default: false,
-		description:
-			'Whether to post in the operational (real-time) mode of 1C. 1C accepts it only for a document dated now, in a configuration that allows it. Keep it off for any other document.',
-		displayOptions: { show: { resource: ['record'], operation: ['post'] } },
+		displayOptions: show('get', 'update', 'setDeletionMark', 'post', 'unpost'),
 	},
 	{
 		displayName: 'Search Text',
@@ -143,194 +129,233 @@ export const recordProperties: INodeProperties[] = [
 		placeholder: 'e.g. samsung a15',
 		description:
 			'The words to find, in any order. Every word must appear in one of the search fields.',
-		displayOptions: { show: { resource: ['record'], operation: ['search'] } },
+		displayOptions: show('search'),
 	},
+	conditionRows(
+		{
+			displayName: 'Filters',
+			name: 'filters',
+			description:
+				'Conditions the records must meet. A date may carry a time zone, as {{ $now }} does.',
+			displayOptions: show('getMany'),
+		},
+		OF_OBJECT('getFields'),
+	),
 	{
-		displayName: 'Search Field Names or IDs',
-		name: 'searchFields',
-		type: 'multiOptions',
-		typeOptions: { loadOptionsMethod: 'getStringFields', loadOptionsDependsOn: ['entitySet'] },
-		default: ['Description'],
+		displayName: 'Idempotency Key',
+		name: 'idempotencyKey',
+		type: 'string',
+		required: true,
+		default: '',
+		placeholder: 'e.g. shop-order-1042',
 		description:
-			'The text fields to search in. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
-		displayOptions: { show: { resource: ['record'], operation: ['search'] } },
+			"A stable ID from the source, such as the shop's order number. Running the node again with the same key returns the record created the first time instead of creating a second one. The key must be unique across every source that creates records in this object, now and later, so start it with the source, for example shop-a:1042.",
+		displayOptions: show('create'),
+	},
+	...inVersion(1, [DATA]),
+	...inVersion(2, [
+		{
+			displayName: 'Enter Data As',
+			name: 'dataMode',
+			type: 'options',
+			options: [
+				{
+					name: 'Form',
+					value: 'form',
+					description: 'A field for each field of the object in 1C',
+				},
+				{
+					name: 'JSON',
+					value: 'json',
+					description: 'One JSON object, for example from another node',
+				},
+			],
+			default: 'form',
+			displayOptions: show('create', 'update'),
+		},
+		{
+			displayName: 'Fields',
+			name: 'columns',
+			type: 'resourceMapper',
+			noDataExpression: true,
+			default: { mappingMode: 'defineBelow', value: null },
+			required: true,
+			typeOptions: {
+				loadOptionsDependsOn: ['entitySet', 'operation'],
+				resourceMapper: {
+					resourceMapperMethod: 'getRecordColumns',
+					mode: 'add',
+					fieldWords: { singular: 'field', plural: 'fields' },
+					addAllFields: true,
+					multiKeyMatch: false,
+				},
+			},
+			description:
+				'The fields to write. An empty field is not sent; to empty a field in 1C, enter the data as JSON. A link takes the exact name or code of its record, or its key. A list of rows is JSON, such as [{"Номенклатура": "Chair", "Количество": 2}], and replaces all rows of that table.',
+			displayOptions: showFor('record', ['create', 'update'], { dataMode: ['form'] }),
+		},
+		{
+			...DATA,
+			description:
+				'The fields to write as a JSON object with 1C field names, for example {"Description": "Chair"}. A table is a list of rows and replaces all its rows. A link takes the exact name or code of its record, its key, or its fields, such as {"Номенклатура": {"Артикул": "AB-1"}}. A new document without a Date gets the time of now.',
+			displayOptions: showFor('record', ['create', 'update'], { dataMode: ['json'] }),
+		},
+	]),
+	{
+		displayName: 'Records',
+		name: 'records',
+		type: 'json',
+		required: true,
+		default:
+			'[\n  {\n    "object": "Catalog_Контрагенты",\n    "sourceId": "shop-client-7",\n    "data": { "Description": "New client" }\n  }\n]',
+		description:
+			'A list of records. Each has object, data and either sourceId, to create it once, or Ref_Key, to change an existing one. sourceId is the same value as the Idempotency Key of Create. Add "post": true to post a document. A link to another record of the list is {"sourceId": "shop-client-7"}.',
+		displayOptions: show('saveTogether'),
 	},
 	{
-		displayName: 'Ignore Diacritics',
-		name: 'ignoreDiacritics',
+		displayName: 'Check Only',
+		name: 'checkOnly',
+		type: 'boolean',
+		default: false,
+		description:
+			'Whether 1C only tries the records with all its own checks and then takes everything back, so nothing is saved',
+		displayOptions: show('saveTogether'),
+	},
+	{
+		displayName: 'Mark for Deletion',
+		name: 'mark',
 		type: 'boolean',
 		default: true,
-		description:
-			'Whether a, i, s and t also find ă, â, î, ș, ş, ț and ţ, so masina finds Mașină, and е and ё find each other',
-		displayOptions: { show: { resource: ['record'], operation: ['search'] } },
+		description: 'Whether to set the deletion mark (on) or clear it (off)',
+		displayOptions: show('setDeletionMark'),
 	},
-	{
-		displayName: 'Include Folders',
-		name: 'includeFolders',
-		type: 'boolean',
-		default: false,
-		description: 'Whether to include catalog folders (groups) in the results',
-		displayOptions: { show: { resource: ['record'], operation: ['search'] } },
-	},
-	{
-		displayName: 'Filters',
-		name: 'filters',
-		type: 'fixedCollection',
-		typeOptions: { multipleValues: true },
-		placeholder: 'Add Condition',
-		default: {},
-		displayOptions: { show: { resource: ['record'], operation: ['getMany'] } },
-		options: [
+	...limit('record', ['getMany'], true),
+	...limit('record', ['search'], false),
+	...optional(
+		'record',
+		[
 			{
-				displayName: 'Conditions',
-				name: 'conditions',
-				values: [
-					{
-						displayName: 'Field Name or ID',
-						name: 'field',
-						type: 'options',
-						typeOptions: { loadOptionsMethod: 'getFields', loadOptionsDependsOn: ['entitySet'] },
-						default: '',
-						description:
-							'Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>',
-					},
-					{
-						displayName: 'Operator',
-						name: 'operator',
-						type: 'options',
-						options: [
-							{ name: 'Contains', value: 'contains' },
-							{ name: 'Equals', value: 'eq' },
-							{ name: 'Greater Than', value: 'gt' },
-							{ name: 'Greater Than or Equal', value: 'ge' },
-							{ name: 'Less Than', value: 'lt' },
-							{ name: 'Less Than or Equal', value: 'le' },
-							{ name: 'Not Equals', value: 'ne' },
-							{ name: 'Starts With', value: 'startsWith' },
-						],
-						default: 'eq',
-					},
-					{
-						displayName: 'Value',
-						name: 'value',
-						type: 'string',
-						default: '',
-						description:
-							'Text, a number, true or false, a date such as 2026-11-24, or the GUID of a reference',
-					},
-				],
+				displayName: 'Expected Data Version',
+				name: 'expectedDataVersion',
+				type: 'string',
+				default: '',
+				description:
+					'The DataVersion read before. If 1C holds another version, the update stops with a conflict instead of overwriting changes made since. Leave empty to skip the check.',
+				displayOptions: show('update'),
+			},
+			{
+				displayName: 'Operational Posting',
+				name: 'operational',
+				type: 'boolean',
+				default: false,
+				description:
+					'Whether to post in the operational (real-time) mode of 1C. 1C accepts it only for a document dated now, in a configuration that allows it. Keep it off for any other document.',
+				displayOptions: show('post'),
+			},
+			{
+				displayName: 'Search Field Names or IDs',
+				name: 'searchFields',
+				type: 'multiOptions',
+				typeOptions: OF_OBJECT('getStringFields'),
+				default: ['Description'],
+				description:
+					'The text fields to search in. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+				displayOptions: show('search'),
+			},
+			{
+				displayName: 'Ignore Diacritics',
+				name: 'ignoreDiacritics',
+				type: 'boolean',
+				default: true,
+				description:
+					'Whether a, i, s and t also find ă, â, î, ș, ş, ț and ţ, so masina finds Mașină, and е and ё find each other',
+				displayOptions: show('search'),
+			},
+			{
+				displayName: 'Include Folders',
+				name: 'includeFolders',
+				type: 'boolean',
+				default: false,
+				description: 'Whether to include catalog folders (groups) in the results',
+				displayOptions: show('search'),
+			},
+			combine(show('getMany')),
+			sortRows(show('getMany'), OF_OBJECT('getFields')),
+			rawFilter(show('getMany'), "e.g. Code eq '000000011'"),
+			{
+				displayName: 'Field Names or IDs',
+				name: 'fields',
+				type: 'multiOptions',
+				typeOptions: OF_OBJECT('getReadableFields'),
+				default: [],
+				description:
+					'The fields to read; Ref_Key is always read. Leave empty to read every field. When this node is itself an AI agent\'s tool, it reads a short default set instead, and a name such as Контрагент_Name only when it is chosen here. In a workflow called by another tool, the node runs in normal mode and reads every field. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+				displayOptions: show(...READS),
+			},
+			{
+				displayName: 'Tabular Section Names or IDs',
+				name: 'tabularSections',
+				type: 'multiOptions',
+				typeOptions: OF_OBJECT('getTabularSections'),
+				default: [],
+				description:
+					'Tables of the record to read with it, such as the goods of an order. Not read when this node is itself an AI agent\'s tool. In a workflow called by another tool, the node runs in normal mode and reads them. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+				displayOptions: show(...READS),
+			},
+			{
+				displayName: 'Include Marked for Deletion',
+				name: 'includeDeleted',
+				type: 'boolean',
+				default: false,
+				description: 'Whether to include records marked for deletion',
+				displayOptions: show('getMany', 'search'),
 			},
 		],
-	},
-	{
-		displayName: 'Combine Conditions',
-		name: 'combine',
-		type: 'options',
-		options: [
-			{ name: 'All Must Match (AND)', value: 'and' },
-			{ name: 'Any Can Match (OR)', value: 'or' },
-		],
-		default: 'and',
-		displayOptions: { show: { resource: ['record'], operation: ['getMany'] } },
-	},
-	{
-		displayName: 'Sort',
-		name: 'orderBy',
-		type: 'fixedCollection',
-		typeOptions: { multipleValues: true },
-		placeholder: 'Add Sort Rule',
-		default: {},
-		displayOptions: { show: { resource: ['record'], operation: ['getMany'] } },
-		options: [
+		[
+			{ ...NAMES, displayOptions: show(...READS) },
+			{ ...SKIP, displayOptions: show('getMany', 'search') },
 			{
-				displayName: 'Rules',
-				name: 'rules',
-				values: [
-					{
-						displayName: 'Field Name or ID',
-						name: 'field',
-						type: 'options',
-						typeOptions: { loadOptionsMethod: 'getFields', loadOptionsDependsOn: ['entitySet'] },
-						default: '',
-						description:
-							'Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>',
-					},
-					{
-						displayName: 'Direction',
-						name: 'direction',
-						type: 'options',
-						options: [
-							{ name: 'Ascending', value: 'asc' },
-							{ name: 'Descending', value: 'desc' },
-						],
-						default: 'asc',
-					},
-				],
+				displayName: 'Include All Tables',
+				name: 'includeTables',
+				type: 'boolean',
+				default: true,
+				description: 'Whether to read every table of the record, such as the goods of an order',
+				displayOptions: show('get'),
+			},
+			{
+				displayName: 'Include All Tables',
+				name: 'includeTables',
+				type: 'boolean',
+				default: true,
+				description:
+					'Whether to read every table of the records too, such as the goods of each order. Without this option lists come without tables.',
+				displayOptions: show('getMany', 'search'),
+			},
+			{
+				displayName: 'Post the Document',
+				name: 'postDocument',
+				type: 'boolean',
+				default: true,
+				description: 'Whether to post the new document as soon as it is saved',
+				displayOptions: show('create'),
+			},
+			{
+				displayName: 'Post Again',
+				name: 'repost',
+				type: 'boolean',
+				default: true,
+				description:
+					'Whether to change a posted document too: the node unposts it, changes it and posts it again. If a step fails, the node posts the document as it was, or says that it is unposted; do not use Retry On Fail with this option. Without it a posted document is refused.',
+				displayOptions: show('update'),
+			},
+			{
+				displayName: 'Check Required Fields',
+				name: 'checkRequired',
+				type: 'boolean',
+				default: true,
+				description: 'Whether 1C also checks that the fields it marks as required are filled',
+				displayOptions: show('saveTogether'),
 			},
 		],
-	},
-	{
-		displayName: 'Raw Filter (Advanced)',
-		name: 'rawFilter',
-		type: 'string',
-		default: '',
-		placeholder: "e.g. Code eq '000000011'",
-		description:
-			"An OData $filter expression, added to the conditions with and. 1C gets it as written, so never build it from untrusted input. Refused when this node is itself an AI agent's tool. In a workflow called by another tool, such as Call n8n Workflow Tool, the node runs in normal mode and uses it.",
-		displayOptions: { show: { resource: ['record'], operation: ['getMany'] } },
-	},
-	{
-		displayName: 'Field Names or IDs',
-		name: 'fields',
-		type: 'multiOptions',
-		typeOptions: { loadOptionsMethod: 'getFields', loadOptionsDependsOn: ['entitySet'] },
-		default: [],
-		description:
-			'The fields to read; Ref_Key is always read. Leave empty to read every field. When this node is itself an AI agent\'s tool, it reads a short default set instead. In a workflow called by another tool, the node runs in normal mode and reads every field. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
-		displayOptions: { show: { resource: ['record'], operation: ['get', 'getMany', 'search'] } },
-	},
-	{
-		displayName: 'Tabular Section Names or IDs',
-		name: 'tabularSections',
-		type: 'multiOptions',
-		typeOptions: { loadOptionsMethod: 'getTabularSections', loadOptionsDependsOn: ['entitySet'] },
-		default: [],
-		description:
-			'Tables of the record to read with it, such as the goods of an order. Not read when this node is itself an AI agent\'s tool. In a workflow called by another tool, the node runs in normal mode and reads them. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
-		displayOptions: { show: { resource: ['record'], operation: ['get', 'getMany', 'search'] } },
-	},
-	{
-		displayName: 'Include Marked for Deletion',
-		name: 'includeDeleted',
-		type: 'boolean',
-		default: false,
-		description: 'Whether to include records marked for deletion',
-		displayOptions: { show: { resource: ['record'], operation: ['getMany', 'search'] } },
-	},
-	{
-		displayName: 'Return All',
-		name: 'returnAll',
-		type: 'boolean',
-		default: false,
-		description: 'Whether to return all results or only up to a given limit',
-		displayOptions: { show: { resource: ['record'], operation: ['getMany'] } },
-	},
-	{
-		displayName: 'Limit',
-		name: 'limit',
-		type: 'number',
-		typeOptions: { minValue: 1, maxValue: MAX_LIMIT },
-		default: 50,
-		description: 'Max number of results to return',
-		displayOptions: { show: { resource: ['record'], operation: ['getMany'], returnAll: [false] } },
-	},
-	{
-		displayName: 'Limit',
-		name: 'limit',
-		type: 'number',
-		typeOptions: { minValue: 1, maxValue: MAX_LIMIT },
-		default: 50,
-		description: 'Max number of results to return',
-		displayOptions: { show: { resource: ['record'], operation: ['search'] } },
-	},
+	),
 ];

@@ -1,0 +1,195 @@
+import type { IDataObject, INodeExecutionData } from 'n8n-workflow';
+import { MAX_LIMIT, MAX_TOTAL_ROWS } from '../../shared/constants';
+import { invalid, isRow, OneCError, oneCError, PUBLISH_HINT } from '../../shared/odata/errors';
+import { andAll, buildFilter, checkRawFilter } from '../../shared/odata/filter';
+import { linkOfName } from '../../shared/odata/names';
+import { fetchRows } from '../../shared/odata/paging';
+import { assertName } from '../../shared/odata/url';
+import { limitOf } from '../../shared/toolMode';
+import type { ActionContext, EdmProperty, FilterRow, OneCErrorCode } from '../../shared/types';
+
+export type Row = Record<string, unknown>;
+
+/** A parameter of this item. From version 2 of the node the less used ones are in the Options list. */
+export function param(ctx: ActionContext, name: string, fallback?: unknown): unknown {
+	const options = ctx.fn.getNodeParameter('options', ctx.itemIndex, {});
+	if (isRow(options) && options[name] !== undefined) return options[name];
+	return ctx.fn.getNodeParameter(name, ctx.itemIndex, fallback);
+}
+
+/** The simpler form of the node. Version 1 keeps its fields and its results. */
+export function isSimple(ctx: ActionContext): boolean {
+	return ctx.fn.getNode().typeVersion >= 2;
+}
+
+export function textOf(value: unknown): string {
+	return value === undefined || value === null ? '' : String(value).trim();
+}
+
+export function readText(ctx: ActionContext, name: string, label: string): string {
+	const value = param(ctx, name, '');
+	if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+	if (typeof value !== 'string') throw invalid(`${label} must be text.`);
+	return value;
+}
+
+export function readNames(
+	ctx: ActionContext,
+	name: string,
+	label: string,
+	fallback: string[] = [],
+): string[] {
+	const value = param(ctx, name, fallback);
+	if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) {
+		throw invalid(`${label} must be a list of names.`);
+	}
+	for (const item of value) assertName(item);
+	return value;
+}
+
+// n8n stores an empty fixedCollection, or one set by an expression, as {}; other shapes are refused, never dropped.
+export function readRows(ctx: ActionContext, name: string, key: string, label: string): Row[] {
+	const value = param(ctx, name, {});
+	const rows = isRow(value) ? (value[key] ?? []) : undefined;
+	if (!Array.isArray(rows) || !rows.every(isRow)) throw invalid(`${label} must be a list of rows.`);
+	return rows;
+}
+
+export function chunks<T>(list: T[], size: number): T[][] {
+	return Array.from({ length: Math.ceil(list.length / size) }, (_, i) =>
+		list.slice(i * size, (i + 1) * size),
+	);
+}
+
+export function typesOf(fields: EdmProperty[]): Map<string, string> {
+	return new Map(fields.map((field) => [field.name, field.type]));
+}
+
+export function notInMetadata(name: string, where: string): OneCError {
+	return oneCError('NAME_NOT_FOUND', {
+		message: `${where}: ${name} is not in the 1C metadata of this object. ${PUBLISH_HINT}`,
+	});
+}
+
+/** The chosen fields, each a field of the object or the name of a link, such as Контрагент_Name. */
+export function chosenFields(ctx: ActionContext, types: Map<string, string>): string[] {
+	const fields = readNames(ctx, 'fields', 'Fields');
+	for (const name of fields) {
+		if (!types.has(name) && linkOfName(name, types) === undefined) {
+			throw notInMetadata(name, 'Fields');
+		}
+	}
+	return fields;
+}
+
+/** Filters, Combine and the raw filter as one $filter. */
+export function filterOf(
+	ctx: ActionContext,
+	types: Map<string, string>,
+	...more: Array<string | undefined>
+): string | undefined {
+	const combine = param(ctx, 'combine', 'and') as 'and' | 'or';
+	const rows = readRows(ctx, 'filters', 'conditions', 'Filters') as unknown as FilterRow[];
+	const { toolMode, timeZone } = ctx;
+	return andAll([
+		buildFilter(rows, { fields: types }, combine, { toolMode, timeZone }),
+		checkRawFilter(param(ctx, 'rawFilter', ''), toolMode),
+		...more,
+	]);
+}
+
+/** The chosen sort rules. The keys at the end make the order unique, so pages neither repeat nor skip rows. */
+export function orderOf(ctx: ActionContext, types: Map<string, string>, keys: string[]): string {
+	const rules = readRows(ctx, 'orderBy', 'rules', 'Sort');
+	const order = rules.map(({ field, direction }) => {
+		assertName(field);
+		if (!types.has(field)) throw notInMetadata(field, 'Sort');
+		if (direction !== 'asc' && direction !== 'desc') {
+			throw invalid('Sort directions are asc and desc.');
+		}
+		return `${field} ${direction}`;
+	});
+	const used = new Set(rules.map((rule) => rule.field));
+	return [...order, ...keys.filter((key) => !used.has(key)).map((key) => `${key} asc`)].join(',');
+}
+
+export interface Limits {
+	max: number;
+	returnAll: boolean;
+	skip: number;
+}
+
+export function limitsOf(ctx: ActionContext, fallback = 50): Limits {
+	const returnAll =
+		!ctx.toolMode && ctx.fn.getNodeParameter('returnAll', ctx.itemIndex, false) === true;
+	const limit = ctx.fn.getNodeParameter('limit', ctx.itemIndex, ctx.toolMode ? '' : fallback);
+	const skip = Number(ctx.toolMode ? 0 : param(ctx, 'skip', 0));
+	if (!Number.isInteger(skip) || skip < 0)
+		throw invalid('Skip must be a whole number of 0 or more.');
+	return {
+		returnAll,
+		max: returnAll ? MAX_TOTAL_ROWS : limitOf(ctx.toolMode, limit, MAX_LIMIT),
+		skip,
+	};
+}
+
+export function tooManyRows(): OneCError {
+	return invalid(`More than ${MAX_TOTAL_ROWS} rows match. Add a filter.`);
+}
+
+/** Reads a list. As an AI tool one row more than the limit is read, so that the model learns when it was cut. */
+export async function readList(
+	ctx: ActionContext,
+	path: string,
+	query: { select: string; filter?: string; orderBy: string },
+	limits: Limits,
+	toJson: (row: Row) => Row,
+): Promise<INodeExecutionData[]> {
+	const pairs: Array<[string, string]> = [['$select', query.select]];
+	if (query.filter !== undefined) pairs.push(['$filter', query.filter]);
+	pairs.push(['$orderby', query.orderBy]);
+	// With record-level security 1C then leaves out rows the user may not read instead of failing.
+	if (ctx.toolMode) pairs.push(['allowedOnly', 'true']);
+	const { max, returnAll, skip } = limits;
+	const over = returnAll || ctx.toolMode ? 1 : 0;
+	const rows = await fetchRows(ctx.client, path, pairs, max + over, skip);
+	if (returnAll && rows.length > max) throw tooManyRows();
+	return cut(
+		rows.map((row) => ({ json: toJson(row) as IDataObject })),
+		max,
+	);
+}
+
+/** At most `max` items; the last one says when the list was cut. */
+export function cut(items: INodeExecutionData[], max: number): INodeExecutionData[] {
+	const kept = items.slice(0, max);
+	if (items.length > max) kept[max - 1].json.truncated = true;
+	return kept;
+}
+
+/** What 1C answers when it cannot give the names: an older platform, an object without them, an address too long. */
+const NAMES_REFUSED = new Set<OneCErrorCode>([
+	'NAME_NOT_FOUND',
+	'BAD_QUERY',
+	'NOT_SUPPORTED',
+	'REQUEST_TOO_LARGE',
+]);
+
+/** Names are part of the simpler form. An AI agent gets only the names that are chosen as fields. */
+export function namesWanted(ctx: ActionContext): boolean {
+	return isSimple(ctx) && !ctx.toolMode && param(ctx, 'names', true) === true;
+}
+
+/** Runs `read` with names; if 1C cannot give them, runs it again without. */
+export async function namesIfPossible<T>(
+	wanted: boolean,
+	read: (names: boolean) => Promise<T>,
+): Promise<T> {
+	if (!wanted) return await read(false);
+	return await read(true).catch(async (error: unknown) => {
+		const refused = error instanceof OneCError && NAMES_REFUSED.has(error.code);
+		if (!refused) throw error;
+		// The same error again is about something else in the request, and is the one to report.
+		return await read(false);
+	});
+}

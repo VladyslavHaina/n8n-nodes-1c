@@ -25,7 +25,6 @@ const ODATA = `${BASE}/odata/standard.odata/`;
 const BUILD = 'test/real-1c/sales/build.sh';
 const T = { skip: ROOT === undefined ? 'set ONEC_REAL_URL to run' : false, timeout: 120_000 };
 const SLOW = { ...T, timeout: 300_000 };
-const todo = (bug: string) => ({ ...T, todo: bug });
 
 // seed.py gives every record a fixed key.
 const HAMMER = '37edfeb7-9ef8-5591-b4a5-fd0032532295';
@@ -263,7 +262,11 @@ test('T1: the lists of the node fill from the real base', T, async () => {
 	};
 	const documents = ['Document_SalesInvoice', 'Document_SupplierInvoice'];
 	assert.deepEqual(await names('getDocumentSets', {}), documents);
-	assert.deepEqual(await names('getRegisterSets', {}), [STOCK, PRICES]);
+	assert.deepEqual(await names('getRegisterSets', {}), [
+		STOCK,
+		'Constant_PriceCurrency',
+		PRICES,
+	]);
 	const stock = { stockRegister: STOCK, stockWarehouseDimension: 'Warehouse' };
 	const warehouses = ['Bălți Depot', 'Chișinău Central', 'Warehouse_1', 'Warehouse_2'];
 	assert.deepEqual(await names('getWarehouses', stock), warehouses);
@@ -405,10 +408,10 @@ test('G8: a filter 1C cannot compare is a query error with its text', T, async (
 	assert.equal(refused.code, 'BAD_QUERY');
 });
 
-test('G6: a reference can be read by its name, with ____Presentation', todo('G6'), async () => {
-	const fields = ['Description', 'Manufacturer____Presentation'];
+test('G6: a link can be read by the name of its record', T, async () => {
+	const fields = ['Description', 'Manufacturer_Name'];
 	const [hammer] = await run({ ...PRODUCTS, operation: 'get', key: HAMMER, fields });
-	assert.equal(hammer.Manufacturer____Presentation, 'Northfield Tools');
+	assert.equal(hammer.Manufacturer_Name, 'Northfield Tools');
 });
 
 test('T6: both path styles give the same balance and product answer', T, async () => {
@@ -491,7 +494,7 @@ test('the node refuses unknown and misspelled fields and a fraction itself', T, 
 	const row = { Product_Key: HAMMER, Quantity: 1, Price: 1, Amount: 1 };
 	const cases: Array<[IDataObject, RegExp]> = [
 		[{ Date: '2026-11-20', Nope: 1 }, /cannot be written to Document_SupplierInvoice: Nope\./],
-		[{ Date: '2026-11-20', Warehouse: CENTRAL }, /: Warehouse\./],
+		[{ Date: '2026-11-20', Warehous: CENTRAL }, /: Warehous\./],
 		[{ Date: '2026-11-20', Products: [{ ...row, Qty: 1 }] }, /: Products\.Qty\./],
 		[{ Date: '2026-11-20', Products: [{ ...row, Quantity: 2.5 }] }, /Expected a whole number/],
 	];

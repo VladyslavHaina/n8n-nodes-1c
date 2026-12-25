@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.20">
+	<InformationRegister uuid="21d92481-2916-5583-b22e-f65d3a91caf0">
+		<InternalInfo>
+			<xr:GeneratedType name="InformationRegisterRecord.n8n_Подписки" category="Record">
+				<xr:TypeId>09261854-674b-55fa-bc2d-a41532a1618d</xr:TypeId>
+				<xr:ValueId>9604d231-9388-51b8-9131-15d58d64bff0</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="InformationRegisterManager.n8n_Подписки" category="Manager">
+				<xr:TypeId>835307cf-7b01-5222-905d-2c197e792c8b</xr:TypeId>
+				<xr:ValueId>9b95a572-363c-57b6-aeee-01a84fe48283</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="InformationRegisterSelection.n8n_Подписки" category="Selection">
+				<xr:TypeId>70c86ee1-9049-55ca-8204-a393cf6eefd6</xr:TypeId>
+				<xr:ValueId>4f1f7bea-3ce4-5b78-af44-d2580da8e159</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="InformationRegisterList.n8n_Подписки" category="List">
+				<xr:TypeId>148bf563-3fcf-5169-bc83-6ccb34260151</xr:TypeId>
+				<xr:ValueId>11d7f08a-0111-5aac-8b35-b385fb830288</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="InformationRegisterRecordSet.n8n_Подписки" category="RecordSet">
+				<xr:TypeId>57735361-3b8b-5218-b859-c5ff46f41f6b</xr:TypeId>
+				<xr:ValueId>d5bdd747-e99c-570f-bd95-e6e7790838cc</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="InformationRegisterRecordKey.n8n_Подписки" category="RecordKey">
+				<xr:TypeId>914fd40e-4750-5a8a-bd80-981c4c21650b</xr:TypeId>
+				<xr:ValueId>3ac51406-bc35-5bc2-8c42-fe0cded7a759</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="InformationRegisterRecordManager.n8n_Подписки" category="RecordManager">
+				<xr:TypeId>f1df9099-2e06-51a8-88c9-687e5a89ea12</xr:TypeId>
+				<xr:ValueId>72d9bdcd-847b-5476-a81b-acd3a70fe877</xr:ValueId>
+			</xr:GeneratedType>
+		</InternalInfo>
+		<Properties>
+			<Name>n8n_Подписки</Name>
+			<Synonym><v8:item><v8:lang>ru</v8:lang><v8:content>Подписки n8n</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>n8n subscriptions</v8:content></v8:item></Synonym>
+		</Properties>
+		<ChildObjects>
+			<Resource uuid="68b9fb6a-b2cd-52c2-bec6-935594399399">
+				<Properties>
+					<Name>Опрошена</Name>
+					<Type><v8:Type>xs:dateTime</v8:Type><v8:DateQualifiers><v8:DateFractions>DateTime</v8:DateFractions></v8:DateQualifiers></Type>
+				</Properties>
+			</Resource>
+			<Resource uuid="bbc9eba1-b9ad-5fd1-8360-1a4167b0f71d">
+				<Properties>
+					<Name>НеУчитывать</Name>
+					<Type><v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>100</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers></Type>
+				</Properties>
+			</Resource>
+			<Dimension uuid="204bc11e-c4d1-5f2d-a7e9-c301b5ad0aec">
+				<Properties>
+					<Name>Подписка</Name>
+					<Type><v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>64</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers></Type>
+				</Properties>
+			</Dimension>
+			<Dimension uuid="7425fc7b-ae7b-539f-a4cd-e9b62c3681f1">
+				<Properties>
+					<Name>Тип</Name>
+					<Type><v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>150</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers></Type>
+				</Properties>
+			</Dimension>
+		</ChildObjects>
+	</InformationRegister>
+</MetaDataObject>

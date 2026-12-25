@@ -160,11 +160,15 @@ def register(kind, name, properties, dimensions, resources, attributes=()):
     )
 
 
-def rights(role, new_objects, granted):
+def rights(role, new_objects, granted, limits={}):
+    # limits: the condition of record-level security on reading an object, by its name.
+    def right(name, r):
+        limit = limits.get(name) if r == 'Read' else None
+        condition = f'<restrictionByCondition><condition>{limit}</condition></restrictionByCondition>' if limit else ''
+        return f'<right><name>{r}</name><value>true</value>{condition}</right>'
+
     entries = ''.join(
-        f'<object><name>{name}</name>'
-        + ''.join(f'<right><name>{r}</name><value>true</value></right>' for r in names)
-        + '</object>'
+        f'<object><name>{name}</name>' + ''.join(right(name, r) for r in names) + '</object>'
         for name, names in granted
     )
     write(
@@ -194,11 +198,11 @@ def http_service(name, templates):
 
 
 add('Language', 'Русский', '<LanguageCode>ru</LanguageCode>')
-for role in ['ПолныеПрава', 'ТолькоЧтение', 'ТолькоНоменклатура']:
+for role in ['ПолныеПрава', 'ТолькоЧтение', 'ТолькоНоменклатура', 'КрупныеЗаказы']:
     add('Role', role)
 add('CommonModule', 'НастройкаБазы', '<Server>true</Server>')
 add('CommonModule', 'ОстаткиТоваров', '<Server>true</Server>')
-http_service('setup', {'/run': {'POST': 'Настроить'}})
+http_service('setup', {'/run': {'POST': 'Настроить'}, '/extension': {'POST': 'НастроитьРасширение'}})
 ECHO = {method: 'Эхо' for method in ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']}
 http_service(
     'test',
@@ -357,6 +361,13 @@ GET = [f'HTTPService.test.URLTemplate.{t}.Method.GET' for t in ['echo', 'invoice
 rights('ПолныеПрава', 'true', [])
 rights('ТолькоЧтение', 'false', [(name, ['Read']) for name in data] + [(name, ['Use']) for name in GET])
 rights('ТолькоНоменклатура', 'false', [('Catalog.Номенклатура', ['Read'])])
+# Sees only orders of more than 5,000.
+rights(
+    'КрупныеЗаказы',
+    'false',
+    [('Document.ЗаказКлиента', ['Read'])],
+    {'Document.ЗаказКлиента': 'ЗаказКлиента ГДЕ ЗаказКлиента.СуммаДокумента &gt; 5000'},
+)
 
 children = ''.join(f'<{kind}>{name}</{kind}>' for kind, name in objects)
 # The seven parts every configuration contains, by their fixed class ids.

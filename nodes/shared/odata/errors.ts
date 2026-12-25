@@ -49,6 +49,8 @@ export class OneCError extends Error {
 	httpStatus?: number;
 	oneCCode?: string;
 	oneCMessage?: string;
+	/** The whole answer of an HTTP service. Never shown as it is. */
+	body?: string;
 	retryable: boolean;
 
 	constructor(code: OneCErrorCode, message: string = MESSAGES[code]) {
@@ -64,6 +66,7 @@ export function oneCError(code: OneCErrorCode, extra: Partial<OneCError> = {}): 
 	err.httpStatus = extra.httpStatus;
 	err.oneCCode = extra.oneCCode;
 	err.oneCMessage = extra.oneCMessage;
+	err.body = extra.body;
 	err.retryable = extra.retryable ?? false;
 	return err;
 }
@@ -324,6 +327,9 @@ export function mapHttpError(
 	} else if (parsed.isPlatform && !PLAIN_STATUSES.includes(status)) {
 		// Whatever else the platform refuses with, 1C is not serving now, so a read tries again.
 		code = SESSION_LIMIT.test(said) ? 'BUSY' : 'UNAVAILABLE';
+	} else if (ownText && status === 500 && SESSION_LIMIT.test(said)) {
+		// The same refusal in front of an HTTP service comes as plain text.
+		code = 'BUSY';
 	} else {
 		code = httpErrorCode(status, parsed, body, headers.location, kind, method);
 		message = ownMessage(code, status, body, said, kind);
@@ -337,6 +343,7 @@ export function mapHttpError(
 		httpStatus: status,
 		oneCCode: parsed.oneCCode,
 		oneCMessage,
+		body: kind === 'hs' ? body : undefined,
 		retryable,
 	});
 }

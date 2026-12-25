@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.3.0
+
+One node, with or without our new 1C extension, and a much shorter form. Workflows built before keep working: they
+stay on version 1 of the node, with the same fields and results.
+
+- **The 1C extension** (`extension/`, free, MIT) adds to the same node: queries in 1C's language, reports as rows, cells, PDF or Excel,
+  print forms, attached files, several records in one transaction, and a trigger for every save, posting and
+  deletion. One file for any configuration on 8.3.14 or later, Russian or international.
+- **Version 2 of the node:** the fields each operation needs, the rest under Options. The names of linked records next
+  to their keys, also in table rows. Links by name, code or field values. A form with the fields of the object. Post
+  a document in the same step; change a posted one and post it again.
+- **Registers:** save or delete a row of an information register, such as a currency rate. Document journals and
+  constants can be read.
+- **Trigger:** Watch By chooses between document dates, comparing all records of one object, and the extension. A poll
+  that starts while a slow one still runs no longer hands over the same documents twice.
+- **Check Connection** says what works with this 1C, and why something does not.
+- **1C Time Zone** in the credential. A date with a zone, such as `{{ $now }}`, is turned into 1C's local time. A
+  period that ends on `{{ $today }}` has the whole day in it.
+- Tested on n8n 3. This is the last version that was also tested on n8n 2.
+- Fields and lists that were written twice in the code are now one.
+
 ## 0.2.1
 
 - **Contact.** The author email is now contacts@polidataverse.com, an address that receives mail, so n8n can

@@ -280,6 +280,41 @@ function fieldsOfType(model: ODataModel, typeName: string): EdmProperty[] | unde
 	return model.complexTypes.get(typeName) ?? model.entityTypes.get(typeName)?.properties;
 }
 
+/** The kinds whose entries are records with a Ref_Key. */
+export const OBJECT_KINDS = new Set<SetKind>([
+	'catalog',
+	'document',
+	'chartOfCharacteristicTypes',
+	'chartOfAccounts',
+	'chartOfCalculationTypes',
+	'exchangePlan',
+	'businessProcess',
+	'task',
+]);
+
+export const REGISTER_KINDS = new Set<SetKind>([
+	'informationRegister',
+	'accumulationRegister',
+	'accountingRegister',
+]);
+
+/** The kinds read as rows: registers, and the published tables that are neither registers nor records. */
+export const READABLE_KINDS = new Set<SetKind>([
+	...REGISTER_KINDS,
+	'calculationRegister',
+	'documentJournal',
+	'constant',
+]);
+
+/** The virtual tables of registers, by the operation that reads them. */
+export const TABLES: Readonly<Record<string, string>> = {
+	sliceLast: 'SliceLast',
+	sliceFirst: 'SliceFirst',
+	balance: 'Balance',
+	turnovers: 'Turnovers',
+	balanceAndTurnovers: 'BalanceAndTurnovers',
+};
+
 export function setKind(set: string): SetKind {
 	return SET_PREFIXES.find(([prefix]) => set.startsWith(prefix))?.[1] ?? 'unknown';
 }

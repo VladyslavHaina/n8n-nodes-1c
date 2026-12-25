@@ -6,11 +6,13 @@ import {
 } from '../constants';
 import type { FilterRow, FilterTarget } from '../types';
 import { invalid, oneCError, PUBLISH_HINT } from './errors';
-import { assertCleanText, literalFor, stringLiteral } from './literals';
+import { assertCleanText, literalFor, localTime, stringLiteral } from './literals';
 import { assertName, likePattern, PATH_STYLE_HINT } from './url';
 
 interface FilterOptions {
 	toolMode: boolean;
+	/** Turns a date with a zone into 1C's local time. */
+	timeZone?: string;
 	style?: 'query' | 'path' | 'pathDoubled';
 	virtualTable?: boolean;
 }
@@ -86,7 +88,12 @@ function condition(row: FilterRow, target: FilterTarget, opts: FilterOptions): s
 	const literal =
 		type === 'Edm.String'
 			? stringLiteral(textOf(row.value), maxLength)
-			: literalFor(type, row.value);
+			: literalFor(
+					type,
+					type === 'Edm.DateTime' && opts.timeZone
+						? localTime(row.value, opts.timeZone)
+						: row.value,
+				);
 	return `${field} ${operator} ${literal}`;
 }
 

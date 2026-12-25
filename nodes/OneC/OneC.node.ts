@@ -14,17 +14,26 @@ import {
 	isToolMode,
 } from '../shared/toolMode';
 import type { ActionContext, ActionRunner, ClientContext, OneCCredentials } from '../shared/types';
+import { runFile, runPrintForm } from './actions/file';
 import { runHttpService } from './actions/httpService';
 import { runMetadata } from './actions/metadata';
 import { runProduct } from './actions/product';
+import { runQuery } from './actions/query';
 import { runRecord } from './actions/record';
 import { runRegister } from './actions/register';
+import { runReport } from './actions/report';
+import {
+	fileProperties,
+	printFormProperties,
+	queryProperties,
+	reportProperties,
+} from './descriptions/extension';
 import { httpServiceProperties } from './descriptions/httpService';
 import { metadataProperties } from './descriptions/metadata';
 import { productProperties } from './descriptions/product';
 import { recordProperties } from './descriptions/record';
 import { registerProperties } from './descriptions/register';
-import { loadOptions, readCredentials } from './loadOptions';
+import { getRecordColumns, loadOptions, readCredentials } from './loadOptions';
 
 // Operations that may change data in 1C; they need Access = Read and write (I4).
 const WRITES = new Set([
@@ -33,6 +42,10 @@ const WRITES = new Set([
 	'record.setDeletionMark',
 	'record.post',
 	'record.unpost',
+	'record.saveTogether',
+	'register.saveRow',
+	'register.deleteRow',
+	'file.upload',
 	'httpService.call',
 ]);
 
@@ -47,6 +60,14 @@ function runnerFor(resource: string): ActionRunner {
 			return runRegister;
 		case 'product':
 			return runProduct;
+		case 'query':
+			return runQuery;
+		case 'report':
+			return runReport;
+		case 'printForm':
+			return runPrintForm;
+		case 'file':
+			return runFile;
 		case 'metadata':
 			return runMetadata;
 		case 'httpService':
@@ -62,10 +83,12 @@ export class OneC implements INodeType {
 		name: 'oneC',
 		icon: { light: 'file:onec.svg', dark: 'file:onec.dark.svg' },
 		group: ['transform'],
-		version: 1,
+		// Version 2 shows fewer fields and puts the rest under Options. Workflows built with version 1 keep it.
+		version: [1, 2],
+		defaultVersion: 2,
 		subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
 		description:
-			'Read and write catalogs, documents, registers, stock and prices of 1C:Enterprise 8.3 over its standard OData interface',
+			'Read and write catalogs, documents, registers, stock and prices of 1C:Enterprise 8.3; with the free 1C extension also reports, print forms, files and queries',
 		defaults: {
 			name: '1C:Enterprise',
 		},
@@ -86,6 +109,11 @@ export class OneC implements INodeType {
 				noDataExpression: true,
 				options: [
 					{
+						name: 'File',
+						value: 'file',
+						description: 'Files attached to records (needs the 1C extension)',
+					},
+					{
 						name: 'HTTP Service',
 						value: 'httpService',
 						description: 'A custom HTTP service of the same publication (normal workflows only)',
@@ -96,9 +124,19 @@ export class OneC implements INodeType {
 						description: 'The objects and fields the publication offers',
 					},
 					{
+						name: 'Print Form',
+						value: 'printForm',
+						description: 'Invoices and other forms as PDF or Excel (needs the 1C extension)',
+					},
+					{
 						name: 'Product',
 						value: 'product',
 						description: 'Stock and price of products, for chat bots',
+					},
+					{
+						name: 'Query',
+						value: 'query',
+						description: 'Any data, with a query in the 1C language (needs the 1C extension)',
 					},
 					{
 						name: 'Record',
@@ -110,18 +148,27 @@ export class OneC implements INodeType {
 						value: 'register',
 						description: 'Information, accumulation and accounting registers',
 					},
+					{
+						name: 'Report',
+						value: 'report',
+						description: 'The reports of 1C as rows, PDF or Excel (needs the 1C extension)',
+					},
 				],
 				default: 'record',
 			},
 			...recordProperties,
 			...registerProperties,
 			...productProperties,
+			...queryProperties,
+			...reportProperties,
+			...printFormProperties,
+			...fileProperties,
 			...metadataProperties,
 			...httpServiceProperties,
 		],
 	};
 
-	methods = { loadOptions };
+	methods = { loadOptions, resourceMapping: { getRecordColumns } };
 
 	async execute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
 		const items = this.getInputData();
@@ -149,6 +196,7 @@ export class OneC implements INodeType {
 					creds,
 					toolMode,
 					client,
+					timeZone: creds.timeZone || this.getTimezone(),
 					model: async () => await getModel(client),
 				};
 				let result = await runnerFor(resource)(ctx, operation);

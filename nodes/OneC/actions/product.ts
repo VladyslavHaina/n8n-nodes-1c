@@ -7,7 +7,7 @@ import {
 	TOOL_MAX_NAME_LENGTH,
 } from '../../shared/constants';
 import { odataRequest } from '../../shared/odata/client';
-import { invalid, oneCError, PUBLISH_HINT } from '../../shared/odata/errors';
+import { invalid, oneCError } from '../../shared/odata/errors';
 import { andAll, buildFilter } from '../../shared/odata/filter';
 import {
 	dateTimeLiteral,
@@ -27,9 +27,10 @@ import { assertName, entityPath, searchFilter, selectList } from '../../shared/o
 import { cleanRecord, sanitizeText } from '../../shared/output';
 import { capProductOutput, limitOf } from '../../shared/toolMode';
 import type { ActionContext, ActionRunner, FilterRow, ODataModel } from '../../shared/types';
+import type { Row } from './common';
+import { chunks, notInMetadata, param as readParam, textOf } from './common';
 import { accountCodes, accountKeys, parametersNotApplied, virtualTable } from './register';
 
-type Row = Record<string, unknown>;
 type Param = (name: string, fallback: unknown) => unknown;
 type Lookup<T> = (keys: string[]) => Promise<Map<string, T>>;
 interface Dimension {
@@ -49,24 +50,8 @@ const KIND_NAMES: Partial<Record<SetKind, string>> = {
 const UNTRACKED_TYPES = new Set(['Услуга', 'Работа', 'Набор', 'Service']);
 const NOT_TRACKED = { available: null, stock: 'not tracked' };
 
-function missing(parameter: string, name: string) {
-	return oneCError('NAME_NOT_FOUND', {
-		message: `${parameter}: ${name} is not in the 1C metadata of this object. ${PUBLISH_HINT}`,
-	});
-}
-
-function textOf(value: unknown): string {
-	return value === undefined || value === null ? '' : String(value).trim();
-}
-
 function lower(value: unknown): string {
 	return typeof value === 'string' ? value.toLowerCase() : '';
-}
-
-function chunks<T>(list: T[], size: number): T[][] {
-	return Array.from({ length: Math.ceil(list.length / size) }, (_, i) =>
-		list.slice(i * size, (i + 1) * size),
-	);
 }
 
 function add(totals: Map<string, number>, key: string, value: number): void {
@@ -83,7 +68,7 @@ function filterOptions(ctx: ActionContext) {
 
 // Without a Period, 1C's balances and latest prices include records dated in the future.
 function periodNow(ctx: ActionContext) {
-	return { name: 'Period', literal: dateTimeLiteral(nowLocal(ctx.fn.getTimezone())) };
+	return { name: 'Period', literal: dateTimeLiteral(nowLocal(ctx.timeZone)) };
 }
 
 // In the path styles one call per key keeps each URL segment short (design 5.4).
@@ -96,7 +81,7 @@ function keyGroups(ctx: ActionContext, keys: string[]): string[][] {
 function setOf(model: ODataModel, value: unknown, parameter: string, kind: SetKind): string {
 	if (value === '' || value === undefined) throw invalid(`Choose the ${parameter}.`);
 	assertName(value);
-	if (!model.entitySets.has(value)) throw missing(parameter, value);
+	if (!model.entitySets.has(value)) throw notInMetadata(value, parameter);
 	if (setKind(value) !== kind) throw invalid(`${parameter}: ${value} is not ${KIND_NAMES[kind]}.`);
 	return value;
 }
@@ -108,7 +93,7 @@ function fieldOf(
 	numeric = false,
 ): string {
 	assertName(value);
-	if (!fields.has(value)) throw missing(parameter, value);
+	if (!fields.has(value)) throw notInMetadata(value, parameter);
 	if (numeric && !NUMERIC_TYPES.has(fields.get(value) as string)) {
 		throw invalid(`${parameter}: ${value} is not a number field.`);
 	}
@@ -125,7 +110,7 @@ function dimensionOf(
 ): Dimension {
 	assertName(value);
 	const key = `${value}_Key`;
-	if (!fields.has(key)) throw missing(parameter, value);
+	if (!fields.has(key)) throw notInMetadata(value, parameter);
 	// A wrong item dimension would report every product as out of stock or without a price.
 	const target = navigationTargetSet(model, registerRecordSet(model, register), value);
 	if (catalog !== undefined && target !== undefined && target !== catalog) {
@@ -141,7 +126,7 @@ function searchFieldsOf(value: unknown, fields: Map<string, string>, hasCode: bo
 		throw invalid('Choose at least one search field.');
 	for (const name of value) assertName(name);
 	const present = (value as string[]).filter((name) => fields.has(name));
-	if (present.length === 0) throw missing('Search Fields', value.join(', '));
+	if (present.length === 0) throw notInMetadata(value.join(', '), 'Search Fields');
 	// A catalog with numeric codes has a number Code, skipped like a missing field while others are left.
 	const searched =
 		hasCode || present.length === 1 ? present : present.filter((name) => name !== 'Code');
@@ -273,7 +258,7 @@ function accountingStock(
 		'chartOfAccounts',
 	);
 	if (!entityTypeOf(model, chart).properties.some((p) => p.name === 'Code')) {
-		throw missing('Chart of Accounts', `${chart}.Code`);
+		throw notInMetadata(`${chart}.Code`, 'Chart of Accounts');
 	}
 	const codes = accountCodes(param('stockAccounts', '211, 216, 217'), 'Stock Accounts');
 	if (codes.length === 0) throw invalid('Stock Accounts: enter at least one account code.');
@@ -373,7 +358,7 @@ function latestPrices(
 	const priceField = fieldOf(fields, param('priceField', 'Цена'), 'Price Field', true);
 	table.accepts('Condition', 'Price Item Dimension');
 	return async (keys) => {
-		const now = nowLocal(ctx.fn.getTimezone());
+		const now = nowLocal(ctx.timeZone);
 		const prices = new Map<string, Set<number>>();
 		for (const group of keyGroups(ctx, keys)) {
 			const condition = andAll([
@@ -417,7 +402,7 @@ function priceFields(values: Set<number> | undefined): IDataObject {
 }
 
 export const runProduct: ActionRunner = async (ctx) => {
-	const param: Param = (name, fallback) => ctx.fn.getNodeParameter(name, ctx.itemIndex, fallback);
+	const param: Param = (name, fallback) => readParam(ctx, name, fallback);
 	const query = textOf(param('searchText', '')).replace(/\s+/g, ' ');
 	const limit = limitOf(ctx.toolMode, param('maxProducts', 5), PRODUCT_MAX_LIMIT);
 	const model = await ctx.model();

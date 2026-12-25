@@ -56,6 +56,16 @@ export const STRUCTURAL: Record<string, string[]> = {
 		'stockDisplay',
 		'lowStockThreshold',
 	],
+	'query.run': ['resource', 'operation', 'queryText', 'queryParameters'],
+	'report.run': [
+		'resource',
+		'operation',
+		'report',
+		'reportVariant',
+		'reportFormat',
+		'reportFilters',
+		'reportParameters',
+	],
 };
 
 export const TOOL_OPERATIONS = new Set([
@@ -69,9 +79,17 @@ export const TOOL_OPERATIONS = new Set([
 	'register.turnovers',
 	'register.balanceAndTurnovers',
 	'product.checkAvailability',
+	'query.run',
+	'report.run',
 ]);
 
-const ROW_PARAMETERS = new Set(['filters', 'conditions']);
+const ROW_PARAMETERS = new Set([
+	'filters',
+	'conditions',
+	'queryParameters',
+	'reportFilters',
+	'reportParameters',
+]);
 
 const FROM_AI = /\$fromai/i;
 
@@ -88,7 +106,7 @@ const PRIVATE = [
 	// Only the fiscal code, in both word orders: a fiscal receipt or cash register is ordinary shop data.
 	'ИНН TIN IDNP ФискальныйКод КодФискальный CodFiscal CodulFiscal FiscalCode',
 	'Банковск Bancar BankAccount IBAN',
-	'ФизическиеЛица ФизическихЛиц Individuals People Persons',
+	'ФизическиеЛица ФизическихЛиц ФизическоеЛицо ФизическогоЛица ФизЛиц Individuals People Persons',
 	'Фамили Отчеств Surname LastName Patronymic MiddleName',
 	'Себестоимост Наценк Закуп Achizit Purchase Марж Margin Markup Adaos Cost',
 	'Поставщик Furnizor Supplier Vendor Приобретени ЦеныНоменклатурыКонтрагентов',
@@ -111,8 +129,13 @@ export function assertToolAllowed(resource: string, operation: string): void {
 export function assertNoAiStructure(node: INode, resource: string, operation: string): void {
 	const structural = STRUCTURAL[`${resource}.${operation}`];
 	if (structural === undefined) throw oneCError('TOOL_REFUSED');
-	for (const name of structural) {
-		const texts = strings(structuralPart(name, node.parameters[name]));
+	const { options } = node.parameters;
+	// n8n itself empties an Options list that is one expression; this does not rely on it.
+	if (typeof options === 'string') throw oneCError('TOOL_REFUSED');
+	const inOptions: Record<string, unknown> = isRow(options) ? { ...options } : {};
+	// Everything in the Options list of version 2 is structure, whether it is named above or not.
+	for (const name of new Set([...structural, ...Object.keys(inOptions)])) {
+		const texts = strings(structuralPart(name, inOptions[name] ?? node.parameters[name]));
 		if (texts.some((text) => FROM_AI.test(text))) {
 			throw oneCError('TOOL_REFUSED', {
 				message: `The parameter "${name}" must be set in the node, not by the AI. Use $fromAI() only for values such as the search text, a key, the limit or a filter value.`,
@@ -128,7 +151,7 @@ export function assertNoAiStructure(node: INode, resource: string, operation: st
 		const found =
 			name === 'rawFilter'
 				? undefined
-				: texts.find((text) => PRIVATE.some((stem) => words(text).includes(stem)));
+				: texts.flatMap((text) => namesIn(name, text)).find(isPrivate);
 		if (found !== undefined) {
 			throw oneCError('TOOL_REFUSED', {
 				message: `In AI tool mode the parameter "${name}" may not name "${found}": it looks like personal data or cost. Remove it. For such data, call a sub-workflow with a 1C node (Call n8n Workflow Tool): there the node runs in normal mode, and you decide what the agent gets.`,
@@ -187,6 +210,16 @@ export function capProductOutput(result: IDataObject & { items: IDataObject[] })
 	return capped;
 }
 
+/** Whether a name looks like personal data or cost. */
+export function isPrivate(name: string): boolean {
+	return PRIVATE.some((stem) => words(name).includes(stem));
+}
+
+// A query holds many names, and a refusal must show the one it is about, not the whole text.
+function namesIn(parameter: string, text: string): string[] {
+	return parameter === 'queryText' ? text.split(/[^\p{L}\p{N}_]+/u) : [text];
+}
+
 // In filter and condition rows everything except `value` is structural.
 function structuralPart(name: string, raw: unknown): unknown {
 	if (!ROW_PARAMETERS.has(name) || !isRow(raw)) return raw;
@@ -210,8 +243,14 @@ function strings(value: unknown): string[] {
 // 'НомерТелефона' becomes ' номер телефона' and 'IDNPКлиента' ' idnp клиента'.
 function words(name: string): string {
 	// Diacritics go first, so that DataNașterii matches Nasteri and a mark never splits a word.
-	return ` ${name
-		.normalize('NFD')
-		.replace(/\p{M}/gu, '')
-		.replace(/_|(?<=[\p{Ll}\d])(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/gu, ' ')}`.toLowerCase();
+	return (
+		` ${name
+			.normalize('NFD')
+			.replace(/\p{M}/gu, '')
+			// A query text holds many names, so everything between them counts as a space too.
+			.replace(
+				/[^\p{L}\p{N}]+|(?<=[\p{Ll}\d])(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/gu,
+				' ',
+			)}`.toLowerCase()
+	);
 }

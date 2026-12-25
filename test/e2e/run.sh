@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# End-to-end test of the package in n8n 2.48.4 in Docker (design section 15).
-# Needs the local image n8nio/n8n:2.48.4 (never pulled), Node.js, openssl, curl and the host ports 15678,
+# End-to-end test of the package in n8n in Docker (design section 15): 3.7.6, or the image in N8N_IMAGE.
+# Needs that image locally (never pulled), Node.js, openssl, curl and the host ports 15678,
 # 18445 and 18444. Creates only containers named n8n-1c-e2e*. Temp files go under $TMPDIR and are deleted.
 set -uo pipefail
 umask 077
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-IMAGE=n8nio/n8n:2.48.4
+IMAGE=${N8N_IMAGE:-n8nio/n8n:3.7.6}
 NAME=n8n-1c-e2e
 BASE=http://localhost:15678
 CTL=http://127.0.0.1:18444/_e2e
@@ -250,13 +250,22 @@ for (const node of wf.nodes) {
 fs.writeFileSync(process.argv[2], JSON.stringify(wf));
 ' "$ROOT/examples/telegram-stock-bot.json" "$HOME_DIR/e2e/workflows/telegram-stock-bot.json"
 WF_COUNT=$((WF_COUNT + 1))
+# From version 3 on, n8n imports credentials only into a database that n8n itself has set up at a first start.
+docker run -d --name "$NAME-first" --network none ${RUN_AS[@]+"${RUN_AS[@]}"} \
+	-v "$HOME_DIR:/home/node" --env-file "$RUN/n8n.env" "$IMAGE" >/dev/null
+for _ in $(seq 60); do
+	docker logs "$NAME-first" 2>&1 | grep -q 'Editor is now accessible' && break
+	sleep 1
+done
+docker rm -f "$NAME-first" >/dev/null
 cli import:credentials --input=/home/node/e2e/credentials.json >"$RUN/import-credentials.log" 2>&1
 assert_js "import:credentials" "$RUN/import-credentials.log" '[/Successfully imported 9 credentials/.test(text), (text.match(/Successfully imported[^\n]*/) || [text.slice(-200)])[0]]'
 cli import:workflow --separate --input=/home/node/e2e/workflows >"$RUN/import-workflows.log" 2>&1
 assert_js "import:workflow" "$RUN/import-workflows.log" "[/Successfully imported $WF_COUNT workflows/.test(text), (text.match(/Successfully imported[^\\n]*/) || [text.slice(-300)])[0]]"
+# An n8n older than six weeks says "Error tracking disabled" on every start; that is not a failure.
 for id in e2e1cMcpServer01 e2e1cAgent000001 e2e1cAgentJson01 e2e1cExchange001 e2e1cPoll0000001; do
 	cli publish:workflow --id="$id" >"$RUN/publish-$id.log" 2>&1
-	assert_js "publish:workflow --id=$id" "$RUN/publish-$id.log" '[/applies the change when it starts|Restart n8n to apply/.test(text) && !/rror/.test(text), (text.match(/(Publishing|Error|error)[^\n]*/g) || [text.slice(-200)]).join(" | ")]'
+	assert_js "publish:workflow --id=$id" "$RUN/publish-$id.log" '[/applies the change when it starts|Restart n8n to apply/.test(text) && !/rror(?! tracking disabled)/.test(text), (text.match(/(Publishing|Error|error)[^\n]*/g) || [text.slice(-200)]).join(" | ")]'
 done
 end
 abort_unless_ok
@@ -342,7 +351,8 @@ reset_mocks
 execute e2e1cHttpNode001 http-node.out
 ctl odata-log http-node-log.json
 assert_js "HTTP Request node with the 1C credential is refused" "$RUN/http-node.out" '[/restricted to specific nodes/.test(text), (text.match(/[^\n]*restricted[^\n]*/) || [text.slice(-300)])[0]]'
-assert_js "the mock saw no request" "$RUN/http-node-log.json" '[d.length === 0, d.length + " request(s)"]'
+# The published poller may read the mock meanwhile; only the node's own marked request counts.
+assert_js "the mock saw no request from the node" "$RUN/http-node-log.json" '[!d.some((x) => /marker=http-node/.test(x.url)), d.map((x) => x.method + " " + x.url)]'
 
 execute e2e1cErrorOut001 error-output.out
 assert_js "a read 1C refuses leaves through the error output, with 1C's reason in details" "$RUN/error-output.out" '{ const m = d.data.resultData.runData["Refused read"][0].data.main; [m[0].length === 0 && /^1C cannot compare/.test(m[1][0].json.error) && /Нельзя сравнивать/.test(m[1][0].json.details), m] }'
@@ -438,6 +448,9 @@ begin "12. Polling trigger"
 api_get "executions?workflowId=e2e1cPoll0000001" poll-executions-before.json
 assert_js "baseline at activation emitted nothing" "$RUN/poll-executions-before.json" '[Array.isArray(d.data) && d.data.length === 0, (d.data || []).length + " execution(s)"]'
 reset_mocks
+# n8n 3 takes the first look up to a minute after publishing, and a document created before it counts as old.
+polled() { curl -s "$CTL/odata-log" | node -e 'process.exit(JSON.parse(require("fs").readFileSync(0,"utf8")).some((x)=>x.method==="GET"&&x.path.endsWith("/Document_ЗаказКлиента"))?0:1)'; }
+if wait_for 90 polled; then ok "the trigger has looked at 1C"; else bad "the trigger did not look at 1C within 90 s"; fi
 NOW_LOCAL=$(TZ=Europe/Chisinau date +%Y-%m-%dT%H:%M:%S)
 ORDERS=$(node -p 'encodeURIComponent("Document_ЗаказКлиента")')
 printf '{"Date":"%s","Контрагент_Key":"00000802-1c4a-11ef-80c4-00155d0a0b00","Склад_Key":"00000501-1c4a-11ef-80c4-00155d0a0b00","СуммаДокумента":1299,"Комментарий":"Comanda e2e poll"}' "$NOW_LOCAL" >"$RUN/new-order.json"

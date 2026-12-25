@@ -3,11 +3,14 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { INodeProperties } from 'n8n-workflow';
+import * as file from '../../nodes/OneC/actions/file';
 import * as httpService from '../../nodes/OneC/actions/httpService';
 import * as metadata from '../../nodes/OneC/actions/metadata';
 import * as product from '../../nodes/OneC/actions/product';
+import * as query from '../../nodes/OneC/actions/query';
 import * as record from '../../nodes/OneC/actions/record';
 import * as register from '../../nodes/OneC/actions/register';
+import * as report from '../../nodes/OneC/actions/report';
 import { OneC } from '../../nodes/OneC/OneC.node';
 import { OneCTrigger } from '../../nodes/OneCTrigger/OneCTrigger.node';
 import { MESSAGES } from '../../nodes/shared/odata/errors';
@@ -35,6 +38,10 @@ const WRITES = [
 	'record.setDeletionMark',
 	'record.post',
 	'record.unpost',
+	'record.saveTogether',
+	'register.saveRow',
+	'register.deleteRow',
+	'file.upload',
 	'httpService.call',
 ];
 
@@ -113,17 +120,25 @@ test('every product parameter is structural or a value an AI agent may fill', ()
 	const structural = STRUCTURAL['product.checkAvailability'];
 	for (const property of properties.filter((p) => shownFor(p, 'product', 'checkAvailability'))) {
 		const { name } = property;
-		assert.ok(structural.includes(name) || VALUE_PARAMETERS.includes(name), name);
+		// Everything in the Options list of version 2 is structural.
+		assert.ok(
+			structural.includes(name) || VALUE_PARAMETERS.includes(name) || name === 'options',
+			name,
+		);
 	}
 });
 
-test('the write gate covers exactly the record writes and the HTTP service call', async (t) => {
+test('the write gate covers exactly the operations that can change data in 1C', async (t) => {
 	const ran = async () => [{ json: { ran: true } }];
 	t.mock.method(record, 'runRecord', ran);
 	t.mock.method(register, 'runRegister', ran);
 	t.mock.method(product, 'runProduct', ran);
 	t.mock.method(metadata, 'runMetadata', ran);
 	t.mock.method(httpService, 'runHttpService', ran);
+	t.mock.method(query, 'runQuery', ran);
+	t.mock.method(report, 'runReport', ran);
+	t.mock.method(file, 'runPrintForm', ran);
+	t.mock.method(file, 'runFile', ran);
 	const gated: string[] = [];
 	for (const key of operations()) {
 		const [resource, operation] = key.split('.');

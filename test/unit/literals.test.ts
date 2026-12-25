@@ -9,6 +9,7 @@ import {
 	guidLiteral,
 	literalFor,
 	normalizeDateTime,
+	periodTime,
 	numberLiteral,
 	periodArg,
 	stringLiteral,
@@ -248,5 +249,31 @@ test('literalFor refuses unknown types and values of the wrong kind', () => {
 	];
 	for (const [type, value] of wrong) {
 		assert.throws(() => literalFor(type, value), invalidInput, `${type} ${String(value)}`);
+	}
+});
+
+test('a bound of a period given as the first moment of a day means that day', () => {
+	const zone = 'Europe/Chisinau';
+	const at = (value: unknown) => periodTime(value, zone);
+	const luxon = (iso: string | null) => ({ toISO: () => iso });
+	assert.equal(at(luxon('2026-12-24T00:00:00.000+02:00')), '2026-12-24');
+	assert.equal(at(new Date('2026-07-01T00:00:00+03:00')), '2026-07-01');
+	assert.equal(at('2026-12-23T22:00:00Z'), '2026-12-24');
+	assert.equal(at(luxon('2026-12-24T00:00:01.000+02:00')), '2026-12-24T00:00:01');
+	// {{ $today }} of a workflow whose time zone is not that of 1C.
+	assert.equal(at(luxon('2026-12-24T00:00:00.000-05:00')), '2026-12-24');
+	assert.equal(at(luxon('2026-12-24T00:00:00.000Z')), '2026-12-24');
+	// Months from startOf to endOf fit together there too.
+	assert.equal(at(luxon('2026-10-31T23:59:59.999-04:00')), '2026-10-31T23:59:59');
+	assert.equal(at(luxon('2026-11-01T00:00:00.000-04:00')), '2026-11-01');
+	// {{ $now }} of a workflow that runs at midnight is a moment.
+	assert.equal(at(luxon('2026-12-24T00:00:00.412+02:00')), '2026-12-24T00:00:00');
+	assert.equal(at(new Date('2026-12-23T22:00:00.412Z')), '2026-12-24T00:00:00');
+	// Typed without a zone it is that very moment.
+	assert.equal(at('2026-12-24T00:00:00'), '2026-12-24T00:00:00');
+	assert.equal(at('2026-12-24'), '2026-12-24');
+	assert.equal(at(''), '');
+	for (const invalidDate of [luxon(null), new Date(NaN)]) {
+		assert.throws(() => at(invalidDate), invalidInput);
 	}
 });

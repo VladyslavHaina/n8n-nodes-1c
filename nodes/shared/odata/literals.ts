@@ -9,6 +9,7 @@ const MAX_ABS_NUMBER = 1e15;
 const MAX_SIGNIFICANT_DIGITS = 15;
 const GUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?)?$/;
+const ZONED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
 const NUMBER_PATTERN = /^-?\d+(?:\.\d+)?$/;
 const LONE_SURROGATE = /[\uD800-\uDFFF]/u;
 export const NUMERIC_TYPES = new Set([
@@ -45,6 +46,10 @@ export function assertCleanText(value: string, maxLength: number): void {
 export function stringLiteral(value: string, maxLength: number = MAX_LITERAL_LENGTH): string {
 	assertCleanText(value, maxLength);
 	return `'${value.replace(/'/g, "''")}'`;
+}
+
+export function isGuid(value: string): boolean {
+	return GUID_PATTERN.test(value.trim());
 }
 
 export function guidLiteral(value: string): string {
@@ -120,6 +125,46 @@ export function nowLocal(timeZone: string, now: Date = new Date()): string {
 	}).formatToParts(now);
 	const part = (type: string) => parts.find((p) => p.type === type)?.value;
 	return `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}:${part('second')}`;
+}
+
+/** What n8n hands over for a date, as text; any other value as it is. */
+function dateText(value: unknown): unknown {
+	const luxon = isLuxon(value);
+	// A date that n8n could not parse must not pass for an empty one.
+	if (value instanceof Date ? Number.isNaN(value.getTime()) : luxon && !value.toISO()) {
+		throw invalid(DATE_MESSAGE);
+	}
+	return value instanceof Date ? value.toISOString() : luxon ? value.toISO() : value;
+}
+
+/** A date and time with a zone, such as {{ $now }}, as 1C's local time; any other value as it is. */
+export function localTime(value: unknown, timeZone: string): unknown {
+	const text = dateText(value);
+	if (typeof text !== 'string' || !ZONED.test(text.trim())) return text;
+	const at = new Date(text.trim());
+	return Number.isNaN(at.getTime()) ? text : nowLocal(timeZone, at);
+}
+
+// The first and the last moment of a day, as {{ $today }} and Luxon's endOf('month') give them.
+const DAY_START = /^(\d{4}-\d{2}-\d{2})T00:00(?::00(?:\.0+)?)?(?:Z|[+-]\d{2}:?\d{2})$/;
+const DAY_END = /^(\d{4}-\d{2}-\d{2}T23:59:59)\.999(?:Z|[+-]\d{2}:?\d{2})$/;
+
+/**
+ * One bound of a period as 1C's local time. The first or last moment of a day is one in the zone of the workflow,
+ * which can differ from 1C's, and means that day. A first moment stays without a time, as a typed date, or a period
+ * that ends on {{ $today }} would leave today out.
+ */
+export function periodTime(value: unknown, timeZone: string): unknown {
+	const text = dateText(value);
+	const local = localTime(text, timeZone);
+	if (typeof text !== 'string' || typeof local !== 'string' || local === text) return local;
+	const own = DAY_START.exec(text.trim()) ?? DAY_END.exec(text.trim());
+	if (own) return own[1];
+	return new Date(text.trim()).getTime() % 1000 === 0 ? local.replace(/T00:00:00$/, '') : local;
+}
+
+function isLuxon(value: unknown): value is { toISO(): string | null } {
+	return typeof (value as { toISO?: unknown } | null)?.toISO === 'function';
 }
 
 export function periodArg(value: string, bound: 'start' | 'end' | 'balanceAt'): string {
