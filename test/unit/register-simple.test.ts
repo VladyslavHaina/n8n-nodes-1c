@@ -479,10 +479,13 @@ test(
 	async (t) => {
 		const { mock, run } = await setup(t, {
 			register: STOCK,
+			startPeriod: '2026-11-01',
+			endPeriod: '2026-11-30',
 			...eq('Номенклатура', IDS.samsung),
-			options: { fields: ['Номенклатура_Key', 'ВНаличииBalance'] },
+			options: { fields: ['Номенклатура_Key', 'Recorder', 'ВНаличииTurnover'] },
 		});
-		for (const row of await run('balance')) assert.equal(row.Номенклатура_Name, SAMSUNG);
+		for (const row of await run('turnovers')) assert.equal(row.Номенклатура_Name, SAMSUNG);
+		// 1C declares a recorder for the turnovers and gives none, so it has no name either.
 		assert.equal(option(dataRequests(mock)[0], '$select'), '*,Номенклатура____Presentation');
 	},
 );

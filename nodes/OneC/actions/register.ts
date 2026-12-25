@@ -519,12 +519,15 @@ function tableSelect(
 	// A name chosen as a field is read in any version, and for an AI agent too.
 	if (!names && !fields.some((field) => linkOfName(field, types) !== undefined)) return undefined;
 	// 1C groups totals by the fields it is asked for, so it gives them all, and only the names of links are chosen.
-	// With grouping it has only the chosen dimensions, and fails when asked for the names of the others.
+	// It fails when asked for the name of a link it does not give: the recorder, or a dimension that is not grouped by.
 	const chosen = new Set(
 		[...fields, ...dimensions].map((field) => field.replace(/_(?:Key|Type|Name)$/, '')),
 	);
 	const links = linksOf(types).filter(
-		(link) => chosen.has(link) && (dimensions.length === 0 || dimensions.includes(link)),
+		(link) =>
+			chosen.has(link) &&
+			!OWN_FIELDS.has(link) &&
+			(dimensions.length === 0 || dimensions.includes(link)),
 	);
 	if (chosen.size === 0) return `*,${ALL_NAMES}`;
 	return links.length > 0 ? ['*', ...links.map(nameField)].join(',') : undefined;
