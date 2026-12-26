@@ -96,11 +96,11 @@ export function likePattern(
 	);
 }
 
-export function searchFilter(
+/** A pattern of 1C's like for each word that must be found. */
+export function searchPatterns(
 	text: string,
-	fields: string[],
 	opts: { ignoreDiacritics: boolean; toolMode: boolean },
-): string {
+): string[] {
 	const words = cleanSearchText(text, opts.toolMode)
 		.split(' ')
 		.filter((word) => word.length >= MIN_SEARCH_LENGTH)
@@ -108,14 +108,23 @@ export function searchFilter(
 	if (words.length === 0) {
 		throw invalid(`Enter at least one word of ${MIN_SEARCH_LENGTH} or more characters to search.`);
 	}
+	return words.map((word) => patternFor(word, 'contains', opts.ignoreDiacritics));
+}
+
+export function searchFilter(
+	text: string,
+	fields: string[],
+	opts: { ignoreDiacritics: boolean; toolMode: boolean },
+): string {
+	const patterns = searchPatterns(text, opts);
 	if (!Array.isArray(fields) || fields.length === 0 || fields.length > MAX_OR_VALUES) {
 		throw invalid(`Choose 1 to ${MAX_OR_VALUES} search fields.`);
 	}
 	for (const field of fields) assertName(field);
 	const maxLength = opts.toolMode ? TOOL_MAX_LITERAL_LENGTH : MAX_LITERAL_LENGTH;
-	return words
-		.map((word) => {
-			const literal = stringLiteral(patternFor(word, 'contains', opts.ignoreDiacritics), maxLength);
+	return patterns
+		.map((pattern) => {
+			const literal = stringLiteral(pattern, maxLength);
 			return `(${fields.map((field) => `like(${field}, ${literal})`).join(' or ')})`;
 		})
 		.join(' and ');
@@ -166,5 +175,6 @@ export function functionCall(
 			message: `The virtual-table call is too long for one URL segment. ${PATH_STYLE_HINT}`,
 		});
 	}
-	return { path: `${base}(${encodeURIComponent(list)})`, query: [] };
+	// The slash of a path such as Номенклатура/Code: Apache answers %2F with 404.
+	return { path: `${base}(${encodeURIComponent(list).replace(/%2F/g, '/')})`, query: [] };
 }
