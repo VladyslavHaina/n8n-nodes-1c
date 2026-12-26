@@ -659,7 +659,7 @@ async function createOnce(
 }
 
 /** Posts a document this run has just saved. A failure must say that the document stays in 1C, unposted. */
-export async function postSaved(ctx: ActionContext, t: Target, key: string): Promise<IDataObject> {
+async function postSaved(ctx: ActionContext, t: Target, key: string): Promise<IDataObject> {
 	const posted = await setPosted(ctx, t, key, true).catch(async (error: unknown) => {
 		// 1C may have posted it and only the answer was lost.
 		const path = keyPath(t.set, key);

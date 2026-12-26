@@ -9,6 +9,8 @@ import { oneCV2, oneCV3 } from '../helpers/one-c.cjs';
 import { CREDIT_DAYS, EMAIL } from '../mock/extension-describe.cjs';
 import type { ExtensionLog, ExtensionSettings, MockExtension } from '../mock/extension-server.cjs';
 import { COMMAND, SCAN_ID, startMockExtension } from '../mock/extension-server.cjs';
+import { edmx } from '../mock/odata-edmx.cjs';
+import { MODEL } from '../mock/odata-model.cjs';
 import { IDS, TRADE_BASE } from '../mock/odata-server.cjs';
 
 const T = { timeout: 60_000 };
@@ -376,7 +378,6 @@ test('Describe lists objects and reports, and gives one with its forms and views
 	);
 
 	// Without the extension $metadata alone answers, and without a web server the extension alone.
-	mock.set({ service: 'missing' });
 	const poor = await start(t, { service: 'missing' });
 	const names = (await run(poor, system('describe'))).map(({ name }) => name);
 	assert.ok(names.includes(ORDERS) && !names.includes(INVOICES));
@@ -416,7 +417,6 @@ test(
 		assert.equal(mock.odata.log.length, 0);
 		const wrong = { resource: 'file', operation: 'download', file: 'act.txt' };
 		assert.match((await failure(mock, wrong)).message, /^File must be the value "file"/);
-		mock.set({ version: '1.1.0' });
 		const older = await start(t, { version: '1.1.0' });
 		assert.match(
 			(await failure(older, list)).message,
@@ -424,6 +424,9 @@ test(
 		);
 		const byKey = { ...list, record: pick(IDS.orderPosted) };
 		assert.equal((await run(older, byKey)).length, 1);
+		// Whoever has just updated the extension need not wait.
+		older.set({ version: '1.2.0' });
+		assert.equal((await run(older, list)).length, 1);
 	},
 );
 
@@ -662,6 +665,53 @@ test('All Rows are limited by the period, and account codes stand on either side
 	assert.equal(query.AccountCondition, `(Account_Key eq guid'${IDS.accounts['216']}')`);
 	assert.equal(query.Condition, '(СуммаBalance gt 0)');
 });
+
+test(
+	'Entries are sorted by $orderby, newest first, and limited by period and account',
+	T,
+	async (t) => {
+		const mock = await start(t);
+		const ACCOUNTS = 'AccountingRegister_Хозрасчетный';
+		const entries = {
+			name: 'RecordsWithExtDimensions',
+			binding: ACCOUNTS,
+			returnType: `${ACCOUNTS}_RecordType`,
+			params: ['Condition', 'EndPeriod', 'Order', 'StartPeriod', 'Top'].map((name) => ({
+				name,
+				type: 'Edm.String',
+			})),
+			sideEffecting: false,
+		};
+		const model = { ...MODEL, functions: [...MODEL.functions, entries] };
+		mock.odata.set({ failNext: { status: 200, body: edmx(model) } });
+		const [about] = await run(mock, system('describe', { object: ACCOUNTS }));
+		assert.ok((about.views as string[]).includes('entries'));
+		const ask = async (more: IDataObject) => {
+			const value = [{ Сумма: 5, Содержание: '', Recorder: 'x', Recorder_Type: 'y' }];
+			mock.odata.set({ failNext: { status: 200, body: { value } } });
+			const rows = await run(mock, register('getRows', ACCOUNTS, { view: 'entries', ...more }));
+			assert.deepEqual(rows, [{ Сумма: 5, Recorder: 'x' }]);
+			assert.match(mock.odata.log.slice(-1)[0].path, /RecordsWithExtDimensions$/);
+			return asked(mock);
+		};
+		const plain = await ask({ limit: 3 });
+		assert.equal(plain.$orderby, 'Period desc,Recorder asc,LineNumber asc');
+		assert.deepEqual([plain.$top, plain.StartPeriod, plain.Top], ['4', undefined, undefined]);
+		const own = await ask({
+			period: 'custom',
+			start: '2026-12-01',
+			options: { accountCodes: '216' },
+			...filters(['Сумма', 'gt', 1]),
+			...sort('AccountDr.Code', 'asc'),
+		});
+		assert.equal(own.$orderby, 'AccountDr/Code asc');
+		assert.equal(own.StartPeriod, "datetime'2026-12-01T00:00:00'");
+		assert.equal(
+			own.Condition,
+			"((Сумма gt 1)) and ((startswith(AccountDr/Code, '216') or startswith(AccountCr/Code, '216')))",
+		);
+	},
+);
 
 // ---- Create ----
 
