@@ -7,6 +7,7 @@ import {
 	TOOL_MAX_LITERAL_LENGTH,
 } from '../constants';
 import { objectInfo } from '../describe';
+import { words } from '../toolMode';
 import type { ActionContext, ODataModel } from '../types';
 import { uuidFromKey } from '../uuid';
 import { invalid, isRow, OneCError, oneCError, parseJson } from './errors';
@@ -165,8 +166,11 @@ export async function linkKey(
 	if (target !== undefined && set !== target) throw wrongKind(label, set, [target]);
 	if (key !== undefined) return key;
 	if (set === undefined) {
+		const publish = isForm(ctx)
+			? PUBLISH_LINKED
+			: 'Ask your 1C partner to add them to the standard OData interface content.';
 		throw invalid(
-			`${label}: give the key (Ref_Key) of the record, a GUID. The records it links to are not published for OData, so they cannot be found by name. ${PUBLISH_LINKED}`,
+			`${label}: give the key (Ref_Key) of the record, a GUID. The records it links to are not published for OData, so they cannot be found by name. ${publish}`,
 		);
 	}
 	// A folder can only be a parent, and only a folder can be one.
@@ -562,6 +566,19 @@ async function belongsToAnother(
 	);
 }
 
+// The numbers that a firm knows a record by outside 1C.
+const KNOWN_BY =
+	/ (?:артикул|article|articol|sku|фискальн|fiscal|idno|idnp|(?:инн|tin|ean)(?= |$))/;
+
+function fieldExample(fields: Map<string, string>, searched: string[], text: string): string {
+	const known = [...fields.keys()].find(
+		(name) =>
+			fields.get(name) === 'Edm.String' && !searched.includes(name) && KNOWN_BY.test(words(name)),
+	);
+	const name = known !== undefined && /\d/.test(text) ? known : 'Field name';
+	return JSON.stringify({ [name]: text.slice(0, 60) });
+}
+
 async function notOne(
 	ctx: ActionContext,
 	model: ODataModel,
@@ -613,13 +630,15 @@ async function notOne(
 		);
 	}
 	const by = fields.has('Number') ? 'number' : 'name or code';
+	const { search } = await objectInfo(ctx.client, model, sets[0]);
+	const example = fieldExample(fields, search, String(value).trim());
 	const close =
 		sets.length > 1
 			? []
 			: await closest(ctx, sets[0], fields, how.folder, String(value)).catch(() => []);
 	const near = close.length > 0 ? ` Close to it: ${close.map(named).join('; ')}.` : '';
 	return invalid(
-		`${label}: 1C has no record in ${where} for ${shown} by ${by}. Create it first, or give its key.${near}`,
+		`${label}: 1C has no record in ${where} for ${shown} by ${by}. Create it first, give its key, or say which field has this value, such as ${example}.${near}`,
 	);
 }
 

@@ -34,7 +34,7 @@ async function start(t: TestContext, options: MockODataOptions = {}): Promise<Mo
 	return mock;
 }
 
-type Setup = ActionContextOptions & { version?: 1 | 2 };
+type Setup = ActionContextOptions & { version?: 1 | 2 | 3 };
 
 function context(mock: MockOData, { version = 2, ...opts }: Setup) {
 	const oneCODataApi = {
@@ -201,7 +201,7 @@ test('a link to nothing says where and what, and nothing is written', T, async (
 		create(mock, { Контрагент: 'Ștefan și Fiii SRL' }),
 		fails(
 			'INVALID_INPUT',
-			/^Data field Контрагент: 1C has no record in Catalog_Контрагенты for "Ștefan și Fiii SRL" by name or code\. Create it first, or give its key\. Close to it: Ştefan şi Fiii SRL, code \d+ \([0-9a-f-]{36}\)\.$/,
+			/^Data field Контрагент: 1C has no record in Catalog_Контрагенты for "Ștefan și Fiii SRL" by name or code\. Create it first, give its key, or say which field has this value, such as \{"Field name":"Ștefan și Fiii SRL"\}\. Close to it: Ştefan şi Fiii SRL, code \d+ \([0-9a-f-]{36}\)\.$/,
 		),
 	);
 	const rows = [{ Номенклатура: 'Tricou din bumbac' }, { Номенклатура: { Артикул: 'НЕТ-1' } }];
@@ -269,7 +269,9 @@ test('only a folder can be a Parent, and a folder cannot be anything else', T, a
 test('a record marked for deletion is not found by its name, and its twin is', T, async (t) => {
 	const mock = await start(t);
 	const data = { Товары: [{ Номенклатура: 'Чайник электрический Tefal', Количество: 1 }] };
-	await assert.rejects(create(mock, data), fails('INVALID_INPUT', /1C has no record in/));
+	const only =
+		/^Data field Товары\.Номенклатура: the only match in Catalog_Номенклатура for "Чайник электрический Tefal" is marked for deletion: Чайник электрический Tefal, code 000000019, marked for deletion \([0-9a-f-]{36}\)\. Clear the mark, or give another record\.$/;
+	await assert.rejects(create(mock, data), fails('INVALID_INPUT', only));
 	const { Ref_Key: twin } = mock.addRow(ITEMS, { Description: 'Чайник электрический Tefal' });
 	const order = await create(mock, data);
 	assert.equal((order.Товары as IDataObject[])[0].Номенклатура_Key, twin);
@@ -430,8 +432,14 @@ test('a link whose object is not published takes only a key', T, async (t) => {
 		runRecord({ ...ctx, model: async () => model }, 'create'),
 		fails(
 			'INVALID_INPUT',
-			/^Data field Склад: give the key \(Ref_Key\) of the record, a GUID\. .* not published .* Publish them with Publish Objects\.$/,
+			/^Data field Склад: give the key \(Ref_Key\) of the record, a GUID\. .* not published .* Ask your 1C partner to add them to the standard OData interface content\.$/,
 		),
+	);
+	// Publish Objects is an operation of version 3.
+	const form = context(mock, { version: 3 }).ctx;
+	await assert.rejects(
+		linkKey(form, model, ORDERS, 'Склад', 'Magazinul Bălți', 'Склад'),
+		fails('INVALID_INPUT', /cannot be found by name\. Publish them with Publish Objects\.$/),
 	);
 	assert.equal(lookups(mock).length + writes(mock).length, 0);
 	const key = await linkKey(ctx, model, ORDERS, 'Склад', IDS.warehouseBalti, 'Склад');
@@ -558,8 +566,8 @@ test('a failed lookup is not remembered for the next item', T, async (t) => {
 	const { Ref_Key: key } = mock.addRow(CLIENTS, { Description: 'Client nou SRL' });
 	const [order] = await runRecord({ ...ctx, itemIndex: 1 }, 'create');
 	assert.equal(order.json.Контрагент_Key, key);
-	// One for the name and two for what comes close to it, then again one for the name.
-	assert.equal(lookups(mock).length, 4);
+	// One for the name, one for it on a marked record and two for what comes close, then again one for the name.
+	assert.equal(lookups(mock).length, 5);
 });
 
 type Answer = { status: number; body?: unknown } | Error;
@@ -658,7 +666,7 @@ test('one item with a bad link does not stop the others, and says why', T, async
 	assert.deepEqual(rest, []);
 	assert.deepEqual(unknown.json, {
 		error:
-			'Data field Контрагент: 1C has no record in Catalog_Контрагенты for "Client necunoscut" by name or code. Create it first, or give its key.',
+			'Data field Контрагент: 1C has no record in Catalog_Контрагенты for "Client necunoscut" by name or code. Create it first, give its key, or say which field has this value, such as {"Field name":"Client necunoscut"}.',
 	});
 	assert.match(String(two.json.error), /more than one record in Catalog_Контрагенты matches/);
 	assert.deepEqual([order.json.Контрагент_Key, order.pairedItem], [IDS.alfaTrade, { item: 2 }]);
@@ -786,10 +794,13 @@ test('a record that is not clear says which ones come close', T, async (t) => {
 			2,
 			/^Record: 1C has no record in Document_ЗаказКлиента for 2 by number\. .* Close to it: ЗК00-000002, 2026-11-21 \(00000902-/,
 		],
-		[ITEMS, 'Чайник электрический Tefal', /Close to it: Чайник .*, marked for deletion \(/],
+		[ITEMS, 'Чайник Tefal', /Close to it: Чайник .*, marked for deletion \(/],
+		// The number that a firm knows it by, where neither 1C nor the node looks for it.
+		[ITEMS, 'KI700830', /say which field has this value, such as \{"Артикул":"KI700830"\}\.$/],
+		[ORDERS, 'KI700830', /by number\. .*, such as \{"Field name":"KI700830"\}\.$/],
 		// All the words are better than any of them.
 		[ITEMS, 'Смартфон A15', /Close to it: Смартфон Samsung Galaxy A15, code \d+ \([^;]*\)\.$/],
-		[CLIENTS, 'Zzzz', /give its key\.$/],
+		[CLIENTS, 'Zzzz', /\{"Field name":"Zzzz"\}\.$/],
 		[
 			ORDERS,
 			{ Контрагент: 'Nimeni' },
