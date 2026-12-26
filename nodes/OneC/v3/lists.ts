@@ -12,27 +12,26 @@ import { describeList, labelOf, objectInfo, titleOf } from '../../shared/describ
 import { extensionRequest, requireExtension } from '../../shared/extension';
 import type { AccountPlan, Choice, PricePlan, StockPlan } from '../../shared/finder';
 import { findProducts, recordOptions } from '../../shared/finder';
-import { isRow, toNodeError } from '../../shared/odata/errors';
+import { isRow } from '../../shared/odata/errors';
 import { isGuid, NUMERIC_TYPES } from '../../shared/odata/literals';
 import {
 	entityTypeOf,
 	findFunction,
 	functionFields,
 	getModel,
-	isRecordTypeSet,
-	isTabularSection,
 	OBJECT_KINDS,
+	objectSets,
 	READABLE_KINDS,
 	setKind,
 	TABLES,
-	withFreshNames,
 } from '../../shared/odata/metadata';
 import { fetchRows } from '../../shared/odata/paging';
+import { NO_CHOICE } from '../../shared/odata/path';
 import { entityPath, searchFilter } from '../../shared/odata/url';
 import type { ClientContext, ODataModel } from '../../shared/types';
 import { isWritableField } from '../actions/record';
 import { isWritable, totalsDimensions } from '../actions/register';
-import { fromExtension, readCredentials } from '../loadOptions';
+import { askOneC, fromExtension } from '../loadOptions';
 import { ALL_COMPANIES, ALL_WAREHOUSES, isPlace, planOf, storedSettings } from './product';
 import { automaticView, TOTALS } from './registers';
 
@@ -55,18 +54,6 @@ function current(fn: ILoadOptionsFunctions, name: string): string {
 	const given = fn.getCurrentNodeParameter(name) as unknown;
 	const value = isRow(given) ? given.value : given;
 	return typeof value === 'string' && !value.startsWith('=') ? value : '';
-}
-
-async function load<T>(
-	fn: ILoadOptionsFunctions,
-	work: (client: ClientContext) => Promise<T>,
-): Promise<T> {
-	try {
-		const client: ClientContext = { fn, creds: await readCredentials(fn), toolMode: false };
-		return await withFreshNames(client, async () => await work(client));
-	} catch (error) {
-		throw toNodeError(fn, error, 0, true);
-	}
 }
 
 interface Base {
@@ -93,9 +80,7 @@ async function publishedBase(client: ClientContext) {
 
 /** The objects that OData shows; with `all`, also those that only the extension reaches. */
 function setsOf({ model, listed }: Base, all = false): string[] {
-	const published = [...(model?.entitySets.keys() ?? [])].filter(
-		(set) => !isRecordTypeSet(set) && !(model && isTabularSection(model, set)),
-	);
+	const published = model ? objectSets(model) : [];
 	const others = all || model === undefined ? [...(listed?.keys() ?? [])] : [];
 	return [...new Set([...published, ...others])].filter(
 		(set) => setKind(set) !== 'unknown' && !OURS.test(set),
@@ -163,7 +148,7 @@ async function recordsOf(
 ): Promise<INodeListSearchResult> {
 	const set = current(fn, parameter);
 	if (set === '') return { results: [] };
-	return await load(fn, async (client) => {
+	return await askOneC(fn, async (client) => {
 		const info = await objectInfo(client, await getModel(client), set);
 		const has = (name: string) => info.fields.some(({ field }) => field === name);
 		const shown = ['Number', 'Date', 'Description', 'Code', 'DeletionMark'].filter(has);
@@ -199,8 +184,6 @@ const isLink = ({ field, type, mixed }: FieldInfo) =>
 	mixed || (type === 'Edm.Guid' && field.endsWith('_Key') && field !== 'Ref_Key');
 const isText = ({ type, mixed, values }: FieldInfo) => type === 'Edm.String' && !mixed && !values;
 
-// Nobody chooses by these.
-const NO_CHOICE = new Set(['Ref_Key', 'DataVersion', 'Predefined', 'PredefinedDataName']);
 // The extension does not describe them, and people do ask for them.
 const USUAL = new Set(['Posted', 'DeletionMark', 'IsFolder']);
 const isLast = ({ name, field, off }: FieldInfo) => (off && !USUAL.has(field)) || OLD.test(name);
@@ -323,10 +306,12 @@ async function registerList(
 	filter?: string,
 	token?: string,
 ): Promise<INodeListSearchResult> {
-	return await load(fn, async (client) => {
+	return await askOneC(fn, async (client) => {
 		const base = await publishedBase(client);
 		const { model } = base;
-		const sets = setsOf(base).filter((set) => READABLE_KINDS.has(setKind(set)) && keep(base, model, set));
+		const sets = setsOf(base).filter(
+			(set) => READABLE_KINDS.has(setKind(set)) && keep(base, model, set),
+		);
 		return pageOf(objectEntries(base, sets), filter, token);
 	});
 }
@@ -343,7 +328,7 @@ const searchObjects: Search = async function (filter, token) {
 	const operation = current(this, 'operation');
 	const byExtension = operation === 'print' || current(this, 'resource') === 'file';
 	const creates = operation === 'create' || operation === 'createOrUpdate';
-	return await load(this, async (client) => {
+	return await askOneC(this, async (client) => {
 		const base = await baseOf(client);
 		const { listed } = base;
 		const sets = setsOf(base, byExtension && listed !== undefined).filter(
@@ -357,7 +342,7 @@ const searchObjects: Search = async function (filter, token) {
 const searchSources: Search = async function (filter, token) {
 	const set = current(this, 'object');
 	if (set === '') return { results: [] };
-	return await load(this, async (client) => {
+	return await askOneC(this, async (client) => {
 		const base = await publishedBase(client);
 		const info = await objectInfo(client, base.model, set);
 		const { basedOn } = await described(client, info.described ? info : undefined);
@@ -370,7 +355,7 @@ const searchFields: Search = async function (filter, token) {
 	if (set === '') return { results: [] };
 	// Only a sort rule has a direction. Records cannot be sorted by the rows of their tables.
 	const sorts = this.getCurrentNodeParameter('&direction') !== undefined;
-	return await load(this, async (client) => {
+	return await askOneC(this, async (client) => {
 		const model = await getModel(client);
 		const { fields, tables } = await objectInfo(client, model, set);
 		// 1C publishes no rows of its own tables, such as the kinds of analytics of an account.
@@ -384,7 +369,7 @@ const searchRegisterFields: Search = async function (filter, token) {
 	const register = current(this, 'register');
 	if (register === '') return { results: [] };
 	const sorts = this.getCurrentNodeParameter('&direction') !== undefined;
-	return await load(this, async (client) => {
+	return await askOneC(this, async (client) => {
 		const model = await getModel(client);
 		const view = viewOf(this, model, register);
 		const fields = await viewFields(client, model, register, view);
@@ -406,7 +391,7 @@ const reportEntries = (rows: unknown, before = ''): Ranked[] =>
 	});
 
 const searchReports: Search = async function (filter, token) {
-	return await load(this, async (client) => {
+	return await askOneC(this, async (client) => {
 		const { reports } = await extensionRequest(client, 'GET', 'reports');
 		return pageOf(reportEntries(reports), filter, token);
 	});
@@ -415,7 +400,7 @@ const searchReports: Search = async function (filter, token) {
 const searchReportFields: Search = async function (filter, token) {
 	const report = current(this, 'report');
 	if (report === '') return { results: [] };
-	return await load(this, async (client) => {
+	return await askOneC(this, async (client) => {
 		const query: Array<[string, string]> = [['name', report]];
 		const { filterFields, parameters } = await extensionRequest(client, 'GET', 'report', { query });
 		const fields = reportEntries(filterFields);
@@ -426,7 +411,7 @@ const searchReportFields: Search = async function (filter, token) {
 };
 
 const searchDescribable: Search = async function (filter, token) {
-	return await load(this, async (client) => {
+	return await askOneC(this, async (client) => {
 		const base = await baseOf(client);
 		// Without the extension there are no reports to describe.
 		const answer = await extensionRequest(client, 'GET', 'reports').catch(() => undefined);
@@ -469,7 +454,7 @@ async function fromObject(
 ): Promise<INodePropertyOptions[]> {
 	const set = current(fn, 'object');
 	if (set === '') return [];
-	return await load(fn, async (client) =>
+	return await askOneC(fn, async (client) =>
 		sorted(entries(await objectInfo(client, await getModel(client), set))),
 	);
 }
@@ -480,7 +465,7 @@ async function fromRegister(
 ): Promise<INodePropertyOptions[]> {
 	const register = current(fn, 'register');
 	if (register === '') return [];
-	return await load(fn, async (client) => {
+	return await askOneC(fn, async (client) => {
 		const model = await getModel(client);
 		const view = viewOf(fn, model, register);
 		return sorted(entries(model, register, await viewFields(client, model, register, view)));
@@ -523,7 +508,7 @@ function storedPlans(fn: ILoadOptionsFunctions, model: ODataModel) {
 
 const getObjects: Options = async function () {
 	const byExtension = current(this, 'operation') === 'runCommand';
-	return await load(this, async (client) => {
+	return await askOneC(this, async (client) => {
 		const base = await baseOf(client);
 		const sets = setsOf(base, byExtension).filter((set) => OBJECT_KINDS.has(setKind(set)));
 		return sorted(objectEntries(base, sets));
@@ -531,7 +516,7 @@ const getObjects: Options = async function () {
 };
 
 const getProductFields: Options = async function () {
-	return await load(this, async (client) => {
+	return await askOneC(this, async (client) => {
 		const model = await getModel(client);
 		const { stock, prices } = storedPlans(this, model);
 		const items = stock?.items ?? prices?.items ?? (await findProducts(client, model)).items;
@@ -541,7 +526,7 @@ const getProductFields: Options = async function () {
 };
 
 const getWarehouses: Options = async function () {
-	const warehouses = load(this, async (client) => {
+	const warehouses = askOneC(this, async (client) => {
 		const model = await getModel(client);
 		const stock = storedPlans(this, model).stock ?? (await findProducts(client, model)).stock.taken;
 		const set = stock?.kind === 'register' ? stock.warehouses : undefined;
@@ -553,7 +538,7 @@ const getWarehouses: Options = async function () {
 const getRegisterTables: Options = async function () {
 	const register = current(this, 'register');
 	if (register === '') return [];
-	return await load(this, async (client) => {
+	return await askOneC(this, async (client) => {
 		const model = await getModel(client);
 		entityTypeOf(model, register);
 		const automatic = automaticView(model, register);
@@ -567,7 +552,7 @@ const getRegisterTables: Options = async function () {
 };
 
 const getUnpublished: Options = async function () {
-	return await load(this, async (client) => {
+	return await askOneC(this, async (client) => {
 		const base = await baseOf(client);
 		await described(client, base.listed);
 		const hidden = setsOf(base, true).filter((set) => !base.model?.entitySets.has(set));
@@ -601,7 +586,7 @@ export const loadOptions = {
 		return await fromExtension(this, 'printforms', 'printForms', [['type', type]]);
 	} as Options,
 	getLanguages: async function () {
-		const languages = load(this, async (client) => {
+		const languages = askOneC(this, async (client) => {
 			const query: Array<[string, string]> = [['type', current(this, 'object')]];
 			const answer = await extensionRequest(client, 'GET', 'printforms', { query });
 			return (answer.languages as Array<{ code: string; title: string }>).map(
@@ -658,7 +643,7 @@ async function mapped(
 	fn: ILoadOptionsFunctions,
 	work: (client: ClientContext, model: ODataModel) => Promise<ResourceMapperFields>,
 ): Promise<ResourceMapperFields> {
-	return await load(fn, async (client) => await work(client, await getModel(client))).catch(
+	return await askOneC(fn, async (client) => await work(client, await getModel(client))).catch(
 		(error: Error) => ({
 			fields: [],
 			emptyFieldsNotice: `${error.message.replace(/\.?$/, '.')} Close this window and open the node again.`,
@@ -743,9 +728,7 @@ const getRecordColumns: Mapping = async function () {
 		const process = kind === 'task' || kind === 'businessProcess';
 		const header = info.fields.filter(
 			({ name, field: own }) =>
-				isWritableField(kind, own) &&
-				own !== 'IsFolder' &&
-				!(process && SET_BY_PROCESS.has(name)),
+				isWritableField(kind, own) && own !== 'IsFolder' && !(process && SET_BY_PROCESS.has(name)),
 		);
 		const shown = opened(header, isOpen ? FORM_FIELDS : 0);
 		const ofHeader = header.map((one) => ({

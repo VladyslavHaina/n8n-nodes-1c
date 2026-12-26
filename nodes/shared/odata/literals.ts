@@ -167,17 +167,22 @@ function isLuxon(value: unknown): value is { toISO(): string | null } {
 	return typeof (value as { toISO?: unknown } | null)?.toISO === 'function';
 }
 
-export function periodArg(value: string, bound: 'start' | 'end' | 'balanceAt'): string {
+/** One bound of a period as 1C writes it: a day without a time starts or ends it. */
+export function periodMoment(value: string, bound: 'start' | 'end' | 'balanceAt'): string {
 	const { year, month, day, time } = parseDate(value);
-	if (time !== undefined) return `datetime'${formatDate(year, month, day, time)}'`;
-	if (bound === 'start') return `datetime'${formatDate(year, month, day, '00:00:00')}'`;
-	if (bound === 'end') return `datetime'${formatDate(year, month, day, '23:59:59')}'`;
+	if (time !== undefined) return formatDate(year, month, day, time);
+	if (bound === 'start') return formatDate(year, month, day, '00:00:00');
+	if (bound === 'end') return formatDate(year, month, day, '23:59:59');
 	// A balance at a moment excludes movements at that moment, so a day ends at the next midnight.
 	if (day < daysInMonth(year, month)) {
-		return dateTimeLiteral(formatDate(year, month, day + 1, '00:00:00'));
+		return normalizeDateTime(formatDate(year, month, day + 1, '00:00:00'));
 	}
-	if (month < 12) return dateTimeLiteral(formatDate(year, month + 1, 1, '00:00:00'));
-	return dateTimeLiteral(formatDate(year + 1, 1, 1, '00:00:00'));
+	if (month < 12) return normalizeDateTime(formatDate(year, month + 1, 1, '00:00:00'));
+	return normalizeDateTime(formatDate(year + 1, 1, 1, '00:00:00'));
+}
+
+export function periodArg(value: string, bound: 'start' | 'end' | 'balanceAt'): string {
+	return `datetime'${periodMoment(value, bound)}'`;
 }
 
 function plainDecimal(n: number): string {

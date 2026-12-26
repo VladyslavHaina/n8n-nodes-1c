@@ -2,11 +2,13 @@ import type { IExecuteFunctions, INodeExecutionData } from 'n8n-workflow';
 import type { AddedField, ObjectInfo } from '../../shared/describe';
 import { invalid, isRow, parseJson } from '../../shared/odata/errors';
 import { fromLink } from '../../shared/odata/links';
-import { isGuid, nowLocal, periodArg, periodTime } from '../../shared/odata/literals';
+import { isGuid, nowLocal, periodMoment, periodTime } from '../../shared/odata/literals';
 import { NAME_SUFFIX } from '../../shared/odata/names';
 import type { ActionContext, ActionRunner } from '../../shared/types';
 import type { Row } from '../actions/common';
 import { readRows, textOf } from '../actions/common';
+
+export type Operation = (ctx: ActionContext) => Promise<INodeExecutionData[]>;
 
 /** A field of the form: Options first, then the form itself. Unwraps n8n's picker. */
 export function field(ctx: ActionContext, name: string, fallback: unknown = ''): unknown {
@@ -25,7 +27,7 @@ export function periodOf(ctx: ActionContext): { start?: string; end?: string } {
 	if (period === '') return {};
 	const bound = (name: 'start' | 'end', value: unknown) => {
 		const text = textOf(periodTime(value, ctx.timeZone));
-		return text === '' ? {} : { [name]: periodArg(text, name).slice("datetime'".length, -1) };
+		return text === '' ? {} : { [name]: periodMoment(text, name) };
 	};
 	if (period === 'custom') {
 		const given: { start?: string; end?: string } = {

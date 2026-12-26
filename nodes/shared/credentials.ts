@@ -21,8 +21,7 @@ export function isPrivateHost(host: string): boolean {
 }
 
 // What a proxy adds to a request.
-const OF_A_PROXY =
-	/^(?:(?:x-)?forwarded|via$|(?:x-real|x-client|true-client|cf-connecting)-ip$)/;
+const OF_A_PROXY = /^(?:(?:x-)?forwarded|via$|(?:x-real|x-client|true-client|cf-connecting)-ip$)/;
 
 /**
  * Plain http is safe only straight from the own network: behind a proxy nobody can be sure who called. One that adds no
@@ -38,7 +37,7 @@ export function isPrivateCaller(ip: string, headers: { host?: string }): boolean
 	);
 }
 
-export function isTimeZone(name: string): boolean {
+function isTimeZone(name: string): boolean {
 	try {
 		new Intl.DateTimeFormat('en-US', { timeZone: name });
 		return true;

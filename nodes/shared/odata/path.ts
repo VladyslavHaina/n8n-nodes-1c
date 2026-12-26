@@ -4,7 +4,7 @@ import type { ActionContext, FilterOperator, FilterRow, ODataModel } from '../ty
 import { invalid, isRow, oneCError } from './errors';
 import { linkedRecord, linkKey, PUBLISH_LINKED, recordKey } from './links';
 import { EMPTY_DATE, EMPTY_GUID, NUMERIC_TYPES } from './literals';
-import { entityTypeOf, navigationTargetSet, OBJECT_KINDS, setKind } from './metadata';
+import { fieldTypes, navigationTargetSet, OBJECT_KINDS, setKind } from './metadata';
 import { assertName } from './url';
 
 type Row = Record<string, unknown>;
@@ -25,12 +25,9 @@ export interface FieldPath {
 	table?: string;
 }
 
-const NO_CHOICE = new Set(['Ref_Key', 'DataVersion', 'Predefined', 'PredefinedDataName']);
+/** Nobody chooses by these. */
+export const NO_CHOICE = new Set(['Ref_Key', 'DataVersion', 'Predefined', 'PredefinedDataName']);
 const MAX_NAMES = 30;
-
-function fieldsOf(model: ODataModel, set: string): Map<string, string> {
-	return new Map(entityTypeOf(model, set).properties.map(({ name, type }) => [name, type]));
-}
 
 function namesIn(fields: Map<string, string>): string {
 	return [...fields.keys()]
@@ -79,7 +76,7 @@ export async function fieldPath(
 				throw invalid(`${label}: only the tables of ${set} itself can be used, not ${step}.`);
 			table = step;
 			at = `${set}_${step}`;
-			fields = fieldsOf(model, at);
+			fields = fieldTypes(model, at);
 			continue;
 		}
 		const link = step.replace(/_Key$/, '');
@@ -137,7 +134,7 @@ export async function fieldPath(
 					: `${label}: ${link} of ${at} is not a link, so no field can follow it.`,
 			});
 		}
-		fields = fieldsOf(model, at);
+		fields = fieldTypes(model, at);
 	}
 }
 

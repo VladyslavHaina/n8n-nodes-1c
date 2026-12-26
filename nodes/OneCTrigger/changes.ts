@@ -15,11 +15,12 @@ import {
 import { guidLiteral, nowLocal } from '../shared/odata/literals';
 import type { ODataModel } from '../shared/odata/metadata';
 import {
-	entityTypeOf,
+	fieldTypes,
 	isTabularSection,
 	OBJECT_KINDS,
 	setKind,
 	tabularSections,
+	typesOf,
 } from '../shared/odata/metadata';
 import { ALL_NAMES, withNameFields, withNames } from '../shared/odata/names';
 import { fetchRows } from '../shared/odata/paging';
@@ -129,10 +130,8 @@ export async function readRows(
 ): Promise<IDataObject[]> {
 	const whole = fields.length === 0;
 	const tables = tabularSections(model, set).filter(({ name }) => whole || fields.includes(name));
-	const rowTypes = new Map(
-		tables.map((table) => [table.name, new Map(table.fields.map((f) => [f.name, f.type]))]),
-	);
-	const types = new Map(entityTypeOf(model, set).properties.map((p) => [p.name, p.type]));
+	const rowTypes = new Map(tables.map((table) => [table.name, typesOf(table.fields)]));
+	const types = fieldTypes(model, set);
 	const read = async (select: string[]) =>
 		await fetchRows(client, entityPath(set), [...query, ['$select', select.join(',')]], max);
 	const own = fields.filter((field) => !rowTypes.has(field));
@@ -168,8 +167,7 @@ async function sample(
 	event: string,
 	allowedOnly = false,
 ) {
-	const fields = entityTypeOf(model, set).properties.map((p) => p.name);
-	const order = fields.includes('Date') ? 'Date desc,Ref_Key asc' : 'Ref_Key asc';
+	const order = fieldTypes(model, set).has('Date') ? 'Date desc,Ref_Key asc' : 'Ref_Key asc';
 	const query: Array<[string, string]> = [['$orderby', order]];
 	if (allowedOnly) query.push(['allowedOnly', 'true']);
 	const records = await readRows(client, model, set, query, MANUAL_SAMPLE);

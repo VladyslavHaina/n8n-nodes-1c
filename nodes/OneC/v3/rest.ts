@@ -4,13 +4,12 @@ import { describeList, describeObject, objectInfo, titleOf } from '../../shared/
 import { extensionRequest, requireExtension } from '../../shared/extension';
 import { invalid, isRow, OneCError, oneCError } from '../../shared/odata/errors';
 import { fromLink } from '../../shared/odata/links';
-import { isGuid, localTime, nowLocal, periodArg, periodTime } from '../../shared/odata/literals';
+import { isGuid, localTime, nowLocal, periodMoment, periodTime } from '../../shared/odata/literals';
 import {
 	entityTypeOf,
 	findFunction,
 	forgetModel,
-	isRecordTypeSet,
-	isTabularSection,
+	objectSets,
 	setKind,
 	TABLES,
 } from '../../shared/odata/metadata';
@@ -24,10 +23,9 @@ import { runMetadata } from '../actions/metadata';
 import { runQuery as runOldQuery } from '../actions/query';
 import { runReport as runOldReport } from '../actions/report';
 import { unanswered, yes } from '../actions/record';
+import type { Operation } from './form';
 import { field, filterForm, idFor, periodOf, runOld } from './form';
 import { objectOf } from './records';
-
-type Operation = (ctx: ActionContext) => Promise<INodeExecutionData[]>;
 
 /** The record of a file, sent as it is when it is not a key: the extension finds it by number, code or name. */
 async function ownerOf(ctx: ActionContext): Promise<Row> {
@@ -153,7 +151,7 @@ export const getEventLog: Operation = async (ctx) => {
 	const from =
 		start === ''
 			? nowLocal(ctx.timeZone, new Date(Date.now() - 24 * 60 * 60_000))
-			: periodArg(start, 'start').slice("datetime'".length, -1);
+			: periodMoment(start, 'start');
 	const query: Array<[string, string]> = [
 		['from', from],
 		['limit', String(limitOf(false, field(ctx, 'limit', 50), MAX_LIMIT))],
@@ -189,13 +187,6 @@ export const runCommand: Operation = async (ctx) => {
 	);
 	return [{ json: json as IDataObject }];
 };
-
-/** The sets of the model that are objects of their own. */
-function objectsIn(model: ODataModel | undefined): string[] {
-	return [...(model?.entitySets.keys() ?? [])].filter(
-		(name) => !isTabularSection(model as ODataModel, name) && !isRecordTypeSet(name),
-	);
-}
 
 /** The model, or why there is none: a 1C without a web server has no OData, and the extension still knows its objects. */
 async function modelOr(ctx: ActionContext): Promise<{ model?: ODataModel; error?: OneCError }> {
@@ -257,7 +248,7 @@ async function listAll(ctx: ActionContext): Promise<INodeExecutionData[]> {
 	const { model, error } = await modelOr(ctx);
 	const known = await describeList(ctx.client, model ?? ctx.root);
 	if (known === undefined && error !== undefined) throw error;
-	const names = new Set([...(known?.keys() ?? []), ...objectsIn(model)]);
+	const names = new Set([...(known?.keys() ?? []), ...(model ? objectSets(model) : [])]);
 	const objects = [...names].map((name) => {
 		const about = known?.get(name);
 		const plain = name.slice(name.indexOf('_') + 1);

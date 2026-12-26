@@ -1,5 +1,4 @@
-import type { INodeExecutionData } from 'n8n-workflow';
-import type { ActionContext } from '../../shared/types';
+import type { Operation } from './form';
 import { getProducts } from './product';
 import {
 	changeState,
@@ -56,7 +55,7 @@ export const READS: ReadonlySet<string> = new Set([
 	'system.runQuery',
 ]);
 
-export const OPERATIONS: Record<string, (ctx: ActionContext) => Promise<INodeExecutionData[]>> = {
+export const OPERATIONS: Record<string, Operation> = {
 	'file.download': downloadFile,
 	'file.getMany': getFiles,
 	'file.upload': uploadFile,

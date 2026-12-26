@@ -89,6 +89,10 @@ const slotsByCredential = new Map<string, Slots>();
 
 const written = new WeakSet<ClientContext>();
 
+export function cancelSignalOf({ fn }: ClientContext): AbortSignal | undefined {
+	return 'getExecutionCancelSignal' in fn ? fn.getExecutionCancelSignal() : undefined;
+}
+
 /** Whether anything but a GET was sent with this context, so that its work must not simply run again. */
 export function mayHaveWritten(ctx: ClientContext): boolean {
 	return written.has(ctx);
@@ -229,8 +233,7 @@ async function send(
 	body: unknown,
 	{ timeout = TIMEOUT_MS[kind], repeatBusy = false, once = false }: SendOptions = {},
 ): Promise<RawResponse> {
-	const signal =
-		'getExecutionCancelSignal' in ctx.fn ? ctx.fn.getExecutionCancelSignal() : undefined;
+	const signal = cancelSignalOf(ctx);
 	const toolCaps = ctx.toolMode && kind !== 'metadata';
 	const options: IHttpRequestOptions = {
 		method,

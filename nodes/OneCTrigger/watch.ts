@@ -5,7 +5,7 @@ import { EXTENSION_DOCS, extensionRequest, rowsOf } from '../shared/extension';
 import { invalid, isRow, OneCError, oneCError, PUBLISH_HINT } from '../shared/odata/errors';
 import { nowLocal } from '../shared/odata/literals';
 import type { ODataModel } from '../shared/odata/metadata';
-import { entityTypeOf, getModel, setKind } from '../shared/odata/metadata';
+import { fieldTypes, getModel, setKind } from '../shared/odata/metadata';
 import { linkOfName } from '../shared/odata/names';
 import { assertName } from '../shared/odata/url';
 import type { ClientContext } from '../shared/types';
@@ -147,7 +147,7 @@ async function modelOf(client: ClientContext): Promise<ODataModel | OneCError> {
 }
 
 function assertFields(model: ODataModel, set: string, fields: string[]): void {
-	const types = new Map(entityTypeOf(model, set).properties.map((p) => [p.name, p.type]));
+	const types = fieldTypes(model, set);
 	const unknown = fields.find((name) => !types.has(name) && !linkOfName(name, types));
 	if (unknown !== undefined) {
 		throw oneCError('NAME_NOT_FOUND', {

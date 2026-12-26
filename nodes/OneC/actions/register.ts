@@ -26,6 +26,7 @@ import {
 	registerRecordSet,
 	setKind,
 	TABLES,
+	typesOf,
 } from '../../shared/odata/metadata';
 import {
 	ALL_NAMES,
@@ -69,7 +70,6 @@ import {
 	readNames,
 	textOf,
 	tooManyRows,
-	typesOf,
 } from './common';
 import { unanswered } from './record';
 import type { FieldRules } from './values';

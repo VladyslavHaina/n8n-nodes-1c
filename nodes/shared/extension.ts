@@ -1,7 +1,7 @@
 import { sleep } from 'n8n-workflow';
 import type { ClientContext, OneCErrorCode } from './types';
 import { LOCKED_DELAYS_MS, TIMEOUT_VIRTUAL_MS } from './constants';
-import { hsRequest } from './odata/client';
+import { cancelSignalOf, hsRequest } from './odata/client';
 import { isRow, LOCKED, LOCKED_MESSAGE, OneCError, oneCError, parseJson } from './odata/errors';
 import { isPrivate } from './toolMode';
 
@@ -96,10 +96,9 @@ export async function saveBatch(
 	return await extensionRequest(ctx, 'POST', 'batch', { body }).catch(async (error: unknown) => {
 		const locked = error instanceof OneCError && error.code === 'CONFLICT' && error.retryable;
 		if (!locked || attempt === LOCKED_DELAYS_MS.length) throw error;
-		const signal =
-			'getExecutionCancelSignal' in ctx.fn ? ctx.fn.getExecutionCancelSignal() : undefined;
 		// Two runs that met must not come back at the same moment. After a cancel the next call says CANCELLED.
-		await sleep(LOCKED_DELAYS_MS[attempt] * (1 + Math.random()), signal).catch(() => undefined);
+		const pause = LOCKED_DELAYS_MS[attempt] * (1 + Math.random());
+		await sleep(pause, cancelSignalOf(ctx)).catch(() => undefined);
 		return await saveBatch(ctx, body, attempt + 1);
 	});
 }
@@ -203,8 +202,7 @@ export async function reportCall(
 	let answer = await extensionCall(ctx, 'POST', 'report', { body, query: [['wait', '1']] });
 	if (answer.status !== 202) return answer;
 	const query: Array<[string, string]> = [['job', String(answerJson(answer).job)]];
-	const signal =
-		'getExecutionCancelSignal' in ctx.fn ? ctx.fn.getExecutionCancelSignal() : undefined;
+	const signal = cancelSignalOf(ctx);
 	const wait = async (): Promise<ExtensionAnswer> => {
 		for (let asked = 0, misses = 0; answer.status === 202; asked++) {
 			if (Date.now() > until) {

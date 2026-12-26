@@ -12,7 +12,7 @@ import { uuidFromKey } from '../uuid';
 import { invalid, isRow, OneCError, oneCError, parseJson } from './errors';
 import { buildFilter, wholeDay } from './filter';
 import { EMPTY_GUID, isGuid, stringLiteral } from './literals';
-import { entityTypeOf, navigationTargetSet } from './metadata';
+import { fieldTypes, navigationTargetSet } from './metadata';
 import { fetchRows } from './paging';
 import { resolveFilters } from './path';
 import { entityPath, likePattern } from './url';
@@ -217,10 +217,6 @@ async function createdKey(
 	);
 }
 
-function fieldsOf(model: ODataModel, set: string): Map<string, string> {
-	return new Map(entityTypeOf(model, set).properties.map((p) => [p.name, p.type]));
-}
-
 /** The one record in `sets`. `folder` says whether it must be a folder; undefined takes both. */
 async function find(
 	ctx: ActionContext,
@@ -259,7 +255,7 @@ async function matching(
 	folder: boolean | undefined,
 	condition: string,
 ): Promise<Row[]> {
-	const query = lookup(fieldsOf(model, set), folder, condition, SHOWN);
+	const query = lookup(fieldTypes(model, set), folder, condition, SHOWN);
 	return await fetchRows(ctx.client, entityPath(set), query, MAX_NAMED + 1);
 }
 
@@ -296,7 +292,7 @@ async function byText(
 	}
 	const text = String(value).trim();
 	if (text === '') throw invalid(`${label} is empty. Give a key, a number, a code or a name.`);
-	const fields = fieldsOf(model, set);
+	const fields = fieldTypes(model, set);
 	const literal = stringLiteral(text, ctx.toolMode ? TOOL_MAX_LITERAL_LENGTH : MAX_LITERAL_LENGTH);
 	const ask = async (names: string[]): Promise<Row[]> => {
 		const conditions = names.flatMap((name) => {
@@ -325,7 +321,7 @@ async function byFields(
 	value: Row,
 	label: string,
 ): Promise<Row[]> {
-	const fields = fieldsOf(model, set);
+	const fields = fieldTypes(model, set);
 	if ('sourceId' in value && !fields.has('sourceId')) {
 		return [{ Ref_Key: await createdKey(ctx, set, value.sourceId, label) }];
 	}
@@ -381,7 +377,7 @@ async function notOne(
 		);
 	}
 	const shown = JSON.stringify(value).slice(0, 120);
-	const fields = fieldsOf(model, sets[0]);
+	const fields = fieldTypes(model, sets[0]);
 	if (matches.length > 0) {
 		const list = matches
 			.slice(0, MAX_NAMED)
@@ -459,7 +455,7 @@ export async function findLinks(
 	const groups = new Map<string, Wanted>();
 	for (const { set, data } of records) collect(ctx, model, set, data, groups);
 	for (const { set, folder, names, values } of groups.values()) {
-		const fields = fieldsOf(model, set);
+		const fields = fieldTypes(model, set);
 		const all = [...values.values()];
 		const size = Math.floor(MAX_OR_VALUES / names.length);
 		// linkKey asks for a single one just as well.
@@ -521,7 +517,7 @@ function collect(
 		const link = name.replace(/_Key$/, '');
 		const set = navigationTargetSet(model, owner, link);
 		if (set === undefined) continue;
-		const fields = fieldsOf(model, set);
+		const fields = fieldTypes(model, set);
 		const [names, text] = isRow(value)
 			? [Object.keys(value), Object.values(value)[0]]
 			: [nameFields(fields), typeof value === 'number' ? String(value) : value];

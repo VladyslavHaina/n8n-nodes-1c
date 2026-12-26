@@ -8,7 +8,7 @@ import type {
 	XmlElement,
 } from '../types';
 import { parseXml } from '../xml/reader';
-import { mayHaveWritten, odataRequest } from './client';
+import { cancelSignalOf, mayHaveWritten, odataRequest } from './client';
 import { OneCError, oneCError, PUBLISH_HINT } from './errors';
 import { assertName } from './url';
 
@@ -253,8 +253,7 @@ export async function getModel(ctx: ClientContext): Promise<ODataModel> {
 		failure = error;
 	}
 	// A shared load runs under its first caller's cancel signal, so a caller that was not stopped loads again.
-	const signal =
-		'getExecutionCancelSignal' in ctx.fn ? ctx.fn.getExecutionCancelSignal() : undefined;
+	const signal = cancelSignalOf(ctx);
 	if (failure instanceof OneCError && failure.code === 'CANCELLED' && !signal?.aborted) {
 		return await cachedModel(ctx);
 	}
@@ -308,7 +307,7 @@ export const OBJECT_KINDS = new Set<SetKind>([
 	'task',
 ]);
 
-export const REGISTER_KINDS = new Set<SetKind>([
+const REGISTER_KINDS = new Set<SetKind>([
 	'informationRegister',
 	'accumulationRegister',
 	'accountingRegister',
@@ -346,6 +345,15 @@ export function entityTypeOf(model: ODataModel, set: string): EdmEntityType {
 	});
 }
 
+export function typesOf(fields: EdmProperty[]): Map<string, string> {
+	return new Map(fields.map((field) => [field.name, field.type]));
+}
+
+/** The type of each field of an entity set. */
+export function fieldTypes(model: ODataModel, set: string): Map<string, string> {
+	return typesOf(entityTypeOf(model, set).properties);
+}
+
 export function isTabularSection(model: ODataModel, set: string): boolean {
 	if (!model.entitySets.has(set)) return false;
 	// Parent and section names may both contain _, so every split point is checked against the model.
@@ -359,6 +367,13 @@ export function isTabularSection(model: ODataModel, set: string): boolean {
 
 export function isRecordTypeSet(set: string): boolean {
 	return set.endsWith('_RecordType');
+}
+
+/** The published sets that are objects of their own, not a table of one. */
+export function objectSets(model: ODataModel): string[] {
+	return [...model.entitySets.keys()].filter(
+		(set) => !isRecordTypeSet(set) && !isTabularSection(model, set),
+	);
 }
 
 export function functionsOf(model: ODataModel, set: string): EdmFunction[] {

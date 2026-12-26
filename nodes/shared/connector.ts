@@ -6,7 +6,7 @@ import { sleep } from 'n8n-workflow';
 export const CONNECTOR_HEADER = 'x-1c-connector';
 export const MIN_KEY_LENGTH = 32;
 /** Below the 1 MB that nginx accepts by default, with room for the head. */
-export const PART_BYTES = 1_000_000;
+const PART_BYTES = 1_000_000;
 export const MESSAGE_LIMIT = 2 * 1024 * 1024;
 
 // Shorter than the idle limit of any usual proxy (nginx 60 s, Cloudflare 100 s).

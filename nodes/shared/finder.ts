@@ -9,16 +9,15 @@ import {
 	entityTypeOf,
 	findFunction,
 	functionFields,
-	isRecordTypeSet,
-	isTabularSection,
 	navigationTargetSet,
+	objectSets,
 	registerRecordSet,
 	setKind,
 	valueLists,
 } from './odata/metadata';
 import { fetchRows } from './odata/paging';
 import { entityPath } from './odata/url';
-import { isPrivate } from './toolMode';
+import { isPrivate, words } from './toolMode';
 import type { ClientContext, ODataModel } from './types';
 
 export interface StockPlan {
@@ -123,7 +122,7 @@ const ENOUGH = 5;
 // A price register that nobody wrote to for so long before the newest price is one the firm has left.
 const LEFT_AFTER_MS = 90 * 24 * 60 * 60_000;
 const SAMPLE = 50;
-const MAX_ACCOUNTS = 5000;
+const MAX_CHART_ROWS = 5000;
 const SHOWN_ACCOUNTS = 4;
 /** In doubt, so many catalogs are looked for in accounting. */
 const MOST_CATALOGS = 3;
@@ -166,14 +165,6 @@ const SERVICE_FLAG = /^ (?:это |is |este )?(?:услуга|service|serviciu)$
 const NO_LINK = new Set(['Recorder', 'Account', 'Ref']);
 const NO_AMOUNT = new Set(['LineNumber', 'SurrogateKey']);
 
-function words(name: string): string {
-	const spaced = name
-		.normalize('NFD')
-		.replace(/\p{M}/gu, '')
-		.replace(/[^\p{L}\p{N}]+|(?<=[\p{Ll}\d])(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/gu, ' ');
-	return ` ${spaced.trim()}`.toLowerCase();
-}
-
 function has(name: string, list: string[]): boolean {
 	const text = words(name);
 	return list.some((stem) => text.includes(` ${stem}`));
@@ -185,9 +176,7 @@ const fits = ({ name, to }: Link, list: string[]) =>
 const shortest = (names: string[]) => [...names].sort((a, b) => a.length - b.length)[0];
 
 function setsOf(model: ODataModel, kind: SetKind): string[] {
-	return [...model.entitySets.keys()].filter(
-		(set) => setKind(set) === kind && !isRecordTypeSet(set) && !isTabularSection(model, set),
-	);
+	return objectSets(model).filter((set) => setKind(set) === kind);
 }
 
 /** The columns of a register or of one of its virtual tables; undefined when it has no such table. */
@@ -510,7 +499,7 @@ async function goodsAccounts(
 			['$select', 'Ref_Key,Code,Description,Parent_Key,Type,OffBalance,ExtDimensionTypes'],
 			['$orderby', 'Code asc,Ref_Key asc'],
 		],
-		MAX_ACCOUNTS,
+		MAX_CHART_ROWS,
 	);
 	const analytics = (row: Row): string[] =>
 		(Array.isArray(row.ExtDimensionTypes) ? row.ExtDimensionTypes.filter(isRow) : [])
@@ -521,7 +510,7 @@ async function goodsAccounts(
 	// $metadata does not say which chart of characteristics holds the kinds of analytics.
 	const charts = setsOf(model, 'chartOfCharacteristicTypes');
 	for (const set of charts.sort((a, b) => Number(has(b, ANALYTIC)) - Number(has(a, ANALYTIC)))) {
-		const kinds = await readable(ctx, set, [['$select', 'Ref_Key,ValueType']], MAX_ACCOUNTS);
+		const kinds = await readable(ctx, set, [['$select', 'Ref_Key,ValueType']], MAX_CHART_ROWS);
 		for (const { Ref_Key, ValueType } of kinds) {
 			const names = isRow(ValueType) ? ValueType.Types : undefined;
 			if (used.has(String(Ref_Key))) {

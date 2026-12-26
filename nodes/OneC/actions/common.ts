@@ -6,7 +6,7 @@ import { linkOfName } from '../../shared/odata/names';
 import { fetchList, tooManyRows } from '../../shared/odata/paging';
 import { assertName } from '../../shared/odata/url';
 import { limitOf } from '../../shared/toolMode';
-import type { ActionContext, EdmProperty, FilterRow, OneCErrorCode } from '../../shared/types';
+import type { ActionContext, FilterRow, OneCErrorCode } from '../../shared/types';
 
 export type Row = Record<string, unknown>;
 
@@ -59,10 +59,6 @@ export function chunks<T>(list: T[], size: number): T[][] {
 	return Array.from({ length: Math.ceil(list.length / size) }, (_, i) =>
 		list.slice(i * size, (i + 1) * size),
 	);
-}
-
-export function typesOf(fields: EdmProperty[]): Map<string, string> {
-	return new Map(fields.map((field) => [field.name, field.type]));
 }
 
 export function notInMetadata(name: string, where: string): OneCError {
@@ -125,7 +121,7 @@ export function orderOf(ctx: ActionContext, types: Map<string, string>, keys: st
 	return [...order, ...keys.filter((key) => !used.has(key)).map((key) => `${key} asc`)].join(',');
 }
 
-export interface Limits {
+interface Limits {
 	max: number;
 	returnAll: boolean;
 	skip: number;

@@ -1,21 +1,23 @@
-import type { INodeExecutionData } from 'n8n-workflow';
 import { objectInfo } from '../../shared/describe';
 import { invalid } from '../../shared/odata/errors';
 import { buildFilter, wholeDay } from '../../shared/odata/filter';
 import { nowLocal, stringLiteral } from '../../shared/odata/literals';
 import {
 	entityTypeOf,
+	fieldTypes,
 	findFunction,
 	functionFields,
 	registerRecordSet,
 	TABLES,
+	typesOf,
 } from '../../shared/odata/metadata';
 import { resolveFilters } from '../../shared/odata/path';
 import type { ActionContext, FilterRow, ODataModel } from '../../shared/types';
 import type { Row } from '../actions/common';
-import { textOf, typesOf } from '../actions/common';
+import { textOf } from '../actions/common';
 import { accountCodes, runRegister } from '../actions/register';
 import { fieldRules } from '../actions/values';
+import type { Operation } from './form';
 import { field, filterForm, formData, periodOf, runOld } from './form';
 import {
 	allowedRows,
@@ -26,8 +28,6 @@ import {
 	sortForm,
 	sortRows,
 } from './records';
-
-type Operation = (ctx: ActionContext) => Promise<INodeExecutionData[]>;
 
 export const TOTALS = new Set(['balance', 'turnovers', 'balanceAndTurnovers']);
 const FIRST_DAY = '0001-01-01T00:00:00';
@@ -41,11 +41,9 @@ export function automaticView(model: ODataModel, register: string): string {
 function fieldsOf(model: ODataModel, register: string, view: string): Map<string, string> {
 	const table = TABLES[view];
 	const found = table === undefined ? undefined : findFunction(model, register, table);
-	return typesOf(
-		found
-			? functionFields(model, found.fn)
-			: entityTypeOf(model, registerRecordSet(model, register)).properties,
-	);
+	return found
+		? typesOf(functionFields(model, found.fn))
+		: fieldTypes(model, registerRecordSet(model, register));
 }
 
 /** The period of the form, as each table of 1C takes it. */

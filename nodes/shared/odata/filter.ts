@@ -49,7 +49,8 @@ function resolveField(field: unknown, target: FilterTarget): string {
 export function wholeDay(row: FilterRow, timeZone: string): FilterRow {
 	if (row.type !== 'Edm.DateTime') return row;
 	const value = periodTime(row.value, timeZone);
-	if (typeof value !== 'string' || !/^\s*\d{4}-\d{2}-\d{2}\s*$/.test(value)) return { ...row, value };
+	if (typeof value !== 'string' || !/^\s*\d{4}-\d{2}-\d{2}\s*$/.test(value))
+		return { ...row, value };
 	const until = `${value.trim()}T23:59:59`;
 	if (row.operator === 'le' || row.operator === 'gt') return { ...row, value: until };
 	return { ...row, value, ...(row.operator === 'eq' || row.operator === 'ne' ? { until } : {}) };

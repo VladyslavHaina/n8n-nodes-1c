@@ -36,7 +36,7 @@ export interface AddedField {
 	types?: string[];
 }
 
-export interface DescribedObject {
+interface DescribedObject {
 	name: string;
 	title: string;
 	fields: DescribedField[];

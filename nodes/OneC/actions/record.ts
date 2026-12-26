@@ -31,6 +31,7 @@ import {
 	OBJECT_KINDS,
 	setKind,
 	tabularSections,
+	typesOf,
 } from '../../shared/odata/metadata';
 import { ALL_NAMES, linkOfName, withNameFields, withNames } from '../../shared/odata/names';
 import { fetchRows } from '../../shared/odata/paging';
@@ -61,12 +62,11 @@ import {
 	readList,
 	readNames,
 	readText,
-	typesOf,
 } from './common';
 import type { FieldRules } from './values';
 import { coerce, differences, fieldFor, guidOf, ruledValue, valueOf } from './values';
 
-export interface Target {
+interface Target {
 	set: string;
 	kind: SetKind;
 	/** Edm type by field name, tabular sections left out. */

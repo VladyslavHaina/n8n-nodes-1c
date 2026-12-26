@@ -225,7 +225,9 @@ test('an operation that a version does not offer never writes, whatever a workfl
 	// All the writes that the actions know, some of them only for another version.
 	const record = ['create', 'createOrUpdate', 'update', 'setDeletionMark', 'post', 'unpost'];
 	const names = [
-		...[...record, 'changeState', 'start', 'complete', 'saveTogether'].map((one) => `record.${one}`),
+		...[...record, 'changeState', 'start', 'complete', 'saveTogether'].map(
+			(one) => `record.${one}`,
+		),
 		'register.saveRow',
 		'register.deleteRow',
 		'file.upload',

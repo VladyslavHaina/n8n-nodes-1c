@@ -7,7 +7,7 @@ import { invalid, isRow, OneCError, oneCError } from '../../shared/odata/errors'
 import { buildFilter, wholeDay } from '../../shared/odata/filter';
 import { recordKey } from '../../shared/odata/links';
 import { assertCleanText, isGuid, localTime, nowLocal } from '../../shared/odata/literals';
-import { entityTypeOf, setKind } from '../../shared/odata/metadata';
+import { fieldTypes, setKind } from '../../shared/odata/metadata';
 import { linksOf, NAME_SUFFIX } from '../../shared/odata/names';
 import { fetchRows } from '../../shared/odata/paging';
 import type { FieldPath } from '../../shared/odata/path';
@@ -17,7 +17,7 @@ import { keysByRows } from '../../shared/rowQuery';
 import type { ActionContext, ODataModel } from '../../shared/types';
 import { uuidFromKey } from '../../shared/uuid';
 import type { Row } from '../actions/common';
-import { limitsOf, readRows, textOf, typesOf } from '../actions/common';
+import { limitsOf, readRows, textOf } from '../actions/common';
 import { runPrintForm } from '../actions/file';
 import {
 	findTogether,
@@ -30,10 +30,8 @@ import {
 } from '../actions/record';
 import { rowValues } from '../actions/register';
 import { fieldFor, fieldRules } from '../actions/values';
-import type { FormData } from './form';
+import type { FormData, Operation } from './form';
 import { field, filterForm, formData, idFor, picked, runOld, simplify } from './form';
-
-type Operation = (ctx: ActionContext) => Promise<INodeExecutionData[]>;
 
 /** The kinds that 1C keeps by date, and whose new records it does not date itself. */
 const DATED = new Set(['document', 'businessProcess', 'task']);
@@ -48,7 +46,7 @@ interface Chosen {
 
 async function chosen(ctx: ActionContext, set: string): Promise<Chosen> {
 	const model = await ctx.model();
-	const types = typesOf(entityTypeOf(model, set).properties);
+	const types = fieldTypes(model, set);
 	return { set, model, types, info: await objectInfo(ctx.client, model, set) };
 }
 

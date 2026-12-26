@@ -4,7 +4,11 @@ import type { ICredentialDataDecryptedObject, IHttpRequestOptions } from 'n8n-wo
 import { injectDomainRestrictionFields } from 'n8n-workflow';
 import { OneCODataApi } from '../../credentials/OneCODataApi.credentials';
 import { unframe } from '../../nodes/shared/connector';
-import { isPrivateCaller, isPrivateHost, normalizeCredentials } from '../../nodes/shared/credentials';
+import {
+	isPrivateCaller,
+	isPrivateHost,
+	normalizeCredentials,
+} from '../../nodes/shared/credentials';
 import { pressTest, testRequest } from '../helpers/credential-test.cjs';
 import { EMPTY_BASE, startMockOData, TRADE_BASE } from '../mock/odata-server.cjs';
 

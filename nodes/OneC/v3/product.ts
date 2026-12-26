@@ -1,4 +1,4 @@
-import type { IDataObject, INodeExecutionData } from 'n8n-workflow';
+import type { IDataObject } from 'n8n-workflow';
 import { MAX_OR_VALUES, PRODUCT_MAX_LIMIT, TOOL_MAX_NAME_LENGTH } from '../../shared/constants';
 import { objectInfo } from '../../shared/describe';
 import type { AccountPlan, Choice, PricePlan, ServiceMark, StockPlan } from '../../shared/finder';
@@ -7,11 +7,12 @@ import { odataRequest } from '../../shared/odata/client';
 import { invalid, isRow, OneCError, oneCError, parseJson } from '../../shared/odata/errors';
 import { guidLiteral, isGuid } from '../../shared/odata/literals';
 import {
-	entityTypeOf,
+	fieldTypes,
 	findFunction,
 	functionFields,
 	navigationTargetSet,
 	registerRecordSet,
+	typesOf,
 } from '../../shared/odata/metadata';
 import { fetchList, fetchRows, tooManyRows } from '../../shared/odata/paging';
 import { entityPath, selectList } from '../../shared/odata/url';
@@ -19,7 +20,7 @@ import { cleanRecord, sanitizeText } from '../../shared/output';
 import { capProductOutput, isPrivate } from '../../shared/toolMode';
 import type { ActionContext, ODataModel } from '../../shared/types';
 import type { Row } from '../actions/common';
-import { chunks, limitsOf, param, textOf, typesOf } from '../actions/common';
+import { chunks, limitsOf, param, textOf } from '../actions/common';
 import type { PriceRow, ProductPlan } from '../actions/product';
 import {
 	guidsOf,
@@ -30,10 +31,9 @@ import {
 	stockFields,
 	stockLookup,
 } from '../actions/product';
+import type { Operation } from './form';
 
-type Operation = (ctx: ActionContext) => Promise<INodeExecutionData[]>;
-
-export const FIELD = 'Found in This 1C';
+const FIELD = 'Found in This 1C';
 export const ALL_COMPANIES = 'all';
 export const ALL_WAREHOUSES = 'all';
 
@@ -79,7 +79,7 @@ function checkNames(fields: Map<string, string>, names: Array<string | undefined
 
 function fieldsOf(model: ODataModel, set: string): Map<string, string> {
 	checkNames(model.entitySets, [set]);
-	return typesOf(entityTypeOf(model, registerRecordSet(model, set)).properties);
+	return fieldTypes(model, registerRecordSet(model, set));
 }
 
 const keyOf = (link: string | undefined) => link && `${link}_Key`;

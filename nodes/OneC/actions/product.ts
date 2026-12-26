@@ -22,9 +22,11 @@ import {
 import type { SetKind } from '../../shared/odata/metadata';
 import {
 	entityTypeOf,
+	fieldTypes,
 	navigationTargetSet,
 	registerRecordSet,
 	setKind,
+	typesOf,
 } from '../../shared/odata/metadata';
 import { NAME_SUFFIX, nameField, withNames } from '../../shared/odata/names';
 import { fetchList, tooManyRows } from '../../shared/odata/paging';
@@ -34,14 +36,7 @@ import { capProductOutput, limitOf } from '../../shared/toolMode';
 import type { AccountPlan, PricePlan, ServiceMark, StockPlan } from '../../shared/finder';
 import type { ActionContext, ActionRunner, FilterRow, ODataModel } from '../../shared/types';
 import type { Row } from './common';
-import {
-	chunks,
-	namesIfPossible,
-	notInMetadata,
-	param as readParam,
-	textOf,
-	typesOf,
-} from './common';
+import { chunks, namesIfPossible, notInMetadata, param as readParam, textOf } from './common';
 import type { TableArg } from './register';
 import { accountCodes, accountKeys, parametersNotApplied, virtualTable } from './register';
 
@@ -581,8 +576,7 @@ export const runProduct: ActionRunner = async (ctx) => {
 		'Items Catalog',
 		'catalog',
 	);
-	const itemType = entityTypeOf(model, catalog);
-	const itemFields = new Map(itemType.properties.map((p) => [p.name, p.type]));
+	const itemFields = fieldTypes(model, catalog);
 	const hasCode = itemFields.get('Code') === 'Edm.String';
 	const searchFields = searchFieldsOf(
 		param('searchFields', ['Description', ARTICLE, 'Code']),

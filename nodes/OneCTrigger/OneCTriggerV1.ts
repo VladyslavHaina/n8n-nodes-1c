@@ -13,11 +13,12 @@ import { OneCError, oneCError, PUBLISH_HINT, toNodeError } from '../shared/odata
 import { andAll } from '../shared/odata/filter';
 import { dateTimeLiteral, nowLocal } from '../shared/odata/literals';
 import {
-	entityTypeOf,
+	fieldTypes,
 	getModel,
 	isTabularSection,
 	setKind,
 	tabularSections,
+	typesOf,
 	withFreshNames,
 } from '../shared/odata/metadata';
 import type { ODataModel } from '../shared/odata/metadata';
@@ -89,7 +90,7 @@ function readSettings(fn: IPollFunctions, model: ODataModel): Settings | OneCErr
 			message: 'Field Names or IDs must be a list of field names.',
 		});
 	}
-	const types = new Map(entityTypeOf(model, set).properties.map((p) => [p.name, p.type]));
+	const types = fieldTypes(model, set);
 	const unknown = fields.filter((name) => typeof name !== 'string' || !types.has(name));
 	if (unknown.length > 0) {
 		return oneCError('NAME_NOT_FOUND', {
@@ -102,10 +103,7 @@ function readSettings(fn: IPollFunctions, model: ODataModel): Settings | OneCErr
 		select: selectList([...ALWAYS_FIELDS.filter((name) => types.has(name)), ...fields]),
 		types,
 		rows: new Map(
-			tabularSections(model, set).map((section) => [
-				section.name,
-				new Map(section.fields.map((field) => [field.name, field.type])),
-			]),
+			tabularSections(model, set).map((section) => [section.name, typesOf(section.fields)]),
 		),
 		onlyPosted: fn.getNodeParameter('onlyPosted', false) === true,
 		emitChanges: fn.getNodeParameter('event', 'new') === 'newOrChanged',

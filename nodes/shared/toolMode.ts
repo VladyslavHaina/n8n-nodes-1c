@@ -291,17 +291,13 @@ function strings(value: unknown): string[] {
 	return Object.values(value).flatMap(strings);
 }
 
-// 'НомерТелефона' becomes ' номер телефона' and 'IDNPКлиента' ' idnp клиента'.
-function words(name: string): string {
+/** 'НомерТелефона' becomes ' номер телефона' and 'IDNPКлиента' ' idnp клиента'. */
+export function words(name: string): string {
 	// Diacritics go first, so that DataNașterii matches Nasteri and a mark never splits a word.
-	return (
-		` ${name
-			.normalize('NFD')
-			.replace(/\p{M}/gu, '')
-			// A query text holds many names, so everything between them counts as a space too.
-			.replace(
-				/[^\p{L}\p{N}]+|(?<=[\p{Ll}\d])(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/gu,
-				' ',
-			)}`.toLowerCase()
-	);
+	const spaced = name
+		.normalize('NFD')
+		.replace(/\p{M}/gu, '')
+		// A query text holds many names, so everything between them counts as a space too.
+		.replace(/[^\p{L}\p{N}]+|(?<=[\p{Ll}\d])(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/gu, ' ');
+	return ` ${spaced.trim()}`.toLowerCase();
 }

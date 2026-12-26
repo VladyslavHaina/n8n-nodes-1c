@@ -3,7 +3,7 @@ import { EXTENSION_DOCS, extensionRequest, rowsOf } from './extension';
 import { invalid, OneCError, oneCError } from './odata/errors';
 import { buildFilter, NOT_EMPTY } from './odata/filter';
 import { booleanLiteral, localTime, normalizeDateTime, NUMERIC_TYPES } from './odata/literals';
-import { entityTypeOf } from './odata/metadata';
+import { fieldTypes } from './odata/metadata';
 import type { FieldPath } from './odata/path';
 import { fieldPath } from './odata/path';
 import { assertName, likePattern, searchPatterns } from './odata/url';
@@ -104,7 +104,7 @@ export async function keysByRows(
 	rows: FilterRow[],
 	q: RowQuery,
 ): Promise<{ keys: string[]; more: boolean; partly?: true }> {
-	const types = new Map(entityTypeOf(model, set).properties.map(({ name, type }) => [name, type]));
+	const types = fieldTypes(model, set);
 	const parameters: Array<{ name: string; type: string; value: unknown }> = [];
 	const add: Add = (type, value) => {
 		const name = `P${parameters.length}`;
