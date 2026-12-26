@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Loads the simulator's sample data into the real base "trade" through OData, one request at a time.
 
-data.json is JSON.stringify(seedData(), null, '\t') of test/mock/odata-model.ts. The simulator stores register
+data.json is JSON.stringify(seedData(), null, '\t') of test/mock/odata-model.cts. The simulator stores register
 movements with no documents behind them; here each recorder becomes a real document, and posting it writes the
 same movements.
 """

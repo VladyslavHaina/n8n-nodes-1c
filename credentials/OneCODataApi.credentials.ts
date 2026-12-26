@@ -7,11 +7,12 @@ import type {
 	Icon,
 	INodeProperties,
 } from 'n8n-workflow';
+import { toConnector } from '../nodes/shared/connector';
 import { normalizeCredentials } from '../nodes/shared/credentials';
 import { MESSAGES, NOTHING_PUBLISHED, PASSWORD_EXPIRED } from '../nodes/shared/odata/errors';
 
 const UNAVAILABLE =
-	'1C is busy, or it is being updated or restored right now. Try again in a minute. If that does not help, the operation Metadata > Check Connection shows the reason.';
+	'1C is busy, or it is being updated or restored right now. Try again in a minute. If that does not help, the operation Check Connection shows the reason.';
 
 const ABSOLUTE_URL = /^[a-z][a-z\d+\-.]*:\/\//i;
 
@@ -31,6 +32,41 @@ export class OneCODataApi implements ICredentialType {
 
 	properties: INodeProperties[] = [
 		{
+			displayName: 'Connection',
+			name: 'connection',
+			type: 'options',
+			options: [
+				{ name: 'Direct', value: 'direct', description: 'The address of 1C opens from n8n' },
+				{
+					name: 'Through the 1C Connector',
+					value: 'connector',
+					description: '1C has no address that opens from n8n, so 1C calls n8n',
+				},
+			],
+			default: 'direct',
+		},
+		{
+			displayName: 'Connector URL',
+			name: 'baseUrl',
+			type: 'string',
+			required: true,
+			default: '',
+			placeholder: 'e.g. https://n8n.example.md/webhook/…/1c-connector',
+			description:
+				'The Production URL of the 1C:Enterprise Connector Trigger. Its workflow must be published.',
+			displayOptions: { show: { connection: ['connector'] } },
+		},
+		{
+			displayName: 'Connection Key',
+			name: 'connectorSecret',
+			type: 'string',
+			typeOptions: { password: true },
+			required: true,
+			default: '',
+			description: 'The key that 1C showed in Connection to n8n, the same as in the connector',
+			displayOptions: { show: { connection: ['connector'] } },
+		},
+		{
 			displayName: 'Publication URL',
 			name: 'baseUrl',
 			type: 'string',
@@ -38,7 +74,8 @@ export class OneCODataApi implements ICredentialType {
 			default: '',
 			placeholder: 'e.g. https://1c.example.md/trade',
 			description:
-				'Address of the 1C web publication, without /odata/standard.odata. Use https; http works only for localhost.',
+				'Address of the 1C web publication, without /odata/standard.odata. Use https; http works only inside your own network, and the password then travels unencrypted.',
+			displayOptions: { hide: { connection: ['connector'] } },
 		},
 		{
 			displayName: 'Username',
@@ -97,6 +134,7 @@ export class OneCODataApi implements ICredentialType {
 			type: 'string',
 			default: '',
 			description: 'Optional. The client ID of a Cloudflare Access service token.',
+			displayOptions: { hide: { connection: ['connector'] } },
 		},
 		{
 			displayName: 'Cloudflare Access Client Secret',
@@ -105,6 +143,7 @@ export class OneCODataApi implements ICredentialType {
 			typeOptions: { password: true },
 			default: '',
 			description: 'Optional. Sent only when both the client ID and the secret are set.',
+			displayOptions: { hide: { connection: ['connector'] } },
 		},
 	];
 
@@ -138,6 +177,10 @@ export class OneCODataApi implements ICredentialType {
 			throw outside;
 		}
 		const url = new URL(target);
+		// After a 401 n8n signs the same options once more, and these already go to the connector.
+		if (creds.connectorKey !== undefined && target === creds.origin + creds.basePath) {
+			return requestOptions;
+		}
 		const insidePublication =
 			url.pathname.startsWith(`${creds.basePath}/odata/standard.odata/`) ||
 			url.pathname.startsWith(`${creds.basePath}/hs/`);
@@ -156,13 +199,16 @@ export class OneCODataApi implements ICredentialType {
 		}
 		const options: IHttpRequestOptions = { ...requestOptions, headers };
 		delete options.auth;
-		return options;
+		if (creds.connectorKey === undefined) return options;
+		const path = url.pathname.slice(creds.basePath.length) + url.search;
+		return toConnector(options, creds.origin + creds.basePath, path, creds.connectorKey);
 	};
 
 	test: ICredentialTestRequest = {
 		request: {
 			baseURL: '={{$credentials.baseUrl.trim()}}',
-			url: '/odata/standard.odata/?$format=json',
+			// Without a web server 1C has no OData, but then the extension answers.
+			url: '={{$credentials.connection === "connector" ? "/hs/n8n-polidataverse/v1/info" : "/odata/standard.odata/?$format=json"}}',
 			method: 'GET',
 			disableFollowRedirect: true,
 		},
@@ -198,7 +244,7 @@ export class OneCODataApi implements ICredentialType {
 				properties: {
 					value: 403,
 					message:
-						'The server answered 403 (forbidden). 1C is closed for other users right now, for example for an update or a backup: try again in a few minutes. If it is open, this 1C user has no right to OData.',
+						'Refused. With the 1C Connector: the connection key is wrong, the address is not the https address of n8n, or the 1C user lacks the role Access to the n8n service. Direct: 1C is closed right now, for example for an update or a backup, so try again in a few minutes. If it is open, this 1C user has no right to OData.',
 				},
 			},
 			{
@@ -206,10 +252,18 @@ export class OneCODataApi implements ICredentialType {
 				properties: {
 					value: 404,
 					message:
-						'No OData service at this address. Check the name of the publication letter by letter: capital letters count. If it is right, turn on the standard OData interface in the publication and restart the web server.',
+						'Nothing answers at this address. With the 1C Connector: publish its workflow, copy its Production URL, and let the web server of 1C serve extension services. Direct: check the name of the publication letter by letter, capital letters count. If it is right, turn on the standard OData interface in the publication and restart the web server.',
 				},
 			},
-			...[406, 500, 502, 503, 504].map((value) => ({
+			{
+				type: 'responseCode',
+				properties: {
+					value: 503,
+					message:
+						'1C did not answer. With the 1C Connector: 1C is not connected to n8n, or another 1C user is chosen there. Open Connection to n8n in 1C, and run the operation Check Connection here: it names the reason. Direct: 1C is busy, or it is being updated or restored right now. Try again in a minute.',
+				},
+			},
+			...[406, 500, 502, 504].map((value) => ({
 				type: 'responseCode',
 				properties: { value, message: UNAVAILABLE },
 			})),

@@ -1,0 +1,373 @@
+{
+	"name": "1C: website order with customer",
+	"nodes": [
+		{
+			"name": "Set Up",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [-20, -420],
+			"parameters": {
+				"content": "## Website order with customer\n1. In the three 1C nodes choose your credential (Access: Read and write). Then look at Object and at the field of the filter: n8n may have emptied them. Choose your own, press the round arrow beside Values to Send and fill in what is empty.\n2. In the webhook choose a Header Auth credential, and give its name and value to the website.\n3. The website sends one order as `{\"order_number\": \"1042\", \"customer\": {\"name\", \"fiscal_code\"}, \"items\": [{\"sku\", \"quantity\", \"price\"}]}`. A buyer without a fiscal code of 13 digits, the length in Moldova, becomes a new customer. For another country change 13 in all places. An order without its number, its items, a quantity or a price stops, and the website gets an error.\n4. Only the digits of a fiscal code count, so `MD 1003 600 012345` finds its customer. A customer that 1C has stays as it is: anybody can type the fiscal code of a firm. The typed name and code go into the comment of the order. When two customers in 1C have the code, the order stops.\n5. `Артикул` is the field of an item that holds the sku. If it has another name in your 1C, change it in the node Order.\n6. `[0]` in a table column stands for every row. The node counts no sums and no VAT: give them.\n7. The order is saved as a draft. Turn on Post Document when the figures are right.",
+				"width": 1100,
+				"height": 300
+			}
+		},
+		{
+			"name": "Order from the Website",
+			"type": "n8n-nodes-base.webhook",
+			"typeVersion": 2.1,
+			"position": [0, 0],
+			"webhookId": "0c6a4a55-5a0f-4a0e-9b1e-3f6f1f0f6c11",
+			"parameters": {
+				"httpMethod": "POST",
+				"path": "shop-order",
+				"authentication": "headerAuth",
+				"responseMode": "responseNode",
+				"options": {}
+			}
+		},
+		{
+			"name": "Has a Fiscal Code?",
+			"type": "n8n-nodes-base.if",
+			"typeVersion": 2.2,
+			"position": [220, 0],
+			"parameters": {
+				"conditions": {
+					"options": {
+						"caseSensitive": true,
+						"leftValue": "",
+						"typeValidation": "strict",
+						"version": 2
+					},
+					"conditions": [
+						{
+							"id": "7c1d3a86-41f5-4f0b-9d0e-2b6a4c8e5f02",
+							"leftValue": "={{ (String($json.body.customer.fiscal_code ?? '').replace(/\\D/g, '').match(/^\\d{13}$/) ?? [''])[0] }}",
+							"rightValue": "",
+							"operator": {
+								"type": "string",
+								"operation": "notEmpty",
+								"singleValue": true
+							}
+						}
+					],
+					"combinator": "and"
+				},
+				"options": {}
+			}
+		},
+		{
+			"name": "Find the Customer",
+			"type": "@polidataverse/n8n-nodes-1c.oneC",
+			"typeVersion": 3,
+			"position": [440, -80],
+			"alwaysOutputData": true,
+			"parameters": {
+				"resource": "record",
+				"operation": "getMany",
+				"object": {
+					"__rl": true,
+					"mode": "list",
+					"value": "Catalog_Контрагенты"
+				},
+				"searchText": "",
+				"filters": {
+					"conditions": [
+						{
+							"field": {
+								"__rl": true,
+								"mode": "list",
+								"value": "КодФискальный"
+							},
+							"operator": "eq",
+							"value": "={{ (String($json.body.customer.fiscal_code ?? '').replace(/\\D/g, '').match(/^\\d{13}$/) ?? [''])[0] }}"
+						}
+					]
+				},
+				"returnAll": false,
+				"limit": 2,
+				"simplify": true,
+				"options": {}
+			}
+		},
+		{
+			"name": "Is It in 1C?",
+			"type": "n8n-nodes-base.if",
+			"typeVersion": 2.2,
+			"position": [660, -80],
+			"parameters": {
+				"conditions": {
+					"options": {
+						"caseSensitive": true,
+						"leftValue": "",
+						"typeValidation": "strict",
+						"version": 2
+					},
+					"conditions": [
+						{
+							"id": "2f6c0a52-0e0b-4b58-a7a7-6a4de6c7b501",
+							"leftValue": "={{ $json.Ref_Key }}",
+							"rightValue": "",
+							"operator": {
+								"type": "string",
+								"operation": "notEmpty",
+								"singleValue": true
+							}
+						}
+					],
+					"combinator": "and"
+				},
+				"options": {}
+			}
+		},
+		{
+			"name": "New Customer",
+			"type": "@polidataverse/n8n-nodes-1c.oneC",
+			"typeVersion": 3,
+			"position": [880, 80],
+			"parameters": {
+				"resource": "record",
+				"operation": "create",
+				"object": {
+					"__rl": true,
+					"mode": "list",
+					"value": "Catalog_Контрагенты"
+				},
+				"startFrom": "empty",
+				"sourceId": "={{ (String($('Order from the Website').item.json.body.customer.fiscal_code ?? '').replace(/\\D/g, '').match(/^\\d{13}$/) ?? [''])[0] ? 'shop-customer-code-' + (String($('Order from the Website').item.json.body.customer.fiscal_code ?? '').replace(/\\D/g, '').match(/^\\d{13}$/) ?? [''])[0] : $('Order from the Website').item.json.body.order_number ? 'shop-customer-order-' + $('Order from the Website').item.json.body.order_number : '' }}",
+				"columns": {
+					"mappingMode": "defineBelow",
+					"value": {
+						"Description": "={{ $('Order from the Website').item.json.body.customer.name }}",
+						"КодФискальный": "={{ (String($('Order from the Website').item.json.body.customer.fiscal_code ?? '').replace(/\\D/g, '').match(/^\\d{13}$/) ?? [''])[0] }}"
+					},
+					"matchingColumns": [],
+					"schema": [
+						{
+							"id": "Description",
+							"displayName": "Наименование *",
+							"required": false,
+							"defaultMatch": false,
+							"canBeUsedToMatch": true,
+							"display": true,
+							"type": "string",
+							"removed": false
+						},
+						{
+							"id": "КодФискальный",
+							"displayName": "Фискальный код",
+							"required": false,
+							"defaultMatch": false,
+							"canBeUsedToMatch": true,
+							"display": true,
+							"type": "string",
+							"removed": false
+						}
+					],
+					"attemptToConvertTypes": false,
+					"convertFieldsToString": false
+				},
+				"options": {}
+			}
+		},
+		{
+			"name": "Order",
+			"type": "@polidataverse/n8n-nodes-1c.oneC",
+			"typeVersion": 3,
+			"position": [1100, -80],
+			"parameters": {
+				"resource": "record",
+				"operation": "create",
+				"object": {
+					"__rl": true,
+					"mode": "list",
+					"value": "Document_ЗаказКлиента"
+				},
+				"startFrom": "empty",
+				"sourceId": "=shop-order-{{ $('Order from the Website').item.json.body.order_number }}",
+				"columns": {
+					"mappingMode": "defineBelow",
+					"value": {
+						"Контрагент": "={{ $json.Ref_Key }}",
+						"СуммаДокумента": "={{ $('Order from the Website').item.json.body.items.reduce((sum, row) => sum + row.quantity * row.price, 0) }}",
+						"Комментарий": "=Website order {{ $('Order from the Website').item.json.body.order_number }}, {{ [$('Order from the Website').item.json.body.customer.name, $('Order from the Website').item.json.body.customer.fiscal_code].filter(Boolean).join(', ') }}",
+						"Товары.Номенклатура": "={{ { Артикул: String($('Order from the Website').item.json.body.items[0].sku ?? '').trim() } }}",
+						"Товары.Количество": "={{ $('Order from the Website').item.json.body.items[0].quantity }}",
+						"Товары.Цена": "={{ $('Order from the Website').item.json.body.items[0].price }}",
+						"Товары.Сумма": "={{ $('Order from the Website').item.json.body.items[0].quantity * $('Order from the Website').item.json.body.items[0].price }}"
+					},
+					"matchingColumns": [],
+					"schema": [
+						{
+							"id": "Контрагент",
+							"displayName": "Клиент (name or code) *",
+							"required": false,
+							"defaultMatch": false,
+							"canBeUsedToMatch": true,
+							"display": true,
+							"type": "string",
+							"removed": false
+						},
+						{
+							"id": "СуммаДокумента",
+							"displayName": "Сумма документа",
+							"required": false,
+							"defaultMatch": false,
+							"canBeUsedToMatch": true,
+							"display": true,
+							"type": "number",
+							"removed": false
+						},
+						{
+							"id": "Комментарий",
+							"displayName": "Комментарий",
+							"required": false,
+							"defaultMatch": false,
+							"canBeUsedToMatch": false,
+							"display": true,
+							"type": "string",
+							"removed": false
+						},
+						{
+							"id": "Товары.Номенклатура",
+							"displayName": "Товары › Номенклатура (name or code)",
+							"required": false,
+							"defaultMatch": false,
+							"canBeUsedToMatch": false,
+							"display": true,
+							"removed": false
+						},
+						{
+							"id": "Товары.Количество",
+							"displayName": "Товары › Количество",
+							"required": false,
+							"defaultMatch": false,
+							"canBeUsedToMatch": false,
+							"display": true,
+							"removed": false
+						},
+						{
+							"id": "Товары.Цена",
+							"displayName": "Товары › Цена",
+							"required": false,
+							"defaultMatch": false,
+							"canBeUsedToMatch": false,
+							"display": true,
+							"removed": false
+						},
+						{
+							"id": "Товары.Сумма",
+							"displayName": "Товары › Сумма",
+							"required": false,
+							"defaultMatch": false,
+							"canBeUsedToMatch": false,
+							"display": true,
+							"removed": false
+						}
+					],
+					"attemptToConvertTypes": false,
+					"convertFieldsToString": false
+				},
+				"post": false,
+				"options": {}
+			}
+		},
+		{
+			"name": "Answer the Website",
+			"type": "n8n-nodes-base.respondToWebhook",
+			"typeVersion": 1.5,
+			"position": [1320, -80],
+			"parameters": {
+				"respondWith": "json",
+				"responseBody": "={{ { order: $json.Number, key: $json.Ref_Key, repeated: $json._replayed === true } }}",
+				"options": {}
+			}
+		}
+	],
+	"connections": {
+		"Order from the Website": {
+			"main": [
+				[
+					{
+						"node": "Has a Fiscal Code?",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Has a Fiscal Code?": {
+			"main": [
+				[
+					{
+						"node": "Find the Customer",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "New Customer",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Find the Customer": {
+			"main": [
+				[
+					{
+						"node": "Is It in 1C?",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Is It in 1C?": {
+			"main": [
+				[
+					{
+						"node": "Order",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "New Customer",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"New Customer": {
+			"main": [
+				[
+					{
+						"node": "Order",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Order": {
+			"main": [
+				[
+					{
+						"node": "Answer the Website",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		}
+	},
+	"settings": {
+		"executionOrder": "v1"
+	},
+	"pinData": {}
+}

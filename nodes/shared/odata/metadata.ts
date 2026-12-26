@@ -8,7 +8,7 @@ import type {
 	XmlElement,
 } from '../types';
 import { parseXml } from '../xml/reader';
-import { mayHaveWritten, odataRequest } from './client';
+import { cancelSignalOf, mayHaveWritten, odataRequest } from './client';
 import { OneCError, oneCError, PUBLISH_HINT } from './errors';
 import { assertName } from './url';
 
@@ -54,7 +54,15 @@ const COLLECTED = new Set([
 	'Association',
 	'EntitySet',
 	'FunctionImport',
+	'EnumType',
 ]);
+
+const lists = new WeakMap<ODataModel, string[][]>();
+
+/** The lists of values that 1C has. $metadata does not say which field takes which. */
+export function valueLists(model: ODataModel): string[][] {
+	return lists.get(model) ?? [];
+}
 
 function unreadable(reason: string) {
 	return oneCError('BAD_RESPONSE', {
@@ -158,6 +166,12 @@ function addElement(model: ODataModel, el: XmlElement): void {
 		case 'FunctionImport':
 			addFunction(model, el, name);
 			break;
+		case 'EnumType':
+			lists.set(
+				model,
+				valueLists(model).concat([childrenNamed(el, 'Member').map((one) => attr(one, 'Name'))]),
+			);
+			break;
 	}
 }
 
@@ -239,8 +253,7 @@ export async function getModel(ctx: ClientContext): Promise<ODataModel> {
 		failure = error;
 	}
 	// A shared load runs under its first caller's cancel signal, so a caller that was not stopped loads again.
-	const signal =
-		'getExecutionCancelSignal' in ctx.fn ? ctx.fn.getExecutionCancelSignal() : undefined;
+	const signal = cancelSignalOf(ctx);
 	if (failure instanceof OneCError && failure.code === 'CANCELLED' && !signal?.aborted) {
 		return await cachedModel(ctx);
 	}
@@ -294,7 +307,7 @@ export const OBJECT_KINDS = new Set<SetKind>([
 	'task',
 ]);
 
-export const REGISTER_KINDS = new Set<SetKind>([
+const REGISTER_KINDS = new Set<SetKind>([
 	'informationRegister',
 	'accumulationRegister',
 	'accountingRegister',
@@ -315,6 +328,8 @@ export const TABLES: Readonly<Record<string, string>> = {
 	balance: 'Balance',
 	turnovers: 'Turnovers',
 	balanceAndTurnovers: 'BalanceAndTurnovers',
+	// Accounting entries with their analytics.
+	entries: 'RecordsWithExtDimensions',
 };
 
 export function setKind(set: string): SetKind {
@@ -330,6 +345,15 @@ export function entityTypeOf(model: ODataModel, set: string): EdmEntityType {
 	});
 }
 
+export function typesOf(fields: EdmProperty[]): Map<string, string> {
+	return new Map(fields.map((field) => [field.name, field.type]));
+}
+
+/** The type of each field of an entity set. */
+export function fieldTypes(model: ODataModel, set: string): Map<string, string> {
+	return typesOf(entityTypeOf(model, set).properties);
+}
+
 export function isTabularSection(model: ODataModel, set: string): boolean {
 	if (!model.entitySets.has(set)) return false;
 	// Parent and section names may both contain _, so every split point is checked against the model.
@@ -343,6 +367,13 @@ export function isTabularSection(model: ODataModel, set: string): boolean {
 
 export function isRecordTypeSet(set: string): boolean {
 	return set.endsWith('_RecordType');
+}
+
+/** The published sets that are objects of their own, not a table of one. */
+export function objectSets(model: ODataModel): string[] {
+	return [...model.entitySets.keys()].filter(
+		(set) => !isRecordTypeSet(set) && !isTabularSection(model, set),
+	);
 }
 
 export function functionsOf(model: ODataModel, set: string): EdmFunction[] {
@@ -370,12 +401,19 @@ export function findFunction(
 	return undefined;
 }
 
+/** The set that a link points to, if it is published. For the virtual tables of a register, that of its rows. */
 export function navigationTargetSet(
 	model: ODataModel,
 	set: string,
 	navName: string,
 ): string | undefined {
-	const nav = typeOfSet(model, set)?.navigation.find((n) => n.name === navName);
+	const navigation = [set, `${set}_RecordType`].flatMap(
+		(name) => typeOfSet(model, name)?.navigation ?? [],
+	);
+	const named = (name: string) => navigation.find((n) => n.name === name);
+	// A row with correspondence has AccountDr and AccountCr, or CurrencyDr and CurrencyCr, and its totals have Account,
+	// Currency and CurrencyBalanced.
+	const nav = named(navName) ?? named(`${navName.replace(/Balanced$/, '')}Dr`);
 	const target = nav && model.associationEnds.get(nav.relationship)?.get(nav.toRole);
 	if (target === undefined) return undefined;
 	for (const [name, typeName] of model.entitySets) {

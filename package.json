@@ -1,6 +1,6 @@
 {
 	"name": "@polidataverse/n8n-nodes-1c",
-	"version": "0.4.0",
+	"version": "0.5.0",
 	"description": "Connect n8n to 1C:Enterprise 8.3: catalogs, documents, registers, stock, prices, reports, print forms, files, events and AI-agent tools",
 	"license": "MIT",
 	"homepage": "https://github.com/VladyslavHaina/n8n-nodes-1c#readme",
@@ -23,9 +23,9 @@
 		"lint": "n8n-node lint",
 		"lint:fix": "n8n-node lint --fix",
 		"dev": "n8n-node dev",
-		"test": "tsc -p tsconfig.test.json && node --test \".test-dist/test/unit/**/*.test.js\"",
+		"test": "tsc -p tsconfig.test.json && node --test \".test-dist/test/unit/**/*.test.cjs\"",
 		"test:e2e": "bash test/e2e/run.sh",
-		"test:real": "tsc -p tsconfig.test.json && ONEC_REAL_URL=http://127.0.0.1:18080 node --test --test-concurrency=1 \".test-dist/test/real/*.test.js\""
+		"test:real": "tsc -p tsconfig.test.json && ONEC_REAL_URL=http://127.0.0.1:18080 node --test --test-concurrency=1 \".test-dist/test/real/*.test.cjs\""
 	},
 	"publishConfig": {
 		"access": "public"
@@ -38,15 +38,17 @@
 	],
 	"n8n": {
 		"n8nNodesApiVersion": 1,
-		"strict": false,
+		"strict": true,
 		"credentials": [
 			"dist/credentials/OneCODataApi.credentials.js",
-			"dist/credentials/OneCExchangeApi.credentials.js"
+			"dist/credentials/OneCExchangeApi.credentials.js",
+			"dist/credentials/OneCConnectorApi.credentials.js"
 		],
 		"nodes": [
 			"dist/nodes/OneC/OneC.node.js",
 			"dist/nodes/OneCTrigger/OneCTrigger.node.js",
-			"dist/nodes/OneCExchangeTrigger/OneCExchangeTrigger.node.js"
+			"dist/nodes/OneCExchangeTrigger/OneCExchangeTrigger.node.js",
+			"dist/nodes/OneCConnectorTrigger/OneCConnectorTrigger.node.js"
 		]
 	},
 	"devDependencies": {

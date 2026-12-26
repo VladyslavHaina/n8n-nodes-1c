@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.20">
+	<InformationRegister uuid="c670aa6f-a19a-512b-b594-5cff8ec088ba">
+		<InternalInfo>
+			<xr:GeneratedType name="InformationRegisterRecord.n8n_Соединитель" category="Record">
+				<xr:TypeId>6ead3a9e-def4-5bb0-a4be-40c00fa7f4fe</xr:TypeId>
+				<xr:ValueId>3b017771-391e-5ec5-b658-6f988a03ecf4</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="InformationRegisterManager.n8n_Соединитель" category="Manager">
+				<xr:TypeId>21475a88-3fef-5402-9ee3-c38afa465342</xr:TypeId>
+				<xr:ValueId>7532c65d-18b7-5709-8f57-8a9749dbb040</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="InformationRegisterSelection.n8n_Соединитель" category="Selection">
+				<xr:TypeId>0fd53eca-dc71-5a6f-a089-f624e098361e</xr:TypeId>
+				<xr:ValueId>c1253b87-4ff5-57a8-8388-db820b7a18de</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="InformationRegisterList.n8n_Соединитель" category="List">
+				<xr:TypeId>9d2ddcc7-743b-57a4-ac7e-63ce47c10da1</xr:TypeId>
+				<xr:ValueId>1da0cac7-4721-5541-95c1-3b8c8b4d13c0</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="InformationRegisterRecordSet.n8n_Соединитель" category="RecordSet">
+				<xr:TypeId>80007668-4a35-5ba6-a155-1a1d0fd3d6c0</xr:TypeId>
+				<xr:ValueId>c9520c26-8851-5ccd-9b75-8fc113f84ade</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="InformationRegisterRecordKey.n8n_Соединитель" category="RecordKey">
+				<xr:TypeId>847c83b5-f95a-590b-b75e-90e8b3855b60</xr:TypeId>
+				<xr:ValueId>fa23d0d3-36a3-5105-9ac2-a1603c9c4d81</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="InformationRegisterRecordManager.n8n_Соединитель" category="RecordManager">
+				<xr:TypeId>bcf65d03-b97e-537f-be8a-cc21e32a70d1</xr:TypeId>
+				<xr:ValueId>98955f8d-88e9-5c0c-aea9-834d77bbbf55</xr:ValueId>
+			</xr:GeneratedType>
+		</InternalInfo>
+		<Properties>
+			<Name>n8n_Соединитель</Name>
+			<Synonym><v8:item><v8:lang>ru</v8:lang><v8:content>Соединитель n8n</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>n8n connector</v8:content></v8:item><v8:item><v8:lang>ro</v8:lang><v8:content>Conector n8n</v8:content></v8:item></Synonym>
+		</Properties>
+		<ChildObjects>
+			<Resource uuid="e1f88e75-bf3e-5f81-82f8-08c8abc6899f">
+				<Properties>
+					<Name>Включен</Name>
+					<Type><v8:Type>xs:boolean</v8:Type></Type>
+				</Properties>
+			</Resource>
+			<Resource uuid="6bfa0c2e-954f-52dd-9dfe-c7e010616b86">
+				<Properties>
+					<Name>Адрес</Name>
+					<Type><v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>500</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers></Type>
+				</Properties>
+			</Resource>
+			<Resource uuid="9e372b82-0bb3-565d-8c27-2dcd0fe2e322">
+				<Properties>
+					<Name>Секрет</Name>
+					<Type><v8:Type>v8:ValueStorage</v8:Type></Type>
+				</Properties>
+			</Resource>
+			<Resource uuid="0adcdc8e-a1d3-516d-89ad-faec1749850e">
+				<Properties>
+					<Name>ЛокальныйАдрес</Name>
+					<Type><v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>500</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers></Type>
+				</Properties>
+			</Resource>
+			<Resource uuid="3b157a19-bd36-59bd-966b-4ad0910856e8">
+				<Properties>
+					<Name>Пользователь</Name>
+					<Type><v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>100</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers></Type>
+				</Properties>
+			</Resource>
+			<Resource uuid="7322509a-cffd-5149-9d3e-069747d5597c">
+				<Properties>
+					<Name>Места</Name>
+					<Type><v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>1000</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers></Type>
+				</Properties>
+			</Resource>
+			<Resource uuid="f2f4a483-d983-55ad-a546-f31e6ae107cd">
+				<Properties>
+					<Name>НовоеМесто</Name>
+					<Type><v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>500</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers></Type>
+				</Properties>
+			</Resource>
+			<Dimension uuid="23b41997-d084-5186-8f23-f9c02a8b619f">
+				<Properties>
+					<Name>Метка</Name>
+					<Type><v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>36</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers></Type>
+				</Properties>
+			</Dimension>
+		</ChildObjects>
+	</InformationRegister>
+</MetaDataObject>

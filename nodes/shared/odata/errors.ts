@@ -1,5 +1,6 @@
 import type { INode, JsonObject } from 'n8n-workflow';
 import { ExpressionError, NodeApiError, NodeOperationError } from 'n8n-workflow';
+import { CONNECTOR_HEADER } from '../connector';
 import type { OneCErrorCode, RequestKind } from '../types';
 
 export const MESSAGES: Record<OneCErrorCode, string> = {
@@ -43,8 +44,11 @@ export const MESSAGES: Record<OneCErrorCode, string> = {
 
 export const PUBLISH_HINT =
 	'If it exists in 1C, ask your 1C partner to add it to the standard OData interface content.';
+/** The same for version 3, which can do it itself. */
+const PUBLISH_OBJECTS =
+	'If it exists in 1C, publish it with System > Publish Objects (needs the 1C extension), or ask your 1C partner.';
 export const NOTHING_PUBLISHED =
-	'OData is on but publishes no objects. Ask your 1C partner to add them in the standard OData interface settings.';
+	'The connection works, but 1C shows no objects yet. Run System > Publish Objects (needs the 1C extension), or ask your 1C partner.';
 export const PASSWORD_EXPIRED =
 	'The password of the 1C user has expired or must be changed. Set a new one in 1C, then in the credential.';
 
@@ -220,6 +224,9 @@ const CANNOT_COMPARE =
 	/Нельзя сравнивать поля неограниченной длины|Cannot compare fields of unbounded length|Câmpurile cu lungime nelimitată și cele de tipuri incompatibile/;
 const CANNOT_SORT =
 	/Недопустимое поле для упорядочивания|Field may not be ordered|Aranjarea în acest câmp este interzisă/;
+/** What 1C says to Contains, Starts With or Is Empty on a field that takes a value of a list. */
+const CANNOT_LIKE =
+	/(?:Неверные параметры|Invalid parameters|Parametri incorecți) "(?:ПОДОБНО|LIKE)"/;
 // "deadlock detected", "was deadlocked on" and "lock request time out" are the words of the database behind a 1C server.
 export const LOCKED = new RegExp(
 	[
@@ -276,6 +283,8 @@ const CANNOT_COMPARE_MESSAGE =
 	'1C cannot compare this field that way. For a text of unlimited length use Contains or Starts With. For a field that holds several types use cast() in a raw filter.';
 const CANNOT_SORT_MESSAGE =
 	'1C cannot sort by this field: it is a text of unlimited length. Sort by another field.';
+const CANNOT_LIKE_MESSAGE =
+	'This field takes one value of a list. Use Equals with one of its values.';
 const ERROR_PAGE_MESSAGE =
 	'A web page with an error came back instead of data. It is from the web server in front of 1C or from 1C itself. Check the publication address and the web server.';
 // 1C words a plain HTTP refusal in the body of a platform exception too; these statuses mean what they say.
@@ -342,6 +351,9 @@ function isLongComputation(kind: RequestKind): boolean {
 	return kind === 'virtualTable' || kind === 'metadata';
 }
 
+const NO_WEB_SERVER =
+	'This 1C has no web server, so records and registers cannot be read or changed. Publish the base on a web server inside the firm; it needs no public address. Then enter its address in 1C, in Connection to n8n.';
+
 const HS_NOT_PUBLISHED =
 	'No HTTP service at this path. Check the path and that the service is published on the same 1C publication.';
 
@@ -366,6 +378,7 @@ function ownMessage(
 	if (code === 'NOT_PUBLISHED' && isPlatform) return ODATA_OFF_MESSAGE;
 	if (code !== 'BAD_QUERY') return undefined;
 	if (CANNOT_COMPARE.test(said)) return CANNOT_COMPARE_MESSAGE;
+	if (CANNOT_LIKE.test(said)) return CANNOT_LIKE_MESSAGE;
 	return CANNOT_SORT.test(said) ? CANNOT_SORT_MESSAGE : undefined;
 }
 
@@ -379,8 +392,10 @@ export function mapHttpError(
 ): OneCError {
 	const body = text ?? '';
 	const parsed = parseODataError(body);
-	// An HTTP service answers in the words of its handler, not in OData's.
-	const ownText = kind === 'hs' && !parsed.isOData && !parsed.isPlatform;
+	// An HTTP service answers in the words of its handler, not in OData's. What 1C refuses before one comes in plain
+	// words, and the connector hands that over for an OData request too.
+	const plain = kind === 'hs' || (status === 500 && !isHtmlPage(body));
+	const ownText = plain && !parsed.isOData && !parsed.isPlatform;
 	const oneCMessage = ownText ? messageOf(body) : parsed.oneCMessage;
 	const said = oneCMessage ?? '';
 	const failed = status === 500 && (ownText || parsed.oneCCode === '-1');
@@ -418,6 +433,73 @@ export function mapHttpError(
 		body: kind === 'hs' ? body : undefined,
 		retryable,
 	});
+}
+
+/**
+ * What the 1C Connector itself says; undefined when the answer is 1C's own. No error has an httpStatus: a write reads
+ * 503 as "not known whether 1C did it", which here only TIMEOUT and UNREACHABLE mean.
+ */
+export function mapConnectorError(
+	headers: Record<string, string>,
+	text: string,
+	kind: RequestKind,
+): OneCError | undefined {
+	const said = messageOf(asRecord(parseJson(text))?.message);
+	switch (headers[CONNECTOR_HEADER]) {
+		case 'answer':
+			return undefined;
+		case undefined:
+			return oneCError('NOT_PUBLISHED', {
+				message:
+					'No 1C Connector answers at this address. Publish its workflow and copy its Production URL into the credential.',
+			});
+		case 'offline': {
+			const last = said ? `last called n8n at ${said}` : 'has not called n8n yet';
+			return oneCError('BUSY', {
+				message: `1C is not connected: it ${last}. The request did not reach 1C. Check Connection to n8n in 1C.`,
+			});
+		}
+		case 'busy':
+		case 'full':
+			return oneCError('BUSY', {
+				message:
+					'1C is connected but busy with other requests, so this one did not reach it. Try again later.',
+				retryable: true,
+			});
+		case 'unanswered':
+			return oneCError('TIMEOUT', {
+				message: '1C took the request but did not answer in time.',
+				retryable: !isLongComputation(kind),
+			});
+		case 'lost':
+			return oneCError('TIMEOUT', {
+				message: 'n8n was restarted while 1C worked on the request.',
+				retryable: true,
+			});
+		case 'failed':
+			return oneCError('UNREACHABLE', {
+				message: '1C is connected but could not run the request.',
+				oneCMessage: said,
+			});
+		case 'no-web':
+			return oneCError('NOT_SUPPORTED', { message: NO_WEB_SERVER });
+		case 'refused':
+			return oneCError('AUTH_FAILED', { message: said });
+		case 'too-large':
+			return oneCError('RESPONSE_TOO_LARGE');
+		case 'key':
+			return oneCError('AUTH_FAILED', {
+				message: 'The 1C Connector refused the connection key. Copy it again from 1C.',
+			});
+		case 'https':
+			return oneCError('AUTH_FAILED', {
+				message: `The 1C Connector accepts plain http only inside your own network. Use its https address${said ? `: ${said}` : '.'}`,
+			});
+		default:
+			return oneCError('BAD_RESPONSE', {
+				message: `The 1C Connector refused the request (${headers[CONNECTOR_HEADER]}).`,
+			});
+	}
 }
 
 const RETRYABLE_UNREACHABLE = new Set([
@@ -480,6 +562,9 @@ export function toNodeError(
 	if (err instanceof NodeOperationError || err instanceof ExpressionError) return err;
 	const known = err instanceof OneCError ? err : undefined;
 	const e = known ?? oneCError('INTERNAL');
+	const node = fn.getNode();
+	const message =
+		node.typeVersion >= 3 ? e.message.replace(PUBLISH_HINT, PUBLISH_OBJECTS) : e.message;
 	let description: string | undefined;
 	if (!toolMode && known) {
 		const code = known.oneCCode === undefined ? undefined : `1C error code ${known.oneCCode}`;
@@ -488,13 +573,12 @@ export function toNodeError(
 		description = sanitize(String(asRecord(err)?.message ?? err)) || undefined;
 	}
 	// A fresh cause: the helper's error holds the request options and the Authorization header.
-	const cause = new OneCError(e.code, e.message);
-	const node = fn.getNode();
+	const cause = new OneCError(e.code, message);
 	if (OPERATION_CODES.has(e.code)) {
 		return new NodeOperationError(node, cause, { itemIndex, description });
 	}
 	return new NodeApiError(node, cause as unknown as JsonObject, {
-		message: e.message,
+		message,
 		description,
 		httpCode: e.httpStatus === undefined ? e.code : String(e.httpStatus),
 		itemIndex,

@@ -1,7 +1,13 @@
 import type { IDataObject, INodeExecutionData } from 'n8n-workflow';
 import { sleep } from 'n8n-workflow';
-import { LOCKED_DELAYS_MS } from '../../shared/constants';
-import { batchVersion, extensionLost, saveBatch } from '../../shared/extension';
+import { LOCKED_DELAYS_MS, MAX_OR_VALUES } from '../../shared/constants';
+import {
+	batchVersion,
+	extensionLost,
+	inSafeMode,
+	requireExtension,
+	saveBatch,
+} from '../../shared/extension';
 import { odataRequest } from '../../shared/odata/client';
 import {
 	invalid,
@@ -13,9 +19,18 @@ import {
 	PUBLISH_HINT,
 	RUN_AGAIN,
 } from '../../shared/odata/errors';
+
 import { andAll } from '../../shared/odata/filter';
+import type { Found, Near } from '../../shared/odata/links';
 import { expectRecords, findLinks } from '../../shared/odata/links';
-import { assertCleanText, booleanLiteral, EMPTY_DATE, nowLocal } from '../../shared/odata/literals';
+import {
+	assertCleanText,
+	booleanLiteral,
+	EMPTY_DATE,
+	EMPTY_GUID,
+	guidLiteral,
+	nowLocal,
+} from '../../shared/odata/literals';
 import type { SetKind } from '../../shared/odata/metadata';
 import {
 	entityTypeOf,
@@ -24,8 +39,10 @@ import {
 	OBJECT_KINDS,
 	setKind,
 	tabularSections,
+	typesOf,
 } from '../../shared/odata/metadata';
 import { ALL_NAMES, linkOfName, withNameFields, withNames } from '../../shared/odata/names';
+import { fetchRows } from '../../shared/odata/paging';
 import {
 	actionPath,
 	assertName,
@@ -34,25 +51,29 @@ import {
 	searchFilter,
 	selectList,
 } from '../../shared/odata/url';
-import { cleanRecord } from '../../shared/output';
+import { cleanRecord, inOrder } from '../../shared/output';
 import type { ActionContext, ActionRunner, OneCErrorCode } from '../../shared/types';
 import { uuidFromKey } from '../../shared/uuid';
 import type { Row } from './common';
 import {
 	chosenFields,
+	chunks,
 	filterOf,
 	isSimple,
 	limitsOf,
 	namesIfPossible,
 	namesWanted,
+	onlyAllowed,
 	orderOf,
+	orSayPartly,
 	param,
 	readList,
 	readNames,
 	readText,
-	typesOf,
+	textOf,
 } from './common';
-import { coerce, differences, fieldFor, guidOf, valueOf } from './values';
+import type { FieldRules } from './values';
+import { coerce, differences, fieldFor, guidOf, ownersFirst, ruledValue, valueOf } from './values';
 
 interface Target {
 	set: string;
@@ -103,8 +124,12 @@ const MAX_NAMES = 30;
 // The kinds of which the batch action of the extension writes every field that OData writes.
 const BATCH_KINDS = new Set<SetKind>(['catalog', 'document']);
 const SAFE = 'Running it again is safe.';
+const EARLIER =
+	'An earlier run saved this record, and the data of this run was not used. Change it with Update, then post it.';
 // A second run finds an unposted document and leaves it so.
 const POST_FIRST = 'Post it yourself before you run this again.';
+const postedMessage = (safeMode: boolean) =>
+	`The document is posted. Set it to Unposted with Change State, update it, then set it to Posted. With ${safeMode ? 'Safe mode of the 1C extension switched off' : 'the 1C extension'} this is one step.`;
 const OLD_MOVEMENTS =
 	'The change is saved, but somebody posted the document at the same moment, so its register records still show the old data. Unpost the document and post it again.';
 
@@ -131,7 +156,10 @@ function notInMetadata(name: string, set: string): OneCError {
 	});
 }
 
-async function target(ctx: ActionContext, set = param(ctx, 'entitySet', '')): Promise<Target> {
+export async function target(
+	ctx: ActionContext,
+	set = param(ctx, 'entitySet', ''),
+): Promise<Target> {
 	assertName(set);
 	const kind = setKind(set);
 	if (!OBJECT_KINDS.has(kind)) {
@@ -158,7 +186,9 @@ async function target(ctx: ActionContext, set = param(ctx, 'entitySet', '')): Pr
 }
 
 function readKey(ctx: ActionContext): string {
-	return guidOf(ctx.fn.getNodeParameter('key', ctx.itemIndex, ''));
+	const key = guidOf(ctx.fn.getNodeParameter('key', ctx.itemIndex, ''));
+	if (key === EMPTY_GUID) throw invalid('Key is empty. Give the Ref_Key of a record.');
+	return key;
 }
 
 function selection(ctx: ActionContext, t: Target, names: boolean, allTables: boolean): Selection {
@@ -276,29 +306,69 @@ async function list(
 
 async function getMany(ctx: ActionContext): Promise<INodeExecutionData[]> {
 	const t = await target(ctx);
-	const filter = filterOf(ctx, t.fields, notDeleted(ctx, t));
+	// From version 3, which has found them with a query.
+	const keys = param(ctx, 'keys', null) as string[] | null;
+	if (keys !== null) return await byKeys(ctx, t, keys);
+	const text = readText(ctx, 'searchText', 'Search Text');
+	const filter = filterOf(
+		ctx,
+		t.fields,
+		notDeleted(ctx, t),
+		text.trim() === '' ? undefined : searched(ctx, t, text),
+		noFolders(ctx, t, true),
+	);
 	return await list(ctx, t, filter, orderOf(ctx, t.fields, ['Ref_Key']));
+}
+
+/** The records with these keys, in the same order. */
+async function byKeys(
+	ctx: ActionContext,
+	t: Target,
+	keys: string[],
+): Promise<INodeExecutionData[]> {
+	const allTables = param(ctx, 'includeTables', false) === true;
+	return await namesIfPossible(namesWanted(ctx), async (names) => {
+		const { select, keep } = selection(ctx, t, names, allTables);
+		const found = new Map<string, INodeExecutionData>();
+		for (const group of chunks(keys, MAX_OR_VALUES)) {
+			const query: Array<[string, string]> = [
+				['$select', select],
+				['$filter', group.map((key) => `Ref_Key eq ${guidLiteral(key)}`).join(' or ')],
+				['$orderby', 'Ref_Key asc'],
+			];
+			if (ctx.toolMode || onlyAllowed(ctx)) query.push(['allowedOnly', 'true']);
+			const read = fetchRows(ctx.client, entityPath(t.set), query, group.length);
+			for (const row of await orSayPartly(ctx, read)) {
+				found.set(guidOf(row.Ref_Key), { json: output(row, t, ctx.toolMode, keep) });
+			}
+		}
+		return keys.flatMap((key) => found.get(guidOf(key)) ?? []);
+	});
 }
 
 async function search(ctx: ActionContext): Promise<INodeExecutionData[]> {
 	const text = readText(ctx, 'searchText', 'Search Text');
+	const t = await target(ctx);
+	const filter = andAll([searched(ctx, t, text), noFolders(ctx, t, false), notDeleted(ctx, t)]);
+	// 1C cannot sort by a text of unlimited length. By the key it sorts a catalog by name and documents by date.
+	return await list(ctx, t, filter, 'Ref_Key asc');
+}
+
+function searched(ctx: ActionContext, t: Target, text: string): string {
 	const fields = readNames(ctx, 'searchFields', 'Search Fields', ['Description']);
 	const ignoreDiacritics = param(ctx, 'ignoreDiacritics', true) !== false;
-	const includeFolders = param(ctx, 'includeFolders', false) === true;
-	const t = await target(ctx);
 	for (const field of fields) {
 		if (!t.fields.has(field)) throw notInMetadata(field, t.set);
 		if (t.fields.get(field) !== 'Edm.String') {
 			throw invalid(`${field} is not a text field, so it cannot be searched.`);
 		}
 	}
-	const filter = andAll([
-		searchFilter(text, fields, { ignoreDiacritics, toolMode: ctx.toolMode }),
-		includeFolders || !t.fields.has('IsFolder') ? undefined : 'IsFolder eq false',
-		notDeleted(ctx, t),
-	]);
-	// 1C cannot sort by a text of unlimited length. By the key it sorts a catalog by name and documents by date.
-	return await list(ctx, t, filter, 'Ref_Key asc');
+	return searchFilter(text, fields, { ignoreDiacritics, toolMode: ctx.toolMode });
+}
+
+function noFolders(ctx: ActionContext, t: Target, fallback: boolean): string | undefined {
+	const include = param(ctx, 'includeFolders', fallback) === true;
+	return include || !t.fields.has('IsFolder') ? undefined : 'IsFolder eq false';
 }
 
 /** Whether 1C lets this field of an object of this kind be written. */
@@ -322,7 +392,7 @@ function namesFor(t: Target, place: string): string {
 		? [...columns.keys()].filter((name) => name !== 'Ref_Key' && name !== 'LineNumber')
 		: [...[...t.fields.keys()].filter((name) => writable(t, name)), ...t.sections.keys()];
 	const more = names.length - MAX_NAMES;
-	return `${place} takes ${names.slice(0, MAX_NAMES).join(', ')}${more > 0 ? ` and ${more} more, which Metadata > Describe Object lists` : ''}.`;
+	return `${place} takes ${names.slice(0, MAX_NAMES).join(', ')}${more > 0 ? ` and ${more} more. Describe the object to see them all` : ''}.`;
 }
 
 async function tableRows(
@@ -332,22 +402,33 @@ async function tableRows(
 	rowFields: Map<string, string>,
 	value: unknown,
 	lookUp: boolean,
+	rules: FieldRules | null,
+	record: Near,
 ): Promise<Row[]> {
 	if (!Array.isArray(value) || !value.every(isRow)) {
 		throw invalid(`Data field ${name} is a tabular section: give it as a list of row objects.`);
 	}
+	const set = `${t.set}_${name}`;
 	const lines: Row[] = [];
 	for (const row of value) {
 		// 1C wants rows numbered 1 to n in order; a row's Ref_Key is its owner's key, set by 1C.
 		const line: Row = { LineNumber: lines.length + 1 };
-		for (const [given, cell] of Object.entries(row)) {
+		const near: Near = [{ set, row: () => line }, ...record];
+		const cells = lookUp
+			? await ownersFirst(ctx, set, rules, `${name}.`, row)
+			: Object.entries(row);
+		for (const [given, cell] of cells) {
 			if (given === 'LineNumber' || given === 'Ref_Key') continue;
 			const field = fieldFor(rowFields, given) as string;
 			const type = rowFields.get(field) as string;
-			const label = `Data field ${name}.${given}`;
-			line[field] = lookUp
-				? await valueOf(ctx, `${t.set}_${name}`, field, type, cell, label)
-				: coerce(label, type, cell);
+			const label = `${name}.${given}, row ${lines.length + 1}`;
+			const ruled = await ruledValue(ctx, rules, `${name}.`, field, row, cell, label, near);
+			if (ruled !== undefined) Object.assign(line, ruled);
+			else {
+				line[field] = lookUp
+					? await valueOf(ctx, set, field, type, cell, label, near)
+					: coerce(label, type, cell);
+			}
 		}
 		lines.push(line);
 	}
@@ -406,13 +487,16 @@ function withoutNames(rows: unknown, types: Map<string, string>): unknown {
 
 /**
  * Checks every name against the metadata and gives the values the form 1C takes. With `lookUp`, a link may be the
- * code or name of its record; version 1 takes only keys, as before.
+ * code or name of its record; version 1 takes only keys, as before. `key` is the record that the data is for, and
+ * `base` the one in 1C that its other fields come from.
  */
-async function prepare(
+export async function prepare(
 	ctx: ActionContext,
 	t: Target,
 	data: Row,
+	{ key, base }: { key?: string; base?: Found } = {},
 	lookUp = isSimple(ctx),
+	rules = param(ctx, 'fieldRules', null) as FieldRules | null,
 ): Promise<Row> {
 	const fieldIn = (types: Map<string, string>, name: string) =>
 		lookUp || types.has(name) ? fieldFor(types, name) : undefined;
@@ -448,23 +532,39 @@ async function prepare(
 			: '';
 		// A name that the kept description lacks may be new in 1C: with this code the description is read again.
 		throw oneCError(unknown ? 'NAME_NOT_FOUND' : 'INVALID_INPUT', {
-			message: `Data has fields that cannot be written to ${t.set}: ${[...refused].join(', ').slice(0, 300)}. Use field names from the 1C metadata. ${[...places].map((place) => namesFor(t, place)).join(' ')} 1C sets Ref_Key, DataVersion, Predefined and PredefinedDataName itself.${state} To post a document use the Post operation, not Posted, and for DeletionMark use Set Deletion Mark. IsFolder can be written only on catalogs.`,
+			message: `Data has fields that cannot be written to ${t.set}: ${[...refused].join(', ').slice(0, 300)}. Use field names from the 1C metadata. ${[...places].map((place) => namesFor(t, place)).join(' ')} 1C sets Ref_Key, DataVersion, Predefined and PredefinedDataName itself.${state} Posting a document and marking it for deletion are operations of their own. IsFolder can be written only on catalogs.`,
 		});
 	}
 	if (lookUp) await findLinks(ctx, await ctx.model(), [{ set: t.set, data }]);
 	const body: Row = {};
-	for (const [name, value] of Object.entries(data)) {
+	const record: Near = [{ set: t.set, row: () => ({ Ref_Key: key, ...body }) }];
+	if (base !== undefined && (await ctx.model()).entitySets.has(base.set)) {
+		let stored: Promise<Row> | undefined;
+		const read = async () => await readRow(ctx, keyPath(base.set, base.key), '**');
+		record.push({ set: base.set, row: async () => await (stored ??= read()) });
+	}
+	const fields = lookUp ? await ownersFirst(ctx, t.set, rules, '', data) : Object.entries(data);
+	const isTable = ([name]: [string, unknown]) => t.sections.has(name);
+	// A row of a table may need the owner that stands in the record.
+	for (const [name, value] of [
+		...fields.filter((one) => !isTable(one)),
+		...fields.filter(isTable),
+	]) {
 		const rowFields = t.sections.get(name);
 		if (rowFields) {
-			body[name] = await tableRows(ctx, t, name, rowFields, value, lookUp);
+			body[name] = await tableRows(ctx, t, name, rowFields, value, lookUp, rules, record);
 			continue;
 		}
 		const field = fieldIn(t.fields, name) as string;
 		const type = t.fields.get(field) as string;
 		const label = `Data field ${name}`;
-		body[field] = lookUp
-			? await valueOf(ctx, t.set, field, type, value, label)
-			: coerce(label, type, value);
+		const ruled = await ruledValue(ctx, rules, '', field, data, value, label, record);
+		if (ruled !== undefined) Object.assign(body, ruled);
+		else {
+			body[field] = lookUp
+				? await valueOf(ctx, t.set, field, type, value, label, record)
+				: coerce(label, type, value);
+		}
 	}
 	return body;
 }
@@ -486,9 +586,10 @@ function written(
 	const json = output(answer, t, ctx.toolMode);
 	const warnings = differences(sent, answer, t.fields);
 	for (const [name, types] of t.sections) {
-		const [lines, back] = [sent[name], answer[name]];
+		const lines = sent[name];
+		const back = Array.isArray(answer[name]) ? inOrder(answer[name]) : [];
 		// A table that came back with all its rows is compared cell by cell.
-		if (!Array.isArray(lines) || !Array.isArray(back) || back.length !== lines.length) continue;
+		if (!Array.isArray(lines) || back.length !== lines.length) continue;
 		lines.forEach((line: Row, row) => {
 			const stored = isRow(back[row]) ? back[row] : {};
 			warnings.push(...differences(line, stored, types, `${name}, row ${row + 1}, `));
@@ -515,24 +616,57 @@ function sourceKey(value: string): string {
 }
 
 async function create(ctx: ActionContext): Promise<INodeExecutionData[]> {
-	const idempotencyKey = sourceKey(readText(ctx, 'idempotencyKey', 'Idempotency Key'));
+	// Version 3 makes the key itself, from more than one kind of source.
+	const newKey = param(ctx, 'newKey', null) as string | null;
+	const source = newKey ?? sourceKey(readText(ctx, 'idempotencyKey', 'Idempotency Key'));
 	const t = await target(ctx);
 	const post = param(ctx, 'postDocument', false) === true;
 	if (post && t.kind !== 'document') throw notDocument(t.set);
-	const key = uuidFromKey(`${t.set}\n${idempotencyKey}`);
+	const key = newKey ?? uuidFromKey(`${t.set}\n${source}`);
 	const path = keyPath(t.set, key);
 	// The simpler form looks links up by name, and a name may have changed since the record was created.
 	const known = isSimple(ctx) ? await findRow(ctx, path) : undefined;
-	const data = known ? {} : await newData(ctx, t);
+	const data = known ? {} : await newData(ctx, t, key);
 	const existing = isSimple(ctx) ? known : await findRow(ctx, path);
+	const more = moreOf(ctx);
 	const json = existing
 		? { ...output(existing, t, ctx.toolMode), _replayed: true }
-		: await createOnce(ctx, t, key, data);
-	return [{ json: post ? { ...json, ...(await postSaved(ctx, t, key)) } : json }];
+		: more === null
+			? await createOnce(ctx, t, key, data)
+			: await createFilled(ctx, t, key, data, more);
+	// Version 3 says itself that somebody has deleted the record since.
+	if (newKey !== null && existing?.DeletionMark === true) return [{ json }];
+	// createOnce also finds what this run itself has saved, after an answer that got lost.
+	const earlier = existing !== undefined || (more !== null && json._replayed === true);
+	return [{ json: post ? { ...json, ...(await postSaved(ctx, t, key, earlier)) } : json }];
 }
 
-async function newData(ctx: ActionContext, t: Target): Promise<Row> {
-	const data = await prepare(ctx, t, givenData(ctx, t));
+/** What only the extension can do with a record: basedOn or copyOf, and added. */
+function moreOf(ctx: ActionContext): Row | null {
+	return param(ctx, 'more', null) as Row | null;
+}
+
+async function createFilled(
+	ctx: ActionContext,
+	t: Target,
+	key: string,
+	data: Row,
+	more: Row,
+): Promise<IDataObject> {
+	await requireExtension(ctx.client, '1.2.0');
+	const item = { type: t.set, mode: 'create', id: key, data, checkRequired: false, ...more };
+	const { items } = await saveBatch(ctx.client, { items: [item] }).catch(unanswered);
+	const stored = await readRow(ctx, keyPath(t.set, key)).catch(() => undefined);
+	const json = written(ctx, t, key, data, stored);
+	// Another run has made the record since this one looked for it.
+	const made = Array.isArray(items) && isRow(items[0]) && items[0].result === 'unchanged';
+	return made ? { ...json, _replayed: true } : json;
+}
+
+async function newData(ctx: ActionContext, t: Target, key: string): Promise<Row> {
+	// From version 3: the record that a copy is made of, or that the new one is based on.
+	const base = (param(ctx, 'base', null) as Found | null) ?? undefined;
+	const data = await prepare(ctx, t, givenData(ctx, t), { key, base });
 	if (t.kind !== 'document' || (data.Date ?? EMPTY_DATE) !== EMPTY_DATE) return data;
 	if (isSimple(ctx)) return { ...data, Date: nowLocal(ctx.timeZone) };
 	throw invalid(
@@ -564,8 +698,13 @@ async function createOnce(
 	return { ...written(ctx, t, key, data, recovered), _replayed: true };
 }
 
-/** Posts a document this run has just saved. A failure must say that the document stays in 1C, unposted. */
-async function postSaved(ctx: ActionContext, t: Target, key: string): Promise<IDataObject> {
+/** Posts a document that this run, or an `earlier` one, has saved. A failure must say that it stays in 1C, unposted. */
+async function postSaved(
+	ctx: ActionContext,
+	t: Target,
+	key: string,
+	earlier = false,
+): Promise<IDataObject> {
 	const posted = await setPosted(ctx, t, key, true).catch(async (error: unknown) => {
 		// 1C may have posted it and only the answer was lost.
 		const path = keyPath(t.set, key);
@@ -574,7 +713,7 @@ async function postSaved(ctx: ActionContext, t: Target, key: string): Promise<ID
 		if (error instanceof OneCError) {
 			const state = now ? 'but not posted.' : 'but may not be posted. Check it in 1C.';
 			const reason = error.message.replace(` ${NOTHING_SAVED}`, '');
-			error.message = `${reason} The document is saved in 1C ${state}`;
+			error.message = `${reason} The document is saved in 1C ${state}${earlier ? ` ${EARLIER}` : ''}`;
 		}
 		throw error;
 	});
@@ -585,7 +724,9 @@ async function update(ctx: ActionContext, attempt = 0): Promise<INodeExecutionDa
 	const key = readKey(ctx);
 	const expected = readText(ctx, 'expectedDataVersion', 'Expected Data Version').trim();
 	const t = await target(ctx);
-	const data = await prepare(ctx, t, givenData(ctx, t));
+	const post = param(ctx, 'postDocument', false) === true;
+	if (post && t.kind !== 'document') throw notDocument(t.set);
+	const data = await prepare(ctx, t, givenData(ctx, t), { key, base: { set: t.set, key } });
 	const current = await readFields(ctx, t, keyPath(t.set, key), ['DataVersion', 'Posted']);
 	if (expected !== '' && current.DataVersion !== expected) throw oneCError('CONFLICT');
 	const again = t.kind === 'document' && param(ctx, 'repost', false) === true;
@@ -596,9 +737,16 @@ async function update(ctx: ActionContext, attempt = 0): Promise<INodeExecutionDa
 				: 'The document is posted. Unpost it, update, then post again.',
 		});
 	}
-	const change = async () =>
-		(await updateAtOnce(ctx, t, key, data, again, expected)) ??
-		(await updateInSteps(ctx, t, key, data, again, current));
+	// Version 3: a posted document is changed in one transaction or not at all.
+	const oneStep = param(ctx, 'oneStepOnly', false) === true;
+	const whole = oneStep && current.Posted === true;
+	const change = async () => {
+		const done = await updateAtOnce(ctx, t, key, data, again, expected, whole);
+		if (done === undefined && whole) {
+			throw oneCError('CONFIGURATION', { message: postedMessage(inSafeMode(ctx.client)) });
+		}
+		return done ?? (await updateInSteps(ctx, t, key, data, again, current));
+	};
 	const json = await change().catch(async (error: unknown) => {
 		// Somebody else saved the record at the same moment, and 1C took nothing of ours. The record may be posted now or
 		// have another version than expected, so all of it starts anew.
@@ -611,7 +759,9 @@ async function update(ctx: ActionContext, attempt = 0): Promise<INodeExecutionDa
 		const [item] = await update(ctx, attempt + 1);
 		return item.json;
 	});
-	if (again && json.Posted === false) {
+	if (post && json.Posted !== true)
+		return [{ json: { ...json, ...(await postSaved(ctx, t, key)) } }];
+	if (again && !oneStep && json.Posted === false) {
 		const warnings = Array.isArray(json._warnings) ? json._warnings : [];
 		json._warnings = [...warnings, 'The document was not posted before, so it was not posted now.'];
 	}
@@ -626,11 +776,16 @@ async function updateAtOnce(
 	data: Row,
 	again: boolean,
 	expected: string,
+	whole: boolean,
 ): Promise<IDataObject | undefined> {
-	if (!BATCH_KINDS.has(t.kind) || (!again && expected === '')) return undefined;
-	const version = await batchVersion(ctx.client);
-	// Version 1.0.0 of the extension does not compare the DataVersion.
-	if (version === undefined || (!again && version === '1.0.0')) return undefined;
+	const more = moreOf(ctx);
+	if (more !== null) await requireExtension(ctx.client, '1.2.0');
+	else {
+		if (!BATCH_KINDS.has(t.kind) || (!again && expected === '')) return undefined;
+		const version = await batchVersion(ctx.client);
+		// Version 1.0.0 of the extension does not compare the DataVersion.
+		if (version === undefined || (!again && version === '1.0.0')) return undefined;
+	}
 	const item = {
 		type: t.set,
 		mode: 'update',
@@ -639,13 +794,15 @@ async function updateAtOnce(
 		// 1C runs no such check over OData.
 		checkRequired: false,
 		...(expected === '' ? {} : { version: expected }),
+		...more,
 	};
 	try {
 		await saveBatch(ctx.client, { items: [item] });
 	} catch (error) {
 		// The extension refuses a text that OData cuts. Nothing is saved in either case.
 		const refused = error instanceof OneCError && error.code === 'INVALID_VALUE';
-		if (refused || extensionLost(ctx.client, error)) return undefined;
+		if (more === null && ((refused && !whole) || extensionLost(ctx.client, error)))
+			return undefined;
 		return unanswered(error);
 	}
 	const stored = await readRow(ctx, keyPath(t.set, key)).catch(() => undefined);
@@ -715,14 +872,19 @@ function halfDone(error: unknown, state: string): never {
 }
 
 /** A yes/no value, also when an expression gives it as text. */
-function yes(value: unknown): boolean {
+export function yes(value: unknown): boolean {
 	return booleanLiteral(value as boolean | string) === 'true';
 }
 
-/** Saves the records of one item in one 1C transaction, through the extension. */
-async function saveTogether(ctx: ActionContext): Promise<INodeExecutionData[]> {
+/** The list of Save Several Together. */
+export function readRecords(ctx: ActionContext): Row[] {
 	const raw = param(ctx, 'records', '[]');
 	const records = typeof raw === 'string' ? parseJson(raw) : raw;
+	if (records === undefined && textOf(raw) !== '') {
+		throw invalid(
+			'Records is not valid JSON. A text that may hold quotes or line breaks goes in as {{ JSON.stringify($json.name) }}, without quotes around it.',
+		);
+	}
 	if (!Array.isArray(records) || records.length === 0 || !records.every(isRow)) {
 		throw invalid(
 			'Records must be a list of objects, such as [{"object": "Catalog_…", "sourceId": "shop-1", "data": {}}].',
@@ -731,9 +893,11 @@ async function saveTogether(ctx: ActionContext): Promise<INodeExecutionData[]> {
 	if (records.length > MAX_TOGETHER) {
 		throw invalid(`One transaction takes at most ${MAX_TOGETHER} records.`);
 	}
-	const checkOnly = yes(param(ctx, 'checkOnly', false));
-	const checkRequired = yes(param(ctx, 'checkRequired', true));
-	// Any record of the list may link to any other before 1C has it.
+	return records;
+}
+
+/** Looks the links of all the records up with few requests. Any record may link to any other before 1C has it. */
+export async function findTogether(ctx: ActionContext, records: Row[]): Promise<void> {
 	expectRecords(
 		ctx,
 		records
@@ -747,31 +911,15 @@ async function saveTogether(ctx: ActionContext): Promise<INodeExecutionData[]> {
 			typeof object === 'string' && isRow(data) ? [{ set: object, data }] : [],
 		),
 	);
-	const items: Row[] = [];
-	for (const [index, record] of records.entries()) {
-		const place = `Record ${index + 1}`;
-		const t = await target(ctx, record.object);
-		const data = record.data ?? {};
-		if (!isRow(data)) throw invalid(`${place}: data must be an object with field values.`);
-		const { Ref_Key: key, sourceId, post } = record;
-		const named =
-			typeof sourceId === 'string' ? sourceId.trim() !== '' : typeof sourceId === 'number';
-		if (named === (key !== undefined)) {
-			throw invalid(
-				`${place}: give either sourceId, a text or a number, to create the record once, or Ref_Key, to change an existing one.`,
-			);
-		}
-		const id = named ? uuidFromKey(`${t.set}\n${sourceKey(String(sourceId))}`) : guidOf(key);
-		items.push({
-			type: t.set,
-			mode: named ? 'create' : 'update',
-			id,
-			data: await prepare(ctx, t, data, true),
-			...(post === undefined ? {} : { post: yes(post) }),
-			checkRequired,
-		});
-	}
-	const answer = await saveBatch(ctx.client, { dryRun: checkOnly, items }).catch(unanswered);
+}
+
+export async function sendTogether(
+	ctx: ActionContext,
+	records: Row[],
+	items: Row[],
+): Promise<INodeExecutionData[]> {
+	const dryRun = yes(param(ctx, 'checkOnly', false));
+	const answer = await saveBatch(ctx.client, { dryRun, items }).catch(unanswered);
 	const { items: saved, messages } = answer;
 	if (!Array.isArray(saved) || saved.length !== records.length || !saved.every(isRow)) {
 		throw oneCError('BAD_RESPONSE');
@@ -785,6 +933,58 @@ async function saveTogether(ctx: ActionContext): Promise<INodeExecutionData[]> {
 			...(i === 0 && Array.isArray(messages) && messages.length > 0 ? { _messages: messages } : {}),
 		} as IDataObject,
 	}));
+}
+
+/** Any error about one record of Save Several Together says which record it is. */
+export async function ofRecord<T>(place: string, run: Promise<T>): Promise<T> {
+	return await run.catch((error: unknown) => {
+		if (error instanceof OneCError && !error.message.startsWith(place)) {
+			error.message = `${place}: ${error.message}`;
+		}
+		throw error;
+	});
+}
+
+/** Saves the records of one item in one 1C transaction, through the extension. */
+async function saveTogether(ctx: ActionContext): Promise<INodeExecutionData[]> {
+	const records = readRecords(ctx);
+	const checkRequired = yes(param(ctx, 'checkRequired', true));
+	await findTogether(ctx, records);
+	const items: Row[] = [];
+	for (const [index, record] of records.entries()) {
+		const place = `Record ${index + 1}`;
+		items.push(await ofRecord(place, entryOf(ctx, record, place, checkRequired)));
+	}
+	return await sendTogether(ctx, records, items);
+}
+
+async function entryOf(
+	ctx: ActionContext,
+	record: Row,
+	place: string,
+	checkRequired: boolean,
+): Promise<Row> {
+	const t = await target(ctx, record.object);
+	const data = record.data ?? {};
+	if (!isRow(data)) throw invalid(`${place}: data must be an object with field values.`);
+	const { Ref_Key: key, sourceId, post } = record;
+	const named =
+		typeof sourceId === 'string' ? sourceId.trim() !== '' : typeof sourceId === 'number';
+	if (named === (key !== undefined)) {
+		throw invalid(
+			`${place}: give either sourceId, a text or a number, to create the record once, or Ref_Key, to change an existing one.`,
+		);
+	}
+	const id = named ? uuidFromKey(`${t.set}\n${sourceKey(String(sourceId))}`) : guidOf(key);
+	const at = { key: id, base: named ? undefined : { set: t.set, key: id } };
+	return {
+		type: t.set,
+		mode: named ? 'create' : 'update',
+		id,
+		data: await prepare(ctx, t, data, at, true),
+		...(post === undefined ? {} : { post: yes(post) }),
+		checkRequired,
+	};
 }
 
 async function setDeletionMark(ctx: ActionContext): Promise<INodeExecutionData[]> {
@@ -872,6 +1072,35 @@ async function setPosted(
 	return output(after, t, ctx.toolMode);
 }
 
+/** Starts a business process, or completes a task. */
+async function setDone(
+	ctx: ActionContext,
+	action: 'Start' | 'ExecuteTask',
+	kind: SetKind,
+	field: string,
+): Promise<INodeExecutionData[]> {
+	const key = readKey(ctx);
+	const t = await target(ctx);
+	if (t.kind !== kind) {
+		throw invalid(
+			kind === 'task'
+				? `Only a task can be completed, and ${t.set} is not one.`
+				: `Only a business process can be started, and ${t.set} is not one.`,
+		);
+	}
+	const path = keyPath(t.set, key);
+	const fields = [field, 'DeletionMark', 'DataVersion'];
+	const current = await readFields(ctx, t, path, fields);
+	if (current[field] === true) {
+		return [{ json: { ...output(current, t, ctx.toolMode), _changed: false } }];
+	}
+	const request = { method: 'POST' as const, path: `${path}/${action}`, kind: 'action' as const };
+	await odataRequest(ctx.client, request).catch(unanswered);
+	const after = await readFields(ctx, t, path, fields).catch(unanswered);
+	if (after[field] !== true) throw oneCError('REFUSED_BY_1C');
+	return [{ json: output(after, t, ctx.toolMode) }];
+}
+
 export const runRecord: ActionRunner = async (ctx, operation) => {
 	switch (operation) {
 		case 'get':
@@ -890,6 +1119,10 @@ export const runRecord: ActionRunner = async (ctx, operation) => {
 			return await postOrUnpost(ctx, true);
 		case 'unpost':
 			return await postOrUnpost(ctx, false);
+		case 'start':
+			return await setDone(ctx, 'Start', 'businessProcess', 'Started');
+		case 'complete':
+			return await setDone(ctx, 'ExecuteTask', 'task', 'Executed');
 		case 'saveTogether':
 			return await saveTogether(ctx);
 		default:

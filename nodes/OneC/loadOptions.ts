@@ -92,21 +92,26 @@ function rank(name: string): number {
 	return at === -1 ? DEFAULT_NAMES.length : at;
 }
 
-async function load(
+/** Asks 1C for a list or a form of the editor. */
+export async function askOneC<T>(
 	fn: ILoadOptionsFunctions,
-	list: (model: ODataModel, client: ClientContext) => Option[] | Promise<Option[]>,
-): Promise<INodePropertyOptions[]> {
+	work: (client: ClientContext) => Promise<T>,
+): Promise<T> {
 	try {
 		const client: ClientContext = { fn, creds: await readCredentials(fn), toolMode: false };
-		const options = await withFreshNames(
-			client,
-			async () => await list(await getModel(client), client),
-		);
-		return options.sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name));
+		return await withFreshNames(client, async () => await work(client));
 	} catch (error) {
 		// Tool-mode rendering: our fixed message only, no 1C free text and no request options.
 		throw toNodeError(fn, error, 0, true);
 	}
+}
+
+async function load(
+	fn: ILoadOptionsFunctions,
+	list: (model: ODataModel, client: ClientContext) => Option[] | Promise<Option[]>,
+): Promise<INodePropertyOptions[]> {
+	const options = await askOneC(fn, async (client) => await list(await getModel(client), client));
+	return options.sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name));
 }
 
 function setOptions(model: ODataModel, keep: (set: string) => boolean): Option[] {
@@ -353,14 +358,13 @@ export async function getPriceTypes(this: ILoadOptionsFunctions): Promise<INodeP
 }
 
 /** A list the 1C extension gives, in its own order. */
-async function fromExtension(
+export async function fromExtension(
 	fn: ILoadOptionsFunctions,
 	action: string,
 	list: string,
 	query: Array<[string, string]> = [],
 ): Promise<INodePropertyOptions[]> {
-	try {
-		const client: ClientContext = { fn, creds: await readCredentials(fn), toolMode: false };
+	return await askOneC(fn, async (client) => {
 		const answer = await extensionRequest(client, 'GET', action, { query });
 		const entries = answer[list];
 		if (!Array.isArray(entries)) throw oneCError('BAD_RESPONSE');
@@ -368,9 +372,7 @@ async function fromExtension(
 			const value = String(entry.id ?? entry.name);
 			return { name: String(entry.title || value), value, description: value };
 		});
-	} catch (error) {
-		throw toNodeError(fn, error, 0, true);
-	}
+	});
 }
 
 export async function getReports(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
@@ -425,13 +427,9 @@ function formType(type: string): FieldType {
 export async function getRecordColumns(this: ILoadOptionsFunctions): Promise<ResourceMapperFields> {
 	const set = current(this, 'entitySet');
 	if (set === undefined) return { fields: [] };
-	try {
-		const client: ClientContext = { fn: this, creds: await readCredentials(this), toolMode: false };
-		const model = await withFreshNames(client, async () => {
-			const fresh = await getModel(client);
-			entityTypeOf(fresh, set);
-			return fresh;
-		});
+	return await askOneC(this, async (client) => {
+		const model = await getModel(client);
+		entityTypeOf(model, set);
 		const tables = new Map(
 			tabularSections(model, set).map((section) => [
 				section.name,
@@ -475,11 +473,11 @@ export async function getRecordColumns(this: ILoadOptionsFunctions): Promise<Res
 		const shown = new Set(usual.flatMap(({ id }) => [id, `${id}_Type`]));
 		return {
 			fields: fields.map((field) => ({ ...field, removed: updating || !shown.has(field.id) })),
-			emptyFieldsNotice: 'This object has no fields that can be written.',
+			// n8n shows it whenever Map Automatically hides the fields, so it is only given where there are none.
+			emptyFieldsNotice:
+				fields.length === 0 ? 'This object has no fields that can be written.' : '',
 		};
-	} catch (error) {
-		throw toNodeError(this, error, 0, true);
-	}
+	});
 }
 
 export const loadOptions = {

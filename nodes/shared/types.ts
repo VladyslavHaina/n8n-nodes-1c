@@ -17,6 +17,8 @@ export interface OneCCredentials {
 	/** The time zone of the 1C server; empty means the time zone of the workflow. */
 	timeZone: string;
 	cfAccess?: { id: string; secret: string };
+	/** Set when the address is that of a 1C Connector. */
+	connectorKey?: string;
 	cacheKey: string;
 }
 
@@ -132,6 +134,13 @@ export interface FilterRow {
 	value: unknown;
 	/** The value is typed in the node, not set by an expression. */
 	fixed?: boolean;
+	/** Set by fieldPath only, never read from the form: the field as OData names it, and its type. */
+	path?: string;
+	type?: string;
+	/** Set by wholeDay only: the last moment of the day that Equals and Not Equals mean. */
+	until?: string;
+	/** Set by resolveFilters for Is Empty only: conditions of OData, of which one is true when the record that has the field is not there. */
+	gone?: string[];
 }
 
 export interface FilterTarget {
@@ -282,6 +291,8 @@ export type CmlItem =
 
 export interface ActionContext {
 	fn: IExecuteFunctions;
+	/** One per credential and execution: the key of every cache. Version 3 gives the runners another `fn` each time. */
+	root: object;
 	itemIndex: number;
 	creds: OneCCredentials;
 	toolMode: boolean;

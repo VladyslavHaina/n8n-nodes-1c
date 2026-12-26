@@ -153,7 +153,8 @@ export class OneCExchangeTrigger implements INodeType {
 		const res = this.getResponseObject() as ExchangeHttpResponse;
 		// Express sets ip and protocol from X-Forwarded-* only when N8N_PROXY_HOPS trusts the proxy.
 		const ip = clientAddress(req.ip ?? '');
-		const refused = transportCheck(req.protocol ?? '', ip);
+		const webhookUrl = this.getNodeWebhookUrl('default');
+		const refused = transportCheck(req.protocol ?? '', ip, req.headers, webhookUrl);
 		if (refused) return reply(res, refused);
 
 		const query: Record<string, string | undefined> = {};

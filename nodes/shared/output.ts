@@ -2,6 +2,12 @@ import { MAX_SANITIZE_CHARS, TOOL_MAX_TEXT_LENGTH } from './constants';
 import { isRow, UNSAFE_KEYS } from './odata/errors';
 import { EMPTY_DATE, EMPTY_GUID } from './odata/literals';
 
+/** The rows of a table as the document has them. A 1C server can give those of a changed document in any order. */
+export function inOrder(lines: unknown[]): unknown[] {
+	const numberOf = (line: unknown) => Number(isRow(line) ? line.LineNumber : 0);
+	return [...lines].sort((a, b) => numberOf(a) - numberOf(b));
+}
+
 // `types` maps the record's own property names to Edm types, and `rows` each tabular section to the types of its
 // rows; other nested rows are cleaned without types, which leaves their Int64 numbers as text.
 export function cleanRecord(
@@ -16,7 +22,7 @@ export function cleanRecord(
 		const types = opts.rows?.get(key);
 		result[key] =
 			types && Array.isArray(value)
-				? value.map((line) =>
+				? inOrder(value).map((line) =>
 						isRow(line) ? cleanRecord(line, { toolMode, types }) : cleanValue(line, toolMode),
 					)
 				: cleanValue(value, toolMode, opts.types?.get(key));

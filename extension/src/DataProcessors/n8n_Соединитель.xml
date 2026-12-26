@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.20">
+	<DataProcessor uuid="9f6116c9-0aa0-5c1f-8968-f4ab8a31a93e">
+		<InternalInfo>
+			<xr:GeneratedType name="DataProcessorObject.n8n_Соединитель" category="Object">
+				<xr:TypeId>e267d1cc-bb54-5358-b27a-06a33e05d566</xr:TypeId>
+				<xr:ValueId>55108b98-ae18-56e4-9608-2530fa1ec0fd</xr:ValueId>
+			</xr:GeneratedType>
+			<xr:GeneratedType name="DataProcessorManager.n8n_Соединитель" category="Manager">
+				<xr:TypeId>a10f5352-7399-50e2-8169-0abf3f29cb84</xr:TypeId>
+				<xr:ValueId>fb0e2be8-5a21-5307-9137-e4808f855860</xr:ValueId>
+			</xr:GeneratedType>
+		</InternalInfo>
+		<Properties>
+			<Name>n8n_Соединитель</Name>
+			<Synonym><v8:item><v8:lang>ru</v8:lang><v8:content>Связь с n8n</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>Connection to n8n</v8:content></v8:item><v8:item><v8:lang>ro</v8:lang><v8:content>Legătura cu n8n</v8:content></v8:item></Synonym>
+			<UseStandardCommands>true</UseStandardCommands>
+			<DefaultForm>DataProcessor.n8n_Соединитель.Form.Форма</DefaultForm>
+			<IncludeHelpInContents>false</IncludeHelpInContents>
+		</Properties>
+		<ChildObjects>
+			<Form>Форма</Form>
+		</ChildObjects>
+	</DataProcessor>
+</MetaDataObject>

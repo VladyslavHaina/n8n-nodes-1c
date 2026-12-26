@@ -1,17 +1,18 @@
 import type { IDataObject, INodeExecutionData } from 'n8n-workflow';
 import { TOOL_MIN_SEARCH_LENGTH } from '../../shared/constants';
-import { extensionCall, extensionRequest, rowsOf } from '../../shared/extension';
+import { answerJson, extensionRequest, reportCall, rowsOf } from '../../shared/extension';
 import { invalid, isRow, oneCError } from '../../shared/odata/errors';
-import { localTime, periodArg, periodTime } from '../../shared/odata/literals';
+import { periodMoment, periodTime } from '../../shared/odata/literals';
 import { cleanRecord } from '../../shared/output';
 import type { ActionContext, ActionRunner } from '../../shared/types';
 import type { Row } from './common';
 import { cut, limitsOf, param, readRows, readText, textOf, tooManyRows } from './common';
 import { cellItems, toFile } from './file';
+import { untyped } from './values';
 
 function periodOf(ctx: ActionContext, name: string, bound: 'start' | 'end'): string | null {
 	const value = textOf(periodTime(param(ctx, name, ''), ctx.timeZone));
-	return value === '' ? null : periodArg(value, bound).slice("datetime'".length, -1);
+	return value === '' ? null : periodMoment(value, bound);
 }
 
 /** The rows of a list whose values an AI agent may fill, so an empty one must not match everything. */
@@ -20,7 +21,7 @@ function givenRows(ctx: ActionContext, name: string, key: string, label: string)
 	for (const row of rows) {
 		const { length } = textOf(row.value);
 		const part = row.operator === 'contains' || row.operator === 'startsWith';
-		if (ctx.toolMode && length < (part ? TOOL_MIN_SEARCH_LENGTH : 1)) {
+		if (ctx.toolMode && row.fixed !== true && length < (part ? TOOL_MIN_SEARCH_LENGTH : 1)) {
 			throw invalid(`A longer value is required for ${textOf(row.field ?? row.name)}.`);
 		}
 	}
@@ -42,20 +43,18 @@ async function run(ctx: ActionContext, name: string): Promise<INodeExecutionData
 		periodStart: periodOf(ctx, 'reportStart', 'start'),
 		periodEnd: periodOf(ctx, 'reportEnd', 'end'),
 		parameters: givenRows(ctx, 'reportParameters', 'parameters', 'Report Parameters').map(
-			(row) => ({
-				name: textOf(row.name),
-				value: textOf(localTime(row.value, ctx.timeZone)),
-			}),
+			(row) => ({ name: textOf(row.name), value: textOf(untyped(ctx, row.value)) }),
 		),
 		filters: givenRows(ctx, 'reportFilters', 'conditions', 'Report Filters').map((row) => ({
 			field: textOf(row.field),
 			operator: row.operator,
-			value: textOf(localTime(row.value, ctx.timeZone)),
+			value: textOf(untyped(ctx, row.value)),
 		})),
 		limit: max,
 	};
-	if (file) return [await toFile(ctx, await extensionCall(ctx.client, 'POST', 'report', { body }))];
-	const answer = await extensionRequest(ctx.client, 'POST', 'report', { body });
+	const made = await reportCall(ctx.client, body);
+	if (file) return [await toFile(ctx, made)];
+	const answer = answerJson(made);
 	if (returnAll && answer.truncated === true) throw tooManyRows();
 	if (format === 'cells') return cut(cellItems(answer.cells, ctx.toolMode), max);
 	const items = rowsOf(answer, ctx.toolMode).map((row) => ({

@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Form xmlns="http://v8.1c.ru/8.3/xcf/logform" xmlns:app="http://v8.1c.ru/8.2/managed-application/core" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:v8ui="http://v8.1c.ru/8.1/data/ui" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.20">
+	<Title><v8:item><v8:lang>ru</v8:lang><v8:content>Связь с n8n</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>Connection to n8n</v8:content></v8:item><v8:item><v8:lang>ro</v8:lang><v8:content>Legătura cu n8n</v8:content></v8:item></Title>
+	<AutoTitle>false</AutoTitle>
+	<CommandBarLocation>None</CommandBarLocation>
+	<AutoCommandBar name="ФормаКоманднаяПанель" id="-1"/>
+	<Events>
+		<Event name="OnCreateAtServer">ПриСозданииНаСервере</Event>
+	</Events>
+	<ChildItems>
+		<LabelDecoration name="Состояние" id="1">
+			<AutoMaxWidth>false</AutoMaxWidth>
+			<MaxWidth>70</MaxWidth>
+			<ContextMenu name="СостояниеКонтекстноеМеню" id="2"/>
+			<ExtendedTooltip name="СостояниеРасширеннаяПодсказка" id="3"/>
+		</LabelDecoration>
+		<InputField name="Ключ" id="4">
+			<DataPath>Ключ</DataPath>
+			<Title><v8:item><v8:lang>ru</v8:lang><v8:content>Ключ для n8n</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>Key for n8n</v8:content></v8:item><v8:item><v8:lang>ro</v8:lang><v8:content>Cheia pentru n8n</v8:content></v8:item></Title>
+			<TitleLocation>Top</TitleLocation>
+			<ToolTipRepresentation>ShowBottom</ToolTipRepresentation>
+			<Width>60</Width>
+			<AutoMaxWidth>false</AutoMaxWidth>
+			<ReadOnly>true</ReadOnly>
+			<ContextMenu name="КлючКонтекстноеМеню" id="5"/>
+			<ExtendedTooltip name="КлючРасширеннаяПодсказка" id="6">
+				<AutoMaxWidth>false</AutoMaxWidth>
+				<MaxWidth>70</MaxWidth>
+				<Title formatted="false"><v8:item><v8:lang>ru</v8:lang><v8:content>Вставьте его в n8n: в узел 1C Connector и в credential узла 1C. 1С показывает ключ один раз. Копия этой базы тоже хранит этот ключ: если копия ушла из надежных рук, создайте новый.</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>Paste it into n8n: into the 1C Connector node and into the credential of the 1C node. 1C shows the key once. A copy of this base holds this key too. After a copy left trusted hands, create a new key.</v8:content></v8:item><v8:item><v8:lang>ro</v8:lang><v8:content>Introduceți-o în n8n: în nodul 1C Connector și în credentialul nodului 1C. 1C arată cheia o singură dată. O copie a acestei baze păstrează și ea cheia. Dacă o copie a ajuns pe mâini străine, creați o cheie nouă.</v8:content></v8:item></Title>
+			</ExtendedTooltip>
+		</InputField>
+		<Button name="СоздатьКлюч" id="7">
+			<Type>UsualButton</Type>
+			<CommandName>Form.Command.СоздатьКлюч</CommandName>
+			<Title><v8:item><v8:lang>ru</v8:lang><v8:content>Создать ключ</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>Create a key</v8:content></v8:item><v8:item><v8:lang>ro</v8:lang><v8:content>Creează cheia</v8:content></v8:item></Title>
+			<ExtendedTooltip name="СоздатьКлючРасширеннаяПодсказка" id="8"/>
+		</Button>
+		<InputField name="Адрес" id="9">
+			<DataPath>Адрес</DataPath>
+			<Title><v8:item><v8:lang>ru</v8:lang><v8:content>Адрес из узла 1C Connector</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>Address from the 1C Connector node</v8:content></v8:item><v8:item><v8:lang>ro</v8:lang><v8:content>Adresa din nodul 1C Connector</v8:content></v8:item></Title>
+			<TitleLocation>Top</TitleLocation>
+			<ToolTipRepresentation>ShowBottom</ToolTipRepresentation>
+			<Width>60</Width>
+			<AutoMaxWidth>false</AutoMaxWidth>
+			<ContextMenu name="АдресКонтекстноеМеню" id="10"/>
+			<ExtendedTooltip name="АдресРасширеннаяПодсказка" id="11">
+				<AutoMaxWidth>false</AutoMaxWidth>
+				<MaxWidth>70</MaxWidth>
+				<Title formatted="false"><v8:item><v8:lang>ru</v8:lang><v8:content>Скопируйте адрес вебхука (Production URL) из узла в n8n.</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>Copy the webhook address (Production URL) from the node in n8n.</v8:content></v8:item><v8:item><v8:lang>ro</v8:lang><v8:content>Copiați adresa webhook-ului (Production URL) din nodul din n8n.</v8:content></v8:item></Title>
+			</ExtendedTooltip>
+		</InputField>
+		<InputField name="Пользователь" id="12">
+			<DataPath>Пользователь</DataPath>
+			<Title><v8:item><v8:lang>ru</v8:lang><v8:content>Пользователь 1С для n8n</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>1C user for n8n</v8:content></v8:item><v8:item><v8:lang>ro</v8:lang><v8:content>Utilizatorul 1C pentru n8n</v8:content></v8:item></Title>
+			<TitleLocation>Top</TitleLocation>
+			<ToolTipRepresentation>ShowBottom</ToolTipRepresentation>
+			<Width>30</Width>
+			<ListChoiceMode>true</ListChoiceMode>
+			<ContextMenu name="ПользовательКонтекстноеМеню" id="13"/>
+			<ExtendedTooltip name="ПользовательРасширеннаяПодсказка" id="14">
+				<AutoMaxWidth>false</AutoMaxWidth>
+				<MaxWidth>70</MaxWidth>
+				<Title formatted="false"><v8:item><v8:lang>ru</v8:lang><v8:content>Дайте ему только те права, которые нужны n8n. Без веб-сервера все выполняется от его имени.</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>Give this user only the rights n8n needs. Without a web server everything runs as this user.</v8:content></v8:item><v8:item><v8:lang>ro</v8:lang><v8:content>Dați-i numai drepturile de care are nevoie n8n. Fără server web totul se execută în numele lui.</v8:content></v8:item></Title>
+			</ExtendedTooltip>
+		</InputField>
+		<InputField name="ЛокальныйАдрес" id="15">
+			<DataPath>ЛокальныйАдрес</DataPath>
+			<Title><v8:item><v8:lang>ru</v8:lang><v8:content>Адрес этой базы на веб-сервере, если он есть</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>Address of this base on the web server, if there is one</v8:content></v8:item><v8:item><v8:lang>ro</v8:lang><v8:content>Adresa acestei baze pe serverul web, dacă există</v8:content></v8:item></Title>
+			<TitleLocation>Top</TitleLocation>
+			<ToolTipRepresentation>ShowBottom</ToolTipRepresentation>
+			<Width>60</Width>
+			<AutoMaxWidth>false</AutoMaxWidth>
+			<ContextMenu name="ЛокальныйАдресКонтекстноеМеню" id="16"/>
+			<ExtendedTooltip name="ЛокальныйАдресРасширеннаяПодсказка" id="17">
+				<AutoMaxWidth>false</AutoMaxWidth>
+				<MaxWidth>70</MaxWidth>
+				<Title formatted="false"><v8:item><v8:lang>ru</v8:lang><v8:content>Например, http://localhost/trade. Без веб-сервера оставьте пустым: запросы, отчеты, печать, файлы и события работают, но читать и менять записи и регистры нельзя.</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>For example http://localhost/trade. Leave empty without a web server: queries, reports, print forms, files and events work, but records and registers cannot be read or changed.</v8:content></v8:item><v8:item><v8:lang>ro</v8:lang><v8:content>De exemplu, http://localhost/trade. Fără server web lăsați gol: interogările, rapoartele, formularele de tipar, fișierele și evenimentele funcționează, dar înregistrările și registrele nu pot fi citite sau modificate.</v8:content></v8:item></Title>
+			</ExtendedTooltip>
+		</InputField>
+		<UsualGroup name="Кнопки" id="18">
+			<Group>AlwaysHorizontal</Group>
+			<Representation>None</Representation>
+			<ShowTitle>false</ShowTitle>
+			<ExtendedTooltip name="КнопкиРасширеннаяПодсказка" id="19"/>
+			<ChildItems>
+				<Button name="Включить" id="20">
+					<Type>UsualButton</Type>
+					<DefaultButton>true</DefaultButton>
+					<CommandName>Form.Command.Включить</CommandName>
+					<Title><v8:item><v8:lang>ru</v8:lang><v8:content>Сохранить и включить</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>Save and switch on</v8:content></v8:item><v8:item><v8:lang>ro</v8:lang><v8:content>Salvează și pornește</v8:content></v8:item></Title>
+					<ExtendedTooltip name="ВключитьРасширеннаяПодсказка" id="21"/>
+				</Button>
+				<Button name="Выключить" id="22">
+					<Type>UsualButton</Type>
+					<CommandName>Form.Command.Выключить</CommandName>
+					<Title><v8:item><v8:lang>ru</v8:lang><v8:content>Выключить</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>Switch off</v8:content></v8:item><v8:item><v8:lang>ro</v8:lang><v8:content>Oprește</v8:content></v8:item></Title>
+					<ExtendedTooltip name="ВыключитьРасширеннаяПодсказка" id="23"/>
+				</Button>
+				<Button name="Обновить" id="24">
+					<Type>UsualButton</Type>
+					<CommandName>Form.Command.Обновить</CommandName>
+					<Title><v8:item><v8:lang>ru</v8:lang><v8:content>Обновить состояние</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>Refresh</v8:content></v8:item><v8:item><v8:lang>ro</v8:lang><v8:content>Actualizează</v8:content></v8:item></Title>
+					<ExtendedTooltip name="ОбновитьРасширеннаяПодсказка" id="25"/>
+				</Button>
+			</ChildItems>
+		</UsualGroup>
+	</ChildItems>
+	<Attributes>
+		<Attribute name="Адрес" id="1">
+			<Type><v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>500</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers></Type>
+		</Attribute>
+		<Attribute name="Ключ" id="2">
+			<Type><v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>100</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers></Type>
+		</Attribute>
+		<Attribute name="Пользователь" id="3">
+			<Type><v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>100</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers></Type>
+		</Attribute>
+		<Attribute name="ЛокальныйАдрес" id="4">
+			<Type><v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>500</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers></Type>
+		</Attribute>
+	</Attributes>
+	<Commands>
+		<Command name="СоздатьКлюч" id="1">
+			<Title><v8:item><v8:lang>ru</v8:lang><v8:content>Создать ключ</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>Create a key</v8:content></v8:item><v8:item><v8:lang>ro</v8:lang><v8:content>Creează cheia</v8:content></v8:item></Title>
+			<Action>СоздатьКлюч</Action>
+		</Command>
+		<Command name="Включить" id="2">
+			<Title><v8:item><v8:lang>ru</v8:lang><v8:content>Сохранить и включить</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>Save and switch on</v8:content></v8:item><v8:item><v8:lang>ro</v8:lang><v8:content>Salvează și pornește</v8:content></v8:item></Title>
+			<Action>Включить</Action>
+		</Command>
+		<Command name="Выключить" id="3">
+			<Title><v8:item><v8:lang>ru</v8:lang><v8:content>Выключить</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>Switch off</v8:content></v8:item><v8:item><v8:lang>ro</v8:lang><v8:content>Oprește</v8:content></v8:item></Title>
+			<Action>Выключить</Action>
+		</Command>
+		<Command name="Обновить" id="4">
+			<Title><v8:item><v8:lang>ru</v8:lang><v8:content>Обновить состояние</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>Refresh</v8:content></v8:item><v8:item><v8:lang>ro</v8:lang><v8:content>Actualizează</v8:content></v8:item></Title>
+			<Action>Обновить</Action>
+		</Command>
+	</Commands>
+</Form>

@@ -1,7 +1,7 @@
 import { sleep } from 'n8n-workflow';
 import type { ClientContext, OneCErrorCode } from './types';
 import { LOCKED_DELAYS_MS, TIMEOUT_VIRTUAL_MS } from './constants';
-import { hsRequest } from './odata/client';
+import { cancelSignalOf, hsRequest } from './odata/client';
 import { isRow, LOCKED, LOCKED_MESSAGE, OneCError, oneCError, parseJson } from './odata/errors';
 import { isPrivate } from './toolMode';
 
@@ -28,6 +28,9 @@ const CODES: Record<string, OneCErrorCode> = {
 	unknown_action: 'NOT_SUPPORTED',
 };
 
+/** The actions that only read, although their data goes in the body. Every other POST is a write. */
+const READING_POSTS = new Set(['events', 'print', 'query', 'report']);
+
 interface ExtensionCall {
 	query?: Array<[string, string]>;
 	/** Sent as JSON, or as it is when it is a file. */
@@ -35,6 +38,7 @@ interface ExtensionCall {
 }
 
 export interface ExtensionAnswer {
+	status: number;
 	body: Buffer;
 	headers: Record<string, string>;
 }
@@ -48,6 +52,9 @@ export async function extensionCall(
 	action: string,
 	call: ExtensionCall = {},
 ): Promise<ExtensionAnswer> {
+	if (method === 'POST' && !READING_POSTS.has(action) && ctx.creds.access !== 'readWrite') {
+		throw oneCError('READ_ONLY');
+	}
 	try {
 		// A report or a big query answers only when it is ready.
 		const timeout = TIMEOUT_VIRTUAL_MS;
@@ -69,7 +76,10 @@ export async function extensionRequest(
 	action: string,
 	call: ExtensionCall = {},
 ): Promise<Record<string, unknown>> {
-	const { body } = await extensionCall(ctx, method, action, call);
+	return answerJson(await extensionCall(ctx, method, action, call));
+}
+
+export function answerJson({ body }: ExtensionAnswer): Record<string, unknown> {
 	const json = parseJson(utf8.decode(body));
 	if (!isRow(json)) throw oneCError('BAD_RESPONSE');
 	return json;
@@ -84,16 +94,20 @@ export async function saveBatch(
 	return await extensionRequest(ctx, 'POST', 'batch', { body }).catch(async (error: unknown) => {
 		const locked = error instanceof OneCError && error.code === 'CONFLICT' && error.retryable;
 		if (!locked || attempt === LOCKED_DELAYS_MS.length) throw error;
-		const signal =
-			'getExecutionCancelSignal' in ctx.fn ? ctx.fn.getExecutionCancelSignal() : undefined;
 		// Two runs that met must not come back at the same moment. After a cancel the next call says CANCELLED.
-		await sleep(LOCKED_DELAYS_MS[attempt] * (1 + Math.random()), signal).catch(() => undefined);
+		const pause = LOCKED_DELAYS_MS[attempt] * (1 + Math.random());
+		await sleep(pause, cancelSignalOf(ctx)).catch(() => undefined);
 		return await saveBatch(ctx, body, attempt + 1);
 	});
 }
 
 const REMEMBER_MS = 10 * 60_000;
-const batchVersions = new Map<string, { version?: string; until: number }>();
+/** What info said; without a version 1C has no extension that this user may use. */
+interface Installed {
+	version?: string;
+	safeMode?: boolean;
+}
+const installed = new Map<string, Installed & { until: number }>();
 // 1C that does not answer now says nothing about the extension.
 const NOT_NOW = new Set<OneCErrorCode>([
 	'BUSY',
@@ -103,33 +117,136 @@ const NOT_NOW = new Set<OneCErrorCode>([
 	'UNREACHABLE',
 	'CANCELLED',
 ]);
+// Nor does a wrong password or key, or a connector whose workflow is not published.
+const SAYS_NOTHING = new Set<OneCErrorCode>([...NOT_NOW, 'AUTH_FAILED', 'NOT_PUBLISHED']);
+
+function known(ctx: ClientContext): Installed | undefined {
+	const kept = installed.get(ctx.creds.cacheKey);
+	return kept !== undefined && kept.until > Date.now() ? kept : undefined;
+}
+
+async function askInfo(ctx: ClientContext): Promise<Installed> {
+	const remember = (found: Installed) => {
+		installed.set(ctx.creds.cacheKey, { ...found, until: Date.now() + REMEMBER_MS });
+		return found;
+	};
+	const info = await extensionRequest(ctx, 'GET', 'info').catch((error: unknown) => {
+		if (error instanceof OneCError && !SAYS_NOTHING.has(error.code)) remember({});
+		throw error;
+	});
+	return remember({ version: String(info.version), safeMode: info.safeMode !== false });
+}
 
 /**
  * The version of the extension when its batch action can do all that a write over OData does, else undefined. In Safe
  * mode it cannot: 1C then blocks the raised rights that posting code often needs.
  */
 export async function batchVersion(ctx: ClientContext): Promise<string | undefined> {
-	const key = ctx.creds.cacheKey;
-	const known = batchVersions.get(key);
-	if (known !== undefined && known.until > Date.now()) return known.version;
-	const info = await extensionRequest(ctx, 'GET', 'info').catch(
-		(error: unknown): Record<string, unknown> | undefined => {
-			if (error instanceof OneCError) return NOT_NOW.has(error.code) ? undefined : {};
+	const info =
+		known(ctx) ??
+		(await askInfo(ctx).catch((error: unknown) => {
+			if (error instanceof OneCError) return undefined;
 			throw error;
-		},
-	);
-	if (info === undefined) return undefined;
-	const version = info.safeMode === false ? String(info.version) : undefined;
-	batchVersions.set(key, { version, until: Date.now() + REMEMBER_MS });
-	return version;
+		}));
+	return info?.safeMode === false ? info.version : undefined;
 }
+
+/** Whether 1C said just now that Safe mode of the extension is on, which is why it cannot save and post in one step. */
+export const inSafeMode = (ctx: ClientContext) => known(ctx)?.safeMode === true;
 
 /** True when 1C let this call not even into the extension: it is gone, or the user has lost its role. */
 export function extensionLost(ctx: ClientContext, error: unknown): boolean {
 	const lost =
 		error instanceof OneCError && (error.code === 'CONFIGURATION' || error.message === NO_ROLE);
-	if (lost) batchVersions.delete(ctx.creds.cacheKey);
+	if (lost) installed.delete(ctx.creds.cacheKey);
 	return lost;
+}
+
+/**
+ * Refuses when 1C has no extension, or an older one than `version`. The answer of info is kept 10 minutes; a refusal asks
+ * again, because somebody may just have updated the extension.
+ */
+export async function requireExtension(ctx: ClientContext, version: string): Promise<void> {
+	const older = ({ version: has = '' }: Installed) =>
+		has.localeCompare(version, 'en', { numeric: true }) < 0;
+	const kept = known(ctx);
+	if (kept && !older(kept)) return;
+	const info = await askInfo(ctx);
+	if (older(info)) {
+		// What to install is not for an AI agent.
+		if (ctx.toolMode) throw oneCError('CONFIGURATION');
+		throw oneCError('CONFIGURATION', {
+			message: `This needs version ${version} of the 1C extension, and 1C has ${info.version}. Update it: ${EXTENSION_DOCS}`,
+		});
+	}
+}
+
+const JOB_PAUSES_MS = [2000, 3000, 5000];
+const JOB_LIMIT_MS = 60 * 60_000;
+/** How many questions about a job may get no answer one after another. */
+const JOB_MISSES = 5;
+/** Each try to stop a job may reach another process of the web server. */
+const STOP_TRIES = 10;
+
+const isGone = (error: unknown) => error instanceof OneCError && error.code === 'NOT_FOUND';
+
+/**
+ * Runs a report as a job of 1C and asks for its result, up to one hour; a cancelled run cancels the job. In tool mode one
+ * direct call. An extension before 1.2.0 ignores wait and answers when the report is ready.
+ */
+export async function reportCall(
+	ctx: ClientContext,
+	body: Record<string, unknown>,
+): Promise<ExtensionAnswer> {
+	const direct = async () => await extensionCall(ctx, 'POST', 'report', { body });
+	if (ctx.toolMode) return await direct();
+	const until = Date.now() + JOB_LIMIT_MS;
+	let answer = await extensionCall(ctx, 'POST', 'report', { body, query: [['wait', '1']] });
+	if (answer.status !== 202) return answer;
+	const query: Array<[string, string]> = [['job', String(answerJson(answer).job)]];
+	const signal = cancelSignalOf(ctx);
+	const wait = async (): Promise<ExtensionAnswer> => {
+		for (let asked = 0, misses = 0; answer.status === 202; asked++) {
+			if (Date.now() > until) {
+				throw oneCError('TIMEOUT', {
+					message: 'The report was not ready after one hour, so it was stopped. Choose less data.',
+				});
+			}
+			const pause = JOB_PAUSES_MS[Math.min(asked, JOB_PAUSES_MS.length - 1)];
+			// After a cancel the next call says CANCELLED.
+			await sleep(pause, signal).catch(() => undefined);
+			const next = await extensionCall(ctx, 'GET', 'result', { query }).catch((error: unknown) => {
+				// 1C keeps the result, so a lost answer can be asked for again.
+				const lost = error instanceof OneCError && NOT_NOW.has(error.code);
+				if (!lost || signal?.aborted || ++misses > JOB_MISSES) throw error;
+				return undefined;
+			});
+			if (next === undefined) continue;
+			answer = next;
+			misses = 0;
+		}
+		return answer;
+	};
+	const stop = async () => {
+		// The signal of a cancelled run would stop this call too.
+		const fn = Object.create(ctx.fn, {
+			getExecutionCancelSignal: { value: () => undefined },
+		}) as ClientContext['fn'];
+		const cancel: ExtensionCall = { query: [...query, ['cancel', '1']] };
+		for (let tries = 0, gone = true; gone && tries < STOP_TRIES; tries++) {
+			gone = await extensionCall({ ...ctx, fn }, 'GET', 'result', cancel).then(() => false, isGone);
+		}
+	};
+	return await wait().catch(async (error: unknown) => {
+		// In a file base only the web server process that started the job knows it, and 1C forgets every job when it is
+		// restarted. A second job would be lost in the same way.
+		if (isGone(error)) {
+			await stop();
+			return await direct();
+		}
+		if (error instanceof OneCError && NOT_NOW.has(error.code)) await stop();
+		throw error;
+	});
 }
 
 function explain(error: OneCError, toolMode: boolean): OneCError {

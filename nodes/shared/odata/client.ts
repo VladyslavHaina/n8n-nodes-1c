@@ -17,11 +17,14 @@ import {
 	TIMEOUT_VIRTUAL_MS,
 	TOOL_RETRY_MAX_ATTEMPTS,
 } from '../constants';
+import { throughConnector } from '../connector';
 import type { ClientContext, ODataRequest, ODataResponse, RequestKind } from '../types';
 import {
 	isHtmlPage,
+	mapConnectorError,
 	mapHttpError,
 	mapNetworkError,
+	MESSAGES,
 	OneCError,
 	oneCError,
 	parseJson,
@@ -85,6 +88,10 @@ interface Slots {
 const slotsByCredential = new Map<string, Slots>();
 
 const written = new WeakSet<ClientContext>();
+
+export function cancelSignalOf({ fn }: ClientContext): AbortSignal | undefined {
+	return 'getExecutionCancelSignal' in fn ? fn.getExecutionCancelSignal() : undefined;
+}
 
 /** Whether anything but a GET was sent with this context, so that its work must not simply run again. */
 export function mayHaveWritten(ctx: ClientContext): boolean {
@@ -190,7 +197,11 @@ async function attemptOnce(
 		: ctx.fn;
 	let raw: unknown;
 	try {
-		raw = await ctx.fn.helpers.httpRequestWithAuthentication.call(self, 'oneCODataApi', options);
+		const request = async (one: IHttpRequestOptions): Promise<unknown> =>
+			await ctx.fn.helpers.httpRequestWithAuthentication.call(self, 'oneCODataApi', one);
+		raw = await (ctx.creds.connectorKey === undefined
+			? request(options)
+			: throughConnector(request, options));
 	} catch (error) {
 		const timedOut = deadline?.aborted && !signal?.aborted;
 		return { error: timedOut ? oneCError('TIMEOUT') : mapNetworkError(error, kind) };
@@ -198,6 +209,13 @@ async function attemptOnce(
 		release(key);
 	}
 	const response = toRawResponse(raw);
+	if (ctx.creds.connectorKey !== undefined) {
+		const said = utf8.decode(response.body.subarray(0, 2000));
+		const error = mapConnectorError(response.headers, said, kind);
+		// How 1C is connected is for the person who set it up: an AI agent gets only the kind of the error.
+		if (error && ctx.toolMode) error.message = MESSAGES[error.code];
+		if (error) return { error };
+	}
 	if (response.status >= 200 && response.status < 300) return { response };
 	const text = utf8.decode(response.body);
 	return {
@@ -215,8 +233,7 @@ async function send(
 	body: unknown,
 	{ timeout = TIMEOUT_MS[kind], repeatBusy = false, once = false }: SendOptions = {},
 ): Promise<RawResponse> {
-	const signal =
-		'getExecutionCancelSignal' in ctx.fn ? ctx.fn.getExecutionCancelSignal() : undefined;
+	const signal = cancelSignalOf(ctx);
 	const toolCaps = ctx.toolMode && kind !== 'metadata';
 	const options: IHttpRequestOptions = {
 		method,
@@ -274,6 +291,7 @@ export async function odataRequest(ctx: ClientContext, req: ODataRequest): Promi
 	if (ACTION_SEGMENTS.has(name) && req.method !== 'POST') {
 		throw oneCError('INTERNAL', { message: 'A 1C action can only be called with POST.' });
 	}
+	if (req.method !== 'GET' && ctx.creds.access !== 'readWrite') throw oneCError('READ_ONLY');
 
 	const metadata = req.kind === 'metadata';
 	const query: Array<[string, string]> = [...(req.query ?? [])];
