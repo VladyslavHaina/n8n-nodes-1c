@@ -167,10 +167,10 @@ function addElement(model: ODataModel, el: XmlElement): void {
 			addFunction(model, el, name);
 			break;
 		case 'EnumType':
-			lists.set(model, [
-				...valueLists(model),
-				childrenNamed(el, 'Member').map((member) => attr(member, 'Name')),
-			]);
+			lists.set(
+				model,
+				valueLists(model).concat([childrenNamed(el, 'Member').map((one) => attr(one, 'Name'))]),
+			);
 			break;
 	}
 }

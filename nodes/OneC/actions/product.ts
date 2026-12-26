@@ -12,6 +12,7 @@ import { invalid, oneCError } from '../../shared/odata/errors';
 import { andAll, buildFilter } from '../../shared/odata/filter';
 import {
 	dateTimeLiteral,
+	EMPTY_GUID,
 	guidLiteral,
 	isGuid,
 	nowLocal,
@@ -26,7 +27,7 @@ import {
 	setKind,
 } from '../../shared/odata/metadata';
 import { NAME_SUFFIX, nameField, withNames } from '../../shared/odata/names';
-import { fetchList } from '../../shared/odata/paging';
+import { fetchList, tooManyRows } from '../../shared/odata/paging';
 import { assertName, entityPath, searchFilter, selectList } from '../../shared/odata/url';
 import { cleanRecord, sanitizeText } from '../../shared/output';
 import { capProductOutput, limitOf } from '../../shared/toolMode';
@@ -340,10 +341,11 @@ export function priceLookup(
 	table?.accepts('Condition', 'Price Item Dimension');
 	const currencyLink = /^row\.(.+)$/.exec(currency)?.[1];
 	const links = [currencyLink, pack].filter((link) => link !== undefined);
+	const packKey = pack && (fields.has(pack) ? pack : `${pack}_Key`);
 
 	const read = async (condition: string | undefined, now: string, whole: boolean) =>
 		await namesIfPossible(links.length > 0, async (names) => {
-			const chosen = [itemKey, price, typeKey, valid, dated ? 'Period' : undefined];
+			const chosen = [itemKey, price, typeKey, valid, packKey, dated ? 'Period' : undefined];
 			const select = [
 				...chosen.filter((name) => name !== undefined),
 				...(names ? links.map(nameField) : []),
@@ -354,7 +356,10 @@ export function priceLookup(
 					['$orderby', recordKeys.map((name) => `${name} asc`).join(',')],
 				];
 				if (condition) query.push(['$filter', condition]);
-				return await fetchList(ctx.client, entityPath(records), query, recordKeys, MAX_TOTAL_ROWS);
+				const max = MAX_TOTAL_ROWS + 1;
+				const rows = await fetchList(ctx.client, entityPath(records), query, recordKeys, max);
+				if (rows.length === max) throw tooManyRows();
+				return rows;
 			}
 			const args: TableArg[] = [{ name: 'Period', literal: dateTimeLiteral(now) }];
 			if (condition) {
@@ -379,13 +384,15 @@ export function priceLookup(
 				if (!Number.isFinite(value) || value === 0 || (valid && row[valid] === false)) continue;
 				const nameOf = (link: string | undefined) =>
 					textOf(link && withNames(row, fields)[link + NAME_SUFFIX]) || undefined;
+				const inPack = textOf(packKey && row[packKey]);
 				const key = lower(row[itemKey]);
 				const prices = found.get(key) ?? [];
 				found.set(key, prices);
 				prices.push({
 					price: value,
 					currency: nameOf(currencyLink) ?? plan.currency,
-					pack: nameOf(pack),
+					// A pack without a name is still no single piece.
+					pack: nameOf(pack) ?? (inPack === EMPTY_GUID ? undefined : inPack || undefined),
 				});
 			}
 		}

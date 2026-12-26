@@ -5,6 +5,7 @@ import type { IDataObject } from 'n8n-workflow';
 import { resourceMapping } from '../../nodes/OneC/v3/lists';
 import { getProducts } from '../../nodes/OneC/v3/product';
 import { assertToolForm } from '../../nodes/shared/toolMode';
+import type { ActionContext } from '../../nodes/shared/types';
 import { createActionContext } from '../helpers/action-context.cjs';
 import { createLoadOptionsContext } from '../helpers/fake-context.cjs';
 import type { MockOData } from '../mock/odata-server.cjs';
@@ -81,6 +82,17 @@ async function products(
 ): Promise<IDataObject[]> {
 	const items = await getProducts(contextFor(mock, settings, parameters, tool));
 	return items.map(({ json }) => json);
+}
+
+/** Requests whose address has this part get these rows: what the simulator's base does not have. */
+function answerWith(ctx: ActionContext, mock: MockOData, part: string, rows: IDataObject[]): void {
+	const send = ctx.fn.helpers.httpRequestWithAuthentication;
+	ctx.fn.helpers.httpRequestWithAuthentication = async function (this: unknown, name, options) {
+		if (decodeURIComponent(String(options.url)).includes(part)) {
+			mock.set({ failNext: { status: 200, body: { value: rows } } });
+		}
+		return (await send.call(this as never, name, options)) as unknown;
+	} as typeof send;
 }
 
 const requests = (mock: MockOData, tail: string) =>
@@ -296,19 +308,14 @@ test('currency, VAT and pack come from 1C where it has them', T, async (t) => {
 		.get('Catalog_ВидыЦен')
 		?.navigation.push({ name: 'Валюта', relationship: 'types.currency', toRole: 'End' });
 	model.associationEnds.set('types.currency', new Map([['End', 'Catalog_Валюты']]));
-	const send = ctx.fn.helpers.httpRequestWithAuthentication;
-	ctx.fn.helpers.httpRequestWithAuthentication = async function (this: unknown, name, options) {
-		if (decodeURIComponent(String(options.url)).includes('/Catalog_ВидыЦен?')) {
-			const row = {
-				Ref_Key: IDS.priceRetail,
-				Description: 'Розничная',
-				Валюта_Key: IDS.mdl,
-				ЦенаВключаетНДС: true,
-			};
-			mock.set({ failNext: { status: 200, body: { value: [row] } } });
-		}
-		return (await send.call(this as never, name, options)) as unknown;
-	} as typeof send;
+	answerWith(ctx, mock, '/Catalog_ВидыЦен?', [
+		{
+			Ref_Key: IDS.priceRetail,
+			Description: 'Розничная',
+			Валюта_Key: IDS.mdl,
+			ЦенаВключаетНДС: true,
+		},
+	]);
 	const answer = async (sizes: string[]) => {
 		const rows = mock.state.rows.get('InformationRegister_ЦеныНоменклатуры_RecordType') ?? [];
 		const kept = rows.filter(
@@ -320,6 +327,9 @@ test('currency, VAT and pack come from 1C where it has them', T, async (t) => {
 		return [json.price, json.currency, json.priceIncludesVat, json.unit];
 	};
 	assert.deepEqual(await answer([IDS.sizeM]), [149, 'MDL', true, 'Mărimea M']);
+	// An older 1C gives no names; a price for a pack must not pass for that of one piece.
+	mock.set({ noNames: true });
+	assert.deepEqual(await answer([IDS.sizeM]), [149, 'MDL', true, IDS.sizeM]);
 });
 
 test('the field fills itself, and what it stores gives the products', T, async (t) => {
@@ -332,4 +342,35 @@ test('the field fills itself, and what it stores gives the products', T, async (
 	);
 	const [item] = await products(mock, stored, { searchText: 'samsung' }, true);
 	assert.equal((item.items as IDataObject[])[0].price, 2999);
+});
+
+test('only the stock of the chosen company counts, and several are a question', T, async (t) => {
+	const mock = await start(t);
+	// The simulator keeps no stock by company; its price types stand in for two of them.
+	const stock = JSON.stringify({ ...STOCK, company: 'Организация', companies: 'Catalog_ВидыЦен' });
+	const quantity = async (company?: string) => {
+		const settings = { stock, prices: NOTHING, ...(company ? { company } : {}) };
+		const ctx = contextFor(mock, settings, { searchText: 'samsung' });
+		const table = (await ctx.model()).complexTypes.get(`${STOCK.set}_Balance`);
+		table?.push({ name: 'Организация_Key', type: 'Edm.Guid', nullable: true });
+		const row = { Номенклатура_Key: IDS.samsung };
+		answerWith(ctx, mock, '/Balance?', [
+			{ ...row, Организация_Key: IDS.priceRetail, ВНаличииBalance: 4 },
+			{ ...row, Организация_Key: IDS.priceWholesale, ВНаличииBalance: 7 },
+		]);
+		const [{ json }] = await getProducts(ctx);
+		return [json.quantity, (json._source as IDataObject).company];
+	};
+	assert.deepEqual(await quantity(IDS.priceWholesale), [7, 'Оптовая']);
+	const [balance] = requests(mock, '/Balance');
+	assert.ok(balance.params.some(([, value]) => value === 'Номенклатура,Организация'));
+	assert.deepEqual(await quantity('all'), [11, 'all companies']);
+	await assert.rejects(quantity(), /more than one company: Оптовая, Розничная\. Open the node/);
+});
+
+test('words are looked for in the chosen fields only', T, async (t) => {
+	const mock = await start(t);
+	const inArticle = { options: { searchFields: ['Артикул'] } };
+	assert.equal((await products(mock, FOUND, { searchText: 'SM-A155F', ...inArticle })).length, 1);
+	assert.equal((await products(mock, FOUND, { searchText: 'samsung', ...inArticle })).length, 0);
 });

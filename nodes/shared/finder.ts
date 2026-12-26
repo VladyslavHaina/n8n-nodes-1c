@@ -90,7 +90,6 @@ export interface Findings {
 	stock: Choice<StockPlan | AccountPlan>;
 	prices: Choice<PricePlan>;
 	services: ServiceMark[];
-	search: string[];
 	companies: Option[];
 	priceTypes: Option[];
 	currency?: string;
@@ -833,7 +832,6 @@ export async function findProducts(
 		stock,
 		prices: price,
 		services: info ? await serviceMarks(ctx, model, info) : [],
-		search: info ? productSearch(ctx, info) : [],
 		companies: await optionsOf(ctx, model, companies),
 		priceTypes: (await optionsOf(ctx, model, types)).filter(({ name }) => !isPrivate(name)),
 		currency: priced.every((plan) => plan.currency) ? undefined : await baseCurrency(ctx, model),

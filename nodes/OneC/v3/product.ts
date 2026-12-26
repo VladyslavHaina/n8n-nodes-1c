@@ -420,6 +420,8 @@ export const getProducts: Operation = async (ctx) => {
 		return products.map((json, i) => ({ json: i === 0 ? { ...json, _source: source } : json }));
 	}
 	const asOf = new Date().toISOString();
-	const result = { query, found: products.length, more, items: products, asOf, source };
-	return [{ json: capProductOutput(result) }];
+	const result = { found: products.length, more, items: products, asOf, source };
+	// Names of companies, price types and packs are text from 1C too.
+	const clean = cleanRecord(result, { toolMode }) as typeof result;
+	return [{ json: capProductOutput({ query, ...clean }) }];
 };

@@ -85,6 +85,11 @@ async function baseOf(client: ClientContext): Promise<Base> {
 	return { model, listed };
 }
 
+async function publishedBase(client: ClientContext) {
+	const model = await getModel(client);
+	return { model, listed: await describeList(client, model) };
+}
+
 /** The objects that OData shows; with `all`, also those that only the extension reaches. */
 function setsOf({ model, listed }: Base, all = false): string[] {
 	const published = [...(model?.entitySets.keys() ?? [])].filter(
@@ -318,8 +323,8 @@ async function registerList(
 	token?: string,
 ): Promise<INodeListSearchResult> {
 	return await load(fn, async (client) => {
-		const model = await getModel(client);
-		const base = { model, listed: await describeList(client, model) };
+		const base = await publishedBase(client);
+		const { model } = base;
 		const sets = setsOf(base).filter((set) => READABLE_KINDS.has(setKind(set)) && keep(model, set));
 		return pageOf(objectEntries(base, sets), filter, token);
 	});
@@ -352,9 +357,8 @@ const searchSources: Search = async function (filter, token) {
 	const set = current(this, 'object');
 	if (set === '') return { results: [] };
 	return await load(this, async (client) => {
-		const base = await baseOf(client);
-		const model = base.model ?? (await getModel(client));
-		const info = await objectInfo(client, model, set);
+		const base = await publishedBase(client);
+		const info = await objectInfo(client, base.model, set);
 		const { basedOn } = await described(client, info.described ? info : undefined);
 		return pageOf(objectEntries(base, basedOn), filter, token);
 	});
@@ -368,7 +372,9 @@ const searchFields: Search = async function (filter, token) {
 	return await load(this, async (client) => {
 		const model = await getModel(client);
 		const { fields, tables } = await objectInfo(client, model, set);
-		const entries = await withLinked(client, model, fields, sorts ? [] : tables);
+		// 1C publishes no rows of its own tables, such as the kinds of analytics of an account.
+		const filtered = tables.filter(({ name }) => model.entitySets.has(`${set}_${name}`));
+		const entries = await withLinked(client, model, fields, sorts ? [] : filtered);
 		return pageOf(entries, filter, token);
 	});
 };
