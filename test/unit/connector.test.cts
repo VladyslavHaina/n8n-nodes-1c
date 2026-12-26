@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
@@ -374,4 +376,16 @@ test('Test of the credential asks the extension, and says what is wrong', TIMEOU
 		await press({ connectorSecret: 'x'.repeat(64) }),
 		/^Refused\. With the 1C Connector: the connection key is wrong/,
 	);
+});
+
+test('the extension checks every certificate and runs no code from outside', () => {
+	const root = join(__dirname, '../../../extension/src');
+	const modules = readdirSync(root, { recursive: true, encoding: 'utf8' })
+		.filter((name) => name.endsWith('.bsl'))
+		.map((name) => readFileSync(join(root, name), 'utf8'));
+	const secure = modules.flatMap((text) => text.match(/ЗащищенноеСоединениеOpenSSL.*/g) ?? []);
+	assert.ok(secure.length > 0);
+	// Without the list of authorities 1C accepts any certificate.
+	for (const line of secure) assert.match(line, /Новый СертификатыУдостоверяющихЦентровОС/);
+	for (const text of modules) assert.doesNotMatch(text, /(?<![.\p{L}])Выполнить\(/u);
 });
