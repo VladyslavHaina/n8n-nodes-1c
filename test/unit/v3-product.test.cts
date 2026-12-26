@@ -329,7 +329,7 @@ test('a stored name that 1C no longer has is an error, never a new search', T, a
 	const mock = await start(t);
 	const gone = (name: string) => ({
 		code: 'NAME_NOT_FOUND',
-		message: `Your 1C has changed: ${name} is no longer there. Open the node and choose again.`,
+		message: `Your 1C has changed: ${name} is no longer there. Open the node, press the round arrow beside Found in This 1C and choose again.`,
 	});
 	const cases: Array<[IDataObject, string]> = [
 		[{ stock: { ...STOCK, set: 'AccumulationRegister_Запасы' } }, 'AccumulationRegister_Запасы'],
