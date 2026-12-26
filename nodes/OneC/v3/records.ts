@@ -856,7 +856,10 @@ export const saveTogether: Operation = async (ctx) => {
 	return await sendTogether(ctx, records, items);
 };
 
-/** 1C answers only that such a record is there, and saves the others. */
+/**
+ * 1C answers only that such a record is there, and saves the others. A user who may not read the records can still save
+ * them, so a failure here stops nothing.
+ */
 async function refuseDeleted(ctx: ActionContext, records: Row[], items: Row[]): Promise<void> {
 	const made = items.filter(({ mode }) => mode === 'create');
 	for (const set of new Set(made.map(({ type }) => textOf(type)))) {
@@ -871,7 +874,7 @@ async function refuseDeleted(ctx: ActionContext, records: Row[], items: Row[]): 
 				['$filter', `(${some}) and DeletionMark eq true`],
 				['$orderby', 'Ref_Key asc'],
 			];
-			const [row] = await fetchRows(ctx.client, entityPath(set), query, 1);
+			const [row] = await fetchRows(ctx.client, entityPath(set), query, 1).catch(() => []);
 			if (row === undefined) continue;
 			const key = textOf(row.Ref_Key).toLowerCase();
 			const i = items.findIndex(({ type, id }) => type === set && id === key);
