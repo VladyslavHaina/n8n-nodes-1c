@@ -626,9 +626,9 @@ export function productSearch(ctx: ClientContext, info: ObjectInfo): string[] {
 	return [...new Set([...standard, ...info.search, ...articles])].slice(0, MAX_OR_VALUES - 1);
 }
 
-/** The field that holds the article, or SKU, of a product. */
-export function articleOf(fields: Iterable<string>): string | undefined {
-	return [...fields].find((name) => has(name, ARTICLE));
+/** The field that holds the article, or SKU, of a product; for an AI agent never that of the supplier. */
+export function articleOf(fields: Iterable<string>, toolMode: boolean): string | undefined {
+	return [...fields].find((name) => has(name, ARTICLE) && !(toolMode && isPrivate(name)));
 }
 
 /** What tells a service from goods: a yes/no field of that name, or a list of values with some kinds of service. */

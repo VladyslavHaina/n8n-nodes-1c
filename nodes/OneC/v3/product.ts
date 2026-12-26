@@ -369,7 +369,7 @@ export const getProducts: Operation = async (ctx) => {
 	const quantitiesOf = plan.stock && stockLookup(ctx, model, lookups, warehouses);
 	const pricesOf = plan.prices && priceLookup(ctx, model, lookups);
 
-	const article = articleOf(types.keys());
+	const article = articleOf(types.keys(), toolMode);
 	const shown = ['Description', 'Code', article ?? '', plan.service?.field ?? ''];
 	const filter = itemFilter(types, query || undefined, plan.search, {
 		ignoreDiacritics: true,
@@ -394,11 +394,9 @@ export const getProducts: Operation = async (ctx) => {
 	const [quantities, prices] =
 		keys.length === 0 ? [] : await Promise.all([quantitiesOf?.(asked), pricesOf?.(asked)]);
 
-	const text = (value: unknown) =>
-		toolMode ? sanitizeText(textOf(value), TOOL_MAX_NAME_LENGTH) : textOf(value);
 	const products = rows.map((row, i): IDataObject => {
-		const clean = cleanRecord(row, { toolMode, types });
-		const product: IDataObject = { id: row.Ref_Key as string, name: text(clean.Description) };
+		const clean = cleanRecord(row, { toolMode: false, types });
+		const product: IDataObject = { id: row.Ref_Key as string, name: textOf(clean.Description) };
 		if (clean.Code !== undefined) product.code = clean.Code as string;
 		if (article) product.article = clean[article] as string;
 		if (quantities) {
@@ -421,7 +419,9 @@ export const getProducts: Operation = async (ctx) => {
 	}
 	const asOf = new Date().toISOString();
 	const result = { found: products.length, more, items: products, asOf, source };
-	// Names of companies, price types and packs are text from 1C too.
-	const clean = cleanRecord(result, { toolMode }) as typeof result;
+	// The one place where names of products, warehouses, companies, currencies and packs become safe for a model.
+	const clean = JSON.parse(JSON.stringify(result), (_name, value: unknown) =>
+		typeof value === 'string' ? sanitizeText(value, TOOL_MAX_NAME_LENGTH) : value,
+	) as typeof result;
 	return [{ json: capProductOutput({ query, ...clean }) }];
 };
