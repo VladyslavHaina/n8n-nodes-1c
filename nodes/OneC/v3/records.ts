@@ -456,13 +456,13 @@ async function matched(
 	for (const name of match) {
 		const bare = name.replace(/_Key$/, '');
 		const value = name === 'sourceId' ? sourceId : (data[bare] ?? data[`${bare}_Key`]);
-		if (value === undefined || value === null || value === '') {
+		if (textOf(value) === '') {
 			const label = name === 'sourceId' ? 'Source ID' : name;
 			throw invalid(`${place}The field to match on, ${label}, is empty.`);
 		}
 		// 1C cuts a longer text without a word, and then no later run would find the record.
 		const length = info.fields.find((one) => one.name === bare)?.length ?? 0;
-		if (length > 0 && String(value).length > length) {
+		if (length > 0 && String(value).trimEnd().length > length) {
 			throw invalid(`${place}The field to match on, ${name}, takes only ${length} characters.`);
 		}
 		values.push(
@@ -481,7 +481,9 @@ async function matched(
 		const wanted =
 			type !== 'Edm.String'
 				? await valueOf(ctx, set, field, type, value, place + name, [{ set, row }])
-				: value;
+				: typeof value === 'string'
+					? value.trimEnd()
+					: value;
 		conditions.push({ field: name, operator: 'eq', value: wanted });
 	}
 	const { rows } = await resolveFilters(ctx, model, set, types, conditions);
@@ -489,7 +491,9 @@ async function matched(
 	const tests = rows.map(
 		(row) => buildFilter([row], { fields: types }, 'and', { toolMode, timeZone }) as string,
 	);
-	const newKey = keyFor(set, sourceId === '' ? `match\n${tests.sort().join('\n')}` : sourceId);
+	// 1C takes MD1 and md1 for equal, so both must give the same key.
+	const same = `match\n${tests.sort().join('\n').toLowerCase()}`;
+	const newKey = keyFor(set, sourceId === '' ? same : sourceId);
 	const byKey = `(Ref_Key eq guid'${newKey}')`;
 	if (match.includes('sourceId')) tests.push(byKey);
 	if (types.has('IsFolder') && data.IsFolder !== true) tests.push('(IsFolder eq false)');
