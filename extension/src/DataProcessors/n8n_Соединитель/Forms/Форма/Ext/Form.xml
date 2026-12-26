@@ -26,7 +26,7 @@
 			<ExtendedTooltip name="КлючРасширеннаяПодсказка" id="6">
 				<AutoMaxWidth>false</AutoMaxWidth>
 				<MaxWidth>70</MaxWidth>
-				<Title formatted="false"><v8:item><v8:lang>ru</v8:lang><v8:content>Вставьте его в n8n: в узел 1C Connector и в credential узла 1C. 1С показывает ключ один раз.</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>Paste it into n8n: into the 1C Connector node and into the credential of the 1C node. 1C shows the key once.</v8:content></v8:item><v8:item><v8:lang>ro</v8:lang><v8:content>Introduceți-o în n8n: în nodul 1C Connector și în credentialul nodului 1C. 1C arată cheia o singură dată.</v8:content></v8:item></Title>
+				<Title formatted="false"><v8:item><v8:lang>ru</v8:lang><v8:content>Вставьте его в n8n: в узел 1C Connector и в credential узла 1C. 1С показывает ключ один раз. Копия этой базы тоже хранит этот ключ: если копия ушла из надежных рук, создайте новый.</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>Paste it into n8n: into the 1C Connector node and into the credential of the 1C node. 1C shows the key once. A copy of this base holds this key too. After a copy left trusted hands, create a new key.</v8:content></v8:item><v8:item><v8:lang>ro</v8:lang><v8:content>Introduceți-o în n8n: în nodul 1C Connector și în credentialul nodului 1C. 1C arată cheia o singură dată. O copie a acestei baze păstrează și ea cheia. Dacă o copie a ajuns pe mâini străine, creați o cheie nouă.</v8:content></v8:item></Title>
 			</ExtendedTooltip>
 		</InputField>
 		<Button name="СоздатьКлюч" id="7">
