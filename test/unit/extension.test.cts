@@ -419,7 +419,7 @@ test('Report sends the variant, the period, the parameters and the filters', T, 
 		limit: 10,
 	});
 	assert.deepEqual(await run(mock, parameters), [{ Склад_Name: 'Depozit «Bălți»', Количество: 7 }]);
-	assert.equal(`${mock.log[0].method} ${mock.log[0].url}`, `POST ${SERVICE}report`);
+	assert.equal(`${mock.log[0].method} ${mock.log[0].url}`, `POST ${SERVICE}report?wait=1`);
 	assert.deepEqual(body(mock.log[0]), {
 		name: 'ОстаткиТоваров',
 		variant: 'ПоСкладам',

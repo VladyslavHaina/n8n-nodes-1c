@@ -1,6 +1,6 @@
 import type { IDataObject, INodeExecutionData } from 'n8n-workflow';
 import { TOOL_MIN_SEARCH_LENGTH } from '../../shared/constants';
-import { extensionCall, extensionRequest, rowsOf } from '../../shared/extension';
+import { answerJson, extensionRequest, reportCall, rowsOf } from '../../shared/extension';
 import { invalid, isRow, oneCError } from '../../shared/odata/errors';
 import { localTime, periodArg, periodTime } from '../../shared/odata/literals';
 import { cleanRecord } from '../../shared/output';
@@ -20,7 +20,7 @@ function givenRows(ctx: ActionContext, name: string, key: string, label: string)
 	for (const row of rows) {
 		const { length } = textOf(row.value);
 		const part = row.operator === 'contains' || row.operator === 'startsWith';
-		if (ctx.toolMode && length < (part ? TOOL_MIN_SEARCH_LENGTH : 1)) {
+		if (ctx.toolMode && row.fixed !== true && length < (part ? TOOL_MIN_SEARCH_LENGTH : 1)) {
 			throw invalid(`A longer value is required for ${textOf(row.field ?? row.name)}.`);
 		}
 	}
@@ -54,8 +54,9 @@ async function run(ctx: ActionContext, name: string): Promise<INodeExecutionData
 		})),
 		limit: max,
 	};
-	if (file) return [await toFile(ctx, await extensionCall(ctx.client, 'POST', 'report', { body }))];
-	const answer = await extensionRequest(ctx.client, 'POST', 'report', { body });
+	const made = await reportCall(ctx.client, body);
+	if (file) return [await toFile(ctx, made)];
+	const answer = answerJson(made);
 	if (returnAll && answer.truncated === true) throw tooManyRows();
 	if (format === 'cells') return cut(cellItems(answer.cells, ctx.toolMode), max);
 	const items = rowsOf(answer, ctx.toolMode).map((row) => ({

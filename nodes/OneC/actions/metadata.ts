@@ -22,44 +22,60 @@ function fieldList(fields: EdmProperty[]) {
 }
 
 /** The version of the 1C extension that this node was built with. */
-const EXTENSION_VERSION = '1.1.0';
+const EXTENSION_VERSION = '1.2.0';
 const CLOCK_TOLERANCE_MS = 5 * 60_000;
 const CAPABILITY_NAMES: Record<string, string> = {
 	batch: 'Save Several Together',
+	commands: 'Commands',
 	events: 'The trigger by events',
 	files: 'Files',
 	pdf: 'PDF files',
 	printForms: 'Print forms',
 };
 
+function reasonOf(error: unknown): string {
+	if (!(error instanceof OneCError)) throw error;
+	return [error.message, error.oneCMessage].filter(Boolean).join(' ');
+}
+
 /** What works with this 1C, read from 1C at this moment, and in `problems` what does not and what to do about it. */
 async function checkConnection(ctx: ActionContext): Promise<IDataObject> {
+	const { access, connectorKey } = ctx.creds;
 	forgetModel(ctx.client);
-	const model = await ctx.model();
+	// Without a web server 1C has no OData, but the extension still answers.
+	const info = await extensionRequest(ctx.client, 'GET', 'info').catch((error: unknown) => {
+		reasonOf(error);
+		return error as OneCError;
+	});
 	const kinds: Record<string, number> = {};
-	for (const name of model.entitySets.keys()) {
-		if (!isTabularSection(model, name)) kinds[setKind(name)] = (kinds[setKind(name)] ?? 0) + 1;
+	const problems: string[] = [];
+	const model = await ctx.model().catch((error: unknown) => {
+		if (info instanceof OneCError) throw error;
+		problems.push(`Records, registers and products do not work. ${reasonOf(error)}`);
+		return undefined;
+	});
+	for (const name of model?.entitySets.keys() ?? []) {
+		if (model && !isTabularSection(model, name)) {
+			kinds[setKind(name)] = (kinds[setKind(name)] ?? 0) + 1;
+		}
 	}
-	const problems = model.entitySets.size === 0 ? [NOTHING_PUBLISHED] : [];
-	const extension = await extensionRequest(ctx.client, 'GET', 'info').then(
-		(info) => {
-			problems.push(...extensionProblems(ctx, info));
-			return { installed: true, ...info };
-		},
-		(error: unknown) => {
-			if (!(error instanceof OneCError)) throw error;
-			const reason = [error.message, error.oneCMessage].filter(Boolean).join(' ');
-			problems.push(`Queries, reports, print forms, files and events do not work. ${reason}`);
-			// Only a missing answer means that it is not there; without the role, for example, it is.
-			const absent = error.code === 'CONFIGURATION';
-			return { ...(absent ? { installed: false } : {}), reason };
-		},
-	);
+	if (model?.entitySets.size === 0) problems.push(NOTHING_PUBLISHED);
+	let extension: Record<string, unknown>;
+	if (info instanceof OneCError) {
+		const reason = reasonOf(info);
+		problems.push(`Queries, reports, print forms, files and events do not work. ${reason}`);
+		// Only a missing answer means that it is not there; without the role, for example, it is.
+		extension = { ...(info.code === 'CONFIGURATION' ? { installed: false } : {}), reason };
+	} else {
+		problems.push(...extensionProblems(ctx, info));
+		extension = { installed: true, ...info };
+	}
 	return {
-		access: ctx.creds.access,
+		access,
+		connection: connectorKey === undefined ? 'direct' : 'connector',
 		nodeVersion: NODE_VERSION,
 		publishedObjects: kinds,
-		extension,
+		extension: extension as IDataObject,
 		problems,
 	};
 }

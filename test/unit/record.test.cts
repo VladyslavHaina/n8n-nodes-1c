@@ -527,7 +527,7 @@ test(
 		);
 		await assert.rejects(
 			create(ORDERS, { Posted: true, DeletionMark: false, DataVersion: 'x' }),
-			fails('INVALID_INPUT', /Posted, DeletionMark, DataVersion\..* use the Post operation/),
+			fails('INVALID_INPUT', /Posted, DeletionMark, DataVersion\..* operations of their own/),
 		);
 		await assert.rejects(
 			create(ORDERS, { СуммаДокумента: '12,5' }),

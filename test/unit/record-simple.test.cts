@@ -204,7 +204,7 @@ test('a wrong table or field on the form is refused and nothing is written', T, 
 			/cannot be written to Document_ЗаказКлиента: Цвет\./,
 			'NAME_NOT_FOUND',
 		],
-		[form({ Posted: true }), /: Posted\. .*To post a document use the Post operation/],
+		[form({ Posted: true }), /: Posted\. .*Posting a document .* operations of their own/],
 		[form({ СуммаДокумента: '12,5' }), /^Data field СуммаДокумента: Numbers must be written/],
 		['Description', /^Fields must be filled in the form\.$/],
 	];
@@ -240,7 +240,7 @@ test('the error for a wrong name lists the right ones, at most 30', T, async (t)
 		runRecord(ctx, 'create'),
 		fails(
 			'NAME_NOT_FOUND',
-			/takes Поле1, .*Поле30 and 5 more, which Metadata > Describe Object lists\./,
+			/takes Поле1, .*Поле30 and 5 more\. Describe the object to see them all\./,
 		),
 	);
 });

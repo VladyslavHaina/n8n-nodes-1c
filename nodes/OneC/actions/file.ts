@@ -73,16 +73,22 @@ export const runPrintForm: ActionRunner = async (ctx, operation) => {
 		throw oneCError('INVALID_INPUT', { message: 'Unknown print form operation.' });
 	}
 	const given = param(ctx, 'printKeys', '');
-	const ids = (Array.isArray(given) ? given : textOf(given).split(/[\s,;]+/))
-		.filter(Boolean)
-		.map(guidOf);
+	// From version 3, which may also give a number, a code or a name.
+	const ids =
+		(param(ctx, 'printIds', null) as string[] | null) ??
+		(Array.isArray(given) ? given : textOf(given).split(/[\s,;]+/)).filter(Boolean).map(guidOf);
 	if (ids.length === 0 || ids.length > MAX_PRINTED) {
 		throw invalid(`Enter 1 to ${MAX_PRINTED} keys of the records to print.`);
 	}
 	const form = readText(ctx, 'printForm', 'Print Form').trim();
 	if (form === '') throw invalid('Choose the print form.');
 	const format = param(ctx, 'printFormat', 'pdf');
-	const call = { body: { type, form, ids, format } };
+	const language = textOf(param(ctx, 'language', ''));
+	const stamp = param(ctx, 'stamp', false) === true;
+	const body = { type, form, ids, format };
+	const call = {
+		body: { ...body, ...(language === '' ? {} : { language }), ...(stamp ? { stamp } : {}) },
+	};
 	if (format === 'cells') {
 		const answer = await extensionRequest(ctx.client, 'POST', 'print', call);
 		return cellItems(answer.cells, ctx.toolMode);
@@ -94,11 +100,12 @@ export const runPrintForm: ActionRunner = async (ctx, operation) => {
 export const runFile: ActionRunner = async (ctx, operation) => {
 	const { fn, client, itemIndex } = ctx;
 	const read = (name: string): unknown => fn.getNodeParameter(name, itemIndex, '');
+	const recordId = param(ctx, 'recordId', null) as string | null;
 	const queryFor = (type: unknown, key: unknown): Array<[string, string]> => {
 		assertName(type);
 		return [
 			['type', type],
-			['id', guidOf(key)],
+			['id', recordId ?? guidOf(key)],
 		];
 	};
 	switch (operation) {

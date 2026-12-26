@@ -154,10 +154,10 @@ test('an unknown metadata operation is refused', T, async (t) => {
 	await assert.rejects(runMetadata(ctx, 'drop'), failsWith('INVALID_INPUT'));
 });
 
-/** What version 1.1.0 of the extension answers where all is well. */
+/** What version 1.2.0 of the extension answers where all is well. */
 const INFO = {
 	api: 1,
-	version: '1.1.0',
+	version: '1.2.0',
 	safeMode: false,
 	userInList: true,
 	objects: { published: 26, readable: 26, writable: 20 },
@@ -201,7 +201,8 @@ test('Check Connection has no problems where all is well, and gives the versions
 	const { version } = JSON.parse(readFileSync(file, 'utf8')) as { version: string };
 	assert.equal(json.nodeVersion, version);
 	assert.deepEqual(json.extension.objects, INFO.objects);
-	assert.equal(json.extension.version, '1.1.0');
+	assert.equal(json.extension.version, '1.2.0');
+	assert.equal(json.connection, 'direct');
 });
 
 test('Check Connection says each problem and what to do about it in one sentence', T, async (t) => {
@@ -209,7 +210,7 @@ test('Check Connection says each problem and what to do about it in one sentence
 	const none = { published: 26, readable: 0, writable: 0 };
 	const safe = 'The extension runs in safe mode. An administrator can clear Safe mode.';
 	const cases: Array<[IDataObject, RegExp, IDataObject?]> = [
-		[{ version: '1.0.0' }, /version 1\.0\.0, and this node was built for 1\.1\.0\. Update/],
+		[{ version: '1.0.0' }, /version 1\.0\.0, and this node was built for 1\.2\.0\. Update/],
 		[{ objects: none }, /may read none of the published objects/],
 		[{ objects: { ...none, readable: 26 } }, /allows changes, but the 1C user may change none/],
 		[{ userInList: false }, /not in the list Users.*Create the user there, not in Designer/],
@@ -273,4 +274,19 @@ test('Check Connection reads what 1C publishes now, not what it published before
 	const after = await check(mock, {});
 	assert.ok(Number((after.publishedObjects as IDataObject).catalog) > 0);
 	assert.equal(reads(), 3);
+});
+
+test('Check Connection says what works when OData or the extension alone answers', T, async (t) => {
+	const mock = await startExtension(t);
+	const off = { status: 401, body: '' };
+	mock.odata.set({ failNext: off });
+	const { problems, publishedObjects, extension } = await check(mock, {});
+	assert.deepEqual([publishedObjects, extension.installed], [{}, true]);
+	assert.deepEqual(problems, [
+		'Records, registers and products do not work. 1C rejected the user name or password.',
+	]);
+	// Where neither answers, the error of OData is the one to report.
+	mock.odata.set({ failNext: off });
+	mock.set({ failNext: { status: 404 } });
+	await assert.rejects(check(mock), failsWith('AUTH_FAILED'));
 });

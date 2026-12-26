@@ -82,6 +82,12 @@ export function chosenFields(ctx: ActionContext, types: Map<string, string>): st
 	return fields;
 }
 
+/** The rows of the filter: those that version 3 has resolved, else those of the form. */
+export function filterRows(ctx: ActionContext, name: string, label: string): FilterRow[] {
+	const resolved = param(ctx, 'resolvedFilters', null) as FilterRow[] | null;
+	return resolved ?? (readRows(ctx, name, 'conditions', label) as unknown as FilterRow[]);
+}
+
 /** Filters, Combine and the raw filter as one $filter. */
 export function filterOf(
 	ctx: ActionContext,
@@ -89,10 +95,12 @@ export function filterOf(
 	...more: Array<string | undefined>
 ): string | undefined {
 	const combine = param(ctx, 'combine', 'and') as 'and' | 'or';
-	const rows = readRows(ctx, 'filters', 'conditions', 'Filters') as unknown as FilterRow[];
 	const { toolMode, timeZone } = ctx;
 	return andAll([
-		buildFilter(rows, { fields: types }, combine, { toolMode, timeZone }),
+		buildFilter(filterRows(ctx, 'filters', 'Filters'), { fields: types }, combine, {
+			toolMode,
+			timeZone,
+		}),
 		checkRawFilter(param(ctx, 'rawFilter', ''), toolMode),
 		...more,
 	]);
@@ -100,14 +108,18 @@ export function filterOf(
 
 /** The chosen sort rules. The keys at the end make the order unique, so pages neither repeat nor skip rows. */
 export function orderOf(ctx: ActionContext, types: Map<string, string>, keys: string[]): string {
-	const rules = readRows(ctx, 'orderBy', 'rules', 'Sort');
+	// From version 3: checked, with the slashes of OData.
+	const resolved = param(ctx, 'resolvedSort', null) as Row[] | null;
+	const rules = resolved ?? readRows(ctx, 'orderBy', 'rules', 'Sort');
 	const order = rules.map(({ field, direction }) => {
-		assertName(field);
-		if (!types.has(field)) throw notInMetadata(field, 'Sort');
+		if (resolved === null) {
+			assertName(field);
+			if (!types.has(field)) throw notInMetadata(field, 'Sort');
+		}
 		if (direction !== 'asc' && direction !== 'desc') {
 			throw invalid('Sort directions are asc and desc.');
 		}
-		return `${field} ${direction}`;
+		return `${String(field)} ${direction}`;
 	});
 	const used = new Set(rules.map((rule) => rule.field));
 	return [...order, ...keys.filter((key) => !used.has(key)).map((key) => `${key} asc`)].join(',');

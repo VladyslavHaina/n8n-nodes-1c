@@ -1,36 +1,700 @@
-import type { INodeExecutionData } from 'n8n-workflow';
-import type { ActionContext } from '../../shared/types';
+import type { IDataObject, INodeExecutionData } from 'n8n-workflow';
+import { MAX_LIMIT } from '../../shared/constants';
+import type { ObjectInfo } from '../../shared/describe';
+import { objectInfo } from '../../shared/describe';
+import { batchVersion, requireExtension, saveBatch } from '../../shared/extension';
+import { invalid, isRow, OneCError, oneCError } from '../../shared/odata/errors';
+import { buildFilter } from '../../shared/odata/filter';
+import { recordKey } from '../../shared/odata/links';
+import { assertCleanText, isGuid, localTime, nowLocal } from '../../shared/odata/literals';
+import { entityTypeOf, setKind } from '../../shared/odata/metadata';
+import { linksOf, NAME_SUFFIX } from '../../shared/odata/names';
+import { fetchRows } from '../../shared/odata/paging';
+import type { FieldPath } from '../../shared/odata/path';
+import { fieldPath, resolveFilters } from '../../shared/odata/path';
+import { entityPath, selectList } from '../../shared/odata/url';
+import { keysByRows } from '../../shared/rowQuery';
+import type { ActionContext, ODataModel } from '../../shared/types';
+import { uuidFromKey } from '../../shared/uuid';
+import type { Row } from '../actions/common';
+import { limitsOf, readRows, textOf, typesOf } from '../actions/common';
+import { runPrintForm } from '../actions/file';
+import {
+	findTogether,
+	prepare,
+	readRecords,
+	runRecord,
+	sendTogether,
+	target,
+	yes,
+} from '../actions/record';
+import { rowValues } from '../actions/register';
+import { fieldFor, fieldRules } from '../actions/values';
+import type { FormData } from './form';
+import { field, filterForm, formData, idFor, picked, runOld, simplify } from './form';
 
 type Operation = (ctx: ActionContext) => Promise<INodeExecutionData[]>;
 
-export const get: Operation = async () => {
-	throw new Error('Not built yet');
+/** The kinds that 1C keeps by date, and whose new records it does not date itself. */
+const DATED = new Set(['document', 'businessProcess', 'task']);
+
+/** The chosen object, with what 1C says about it. */
+interface Chosen {
+	set: string;
+	model: ODataModel;
+	types: Map<string, string>;
+	info: ObjectInfo;
+}
+
+async function chosen(ctx: ActionContext, set: string): Promise<Chosen> {
+	const model = await ctx.model();
+	const types = typesOf(entityTypeOf(model, set).properties);
+	return { set, model, types, info: await objectInfo(ctx.client, model, set) };
+}
+
+export function objectOf(ctx: ActionContext, name = 'object', label = 'object'): string {
+	const set = textOf(field(ctx, name));
+	if (set === '') throw invalid(`Choose the ${label}.`);
+	return set;
+}
+
+/** The option Field Names, as OData names them. An AI agent gets the name of a chosen link too, beside its key. */
+export function chosenNames(ctx: ActionContext, types: Map<string, string>): unknown {
+	const given = field(ctx, 'fields', []);
+	if (!Array.isArray(given)) return given;
+	const links = new Set(ctx.toolMode ? linksOf(types) : []);
+	return given.flatMap((name: unknown) => {
+		if (typeof name !== 'string') return [name];
+		const link = name.replace(/_Key$/, '');
+		const own = fieldFor(types, name) ?? name;
+		return links.has(link) ? [own, link + NAME_SUFFIX] : [own];
+	});
+}
+
+export function isSimplified(ctx: ActionContext): boolean {
+	return field(ctx, 'simplify', true) !== false;
+}
+
+export function simplified(
+	items: INodeExecutionData[],
+	info: Pick<ObjectInfo, 'added'>,
+): INodeExecutionData[] {
+	return items.map((item) => ({ ...item, json: simplify(item.json, info) as IDataObject }));
+}
+
+/** What to read of each record. The entry All Tables is a star. */
+function reading(ctx: ActionContext, { types }: Chosen, allTables: boolean): Row {
+	const fields = chosenNames(ctx, types);
+	const tables = field(ctx, 'tables', null);
+	const all = Array.isArray(tables) && tables.includes('*');
+	return {
+		fields,
+		// Chosen fields mean that only those are wanted.
+		includeTables: tables === null ? allTables && Array.isArray(fields) && !fields.length : all,
+		tabularSections: Array.isArray(tables) ? tables.filter((name) => name !== '*') : tables,
+		names: isSimplified(ctx),
+	};
+}
+
+export const get: Operation = async (ctx) => {
+	const o = await chosen(ctx, objectOf(ctx));
+	const key = await recordKey(ctx, o.set, field(ctx, 'record'), 'Record');
+	const items = await runOld(ctx, runRecord, 'get', {
+		entitySet: o.set,
+		key,
+		...reading(ctx, o, true),
+	});
+	return isSimplified(ctx) ? simplified(items, o.info) : items;
 };
 
-export const getMany: Operation = async () => {
-	throw new Error('Not built yet');
+const PARTLY = '1C shows this user only some of the records.';
+
+/** 1C refuses the whole list to a user who may read only some of its records; it is then asked for those alone. */
+export async function allowedRows(
+	ctx: ActionContext,
+	read: (allowedOnly: boolean) => Promise<INodeExecutionData[]>,
+): Promise<INodeExecutionData[]> {
+	return await read(false).catch(async (error: unknown) => {
+		const denied = error instanceof OneCError && error.code === 'ACCESS_DENIED';
+		// An AI agent always gets only the allowed ones.
+		if (!denied || ctx.toolMode) throw error;
+		const items = await read(true);
+		if (items.length > 0) return partly(items);
+		throw oneCError('ACCESS_DENIED', {
+			message: 'This 1C user may see none of the matching records.',
+		});
+	});
+}
+
+function partly([first, ...others]: INodeExecutionData[]): INodeExecutionData[] {
+	return [{ ...first, json: { ...first.json, _warnings: [PARTLY] } }, ...others];
+}
+
+interface SortRule {
+	path: FieldPath;
+	direction: 'asc' | 'desc';
+}
+
+export async function sortForm(
+	ctx: ActionContext,
+	{ model, set, types }: Omit<Chosen, 'info'>,
+): Promise<SortRule[]> {
+	const rules: SortRule[] = [];
+	for (const row of readRows(ctx, 'sort', 'rules', 'Sort')) {
+		const name = textOf(picked(row.field));
+		if (name === '') throw invalid('Choose a field in each sort rule.');
+		const path = await fieldPath(ctx, model, set, types, name, `Sort ${name}`);
+		if (path.table !== undefined) {
+			throw invalid(`Sort ${name}: records cannot be sorted by a column of a table.`);
+		}
+		rules.push({ path, direction: row.direction === 'desc' ? 'desc' : 'asc' });
+	}
+	return rules;
+}
+
+/** The sort rules as the runners take them. */
+export function sortRows(rules: SortRule[]): Row[] {
+	return rules.map(({ path, direction }) => ({ field: path.odata, direction }));
+}
+
+export const getMany: Operation = async (ctx) => {
+	const o = await chosen(ctx, objectOf(ctx));
+	const { set, model, types, info } = o;
+	const { rows, onTables } = await resolveFilters(ctx, model, set, types, filterForm(ctx));
+	const rules = await sortForm(ctx, o);
+	if (rules.length === 0 && DATED.has(setKind(set))) {
+		const path = await fieldPath(ctx, model, set, types, 'Date', 'Date');
+		rules.push({ path, direction: 'desc' });
+	}
+	const searchText = textOf(field(ctx, 'searchText'));
+	const given = field(ctx, 'searchFields', []);
+	const searchFields = (Array.isArray(given) && given.length > 0 ? given : info.search) as string[];
+	if (searchText !== '' && searchFields.length === 0) {
+		throw invalid(`${set} has no text to search in. Use Filters.`);
+	}
+	const combine = field(ctx, 'combine', 'and') as 'and' | 'or';
+	const rawFilter = field(ctx, 'rawFilter');
+	const includeDeleted = field(ctx, 'includeDeleted', false) === true;
+	const includeFolders = field(ctx, 'includeFolders', false) === true;
+	const values = {
+		entitySet: set,
+		...reading(ctx, o, false),
+		searchText,
+		searchFields,
+		combine,
+		rawFilter,
+		includeDeleted,
+		includeFolders,
+		resolvedFilters: rows,
+		resolvedSort: sortRows(rules),
+		returnAll: field(ctx, 'returnAll', false),
+		limit: field(ctx, 'limit', null),
+		skip: field(ctx, 'skip', 0),
+	};
+	const show = (items: INodeExecutionData[]) =>
+		isSimplified(ctx) ? simplified(items, info) : items;
+	if (!onTables) {
+		const read = async (allowedOnly: boolean) =>
+			show(await runOld(ctx, runRecord, 'getMany', { ...values, allowedOnly }));
+		return await allowedRows(ctx, read);
+	}
+	if (textOf(rawFilter) !== '') {
+		throw invalid(
+			'A Raw Filter does not work together with a condition on the rows of a table. Write it as rows of Filters.',
+		);
+	}
+	const { max, returnAll, skip } = limitsOf(ctx);
+	const found = await keysByRows(ctx, model, set, rows, {
+		combine,
+		search: searchText === '' ? undefined : { text: searchText, fields: searchFields },
+		sort: rules,
+		includeDeleted,
+		includeFolders,
+		limit: returnAll ? MAX_LIMIT + 1 : max,
+		skip,
+	});
+	const read = { ...values, keys: found.keys, allowedOnly: found.partly === true };
+	const items = show(await runOld(ctx, runRecord, 'getMany', read));
+	const last = items.slice(-1)[0] as INodeExecutionData | undefined;
+	if (ctx.toolMode && found.more && last !== undefined) last.json.truncated = true;
+	return found.partly && last !== undefined ? partly(items) : items;
 };
 
-export const create: Operation = async () => {
-	throw new Error('Not built yet');
+/** The Source ID, as version 2 takes its Idempotency Key: both give a record the same key. */
+function sourceIdOf(value: unknown): string {
+	const id = value === undefined || value === null ? '' : String(value);
+	if (id.trim() === '') return '';
+	try {
+		assertCleanText(id, 200);
+	} catch (error) {
+		throw invalid(`Source ID: ${(error as Error).message}`);
+	}
+	return id;
+}
+
+const keyFor = (set: string, source: string) => uuidFromKey(`${set}\n${source}`);
+const keyFrom = (set: string, sourceSet: string, sourceKey: string) =>
+	keyFor(set, `from\n${sourceSet}\n${sourceKey}`);
+
+/** Pairs of input items that mean one record and do not agree. */
+const twins = new WeakMap<object, Map<string, [number, number]>>();
+
+/**
+ * With Split Out each row of an order is an item of its own. Then only the rows of one of them would be saved, in a run
+ * without an error. `read` gives the record an item means, and what must be equal. Looked for before anything is saved.
+ */
+function refuseTwins(ctx: ActionContext, same: string, read: (item: ActionContext) => [Row, Row]) {
+	const texts = (itemIndex: number) =>
+		read({ ...ctx, itemIndex }).map((one) => JSON.stringify(one)) as [string, string];
+	let pairs = twins.get(ctx.root);
+	if (pairs === undefined) {
+		pairs = new Map();
+		twins.set(ctx.root, pairs);
+		const seen = new Map<string, { index: number; data: string }>();
+		const { length } = ctx.fn.getInputData();
+		for (let index = 0; index < length && length > 1; index++) {
+			let own: [string, string];
+			try {
+				own = texts(index);
+			} catch {
+				// That item says itself what is wrong with it.
+				continue;
+			}
+			const [id, data] = own;
+			const first = seen.get(id);
+			if (first === undefined) seen.set(id, { index, data });
+			else if (first.data !== data && !pairs.has(id)) pairs.set(id, [first.index, index]);
+		}
+	}
+	const pair = pairs.size > 0 ? pairs.get(texts(ctx.itemIndex)[0]) : undefined;
+	if (pair !== undefined) {
+		throw invalid(
+			`Items ${pair[0] + 1} and ${pair[1] + 1} have the same ${same}. One order is one item: drag its rows from the list without Split Out, or join the items with the Aggregate node.`,
+		);
+	}
+}
+
+/** 1C says over OData only that it did not post. A trial run of the extension gives its reason. */
+async function withReason<T>(
+	ctx: ActionContext,
+	set: string,
+	key: string,
+	run: Promise<T>,
+): Promise<T> {
+	return await run.catch(async (error: unknown) => {
+		if (!(error instanceof OneCError)) throw error;
+		// The extension counts the records of a batch, and here there is only one.
+		error.message = error.message.replace(`Record 1 (${set}): `, '');
+		const refused = error.code === 'REFUSED_BY_1C' && setKind(set) === 'document';
+		if (refused && (await batchVersion(ctx.client)) !== undefined) {
+			const item = { type: set, mode: 'update', id: key, data: {}, post: true };
+			const trial = { dryRun: true, items: [{ ...item, checkRequired: false }] };
+			const reason: unknown = await saveBatch(ctx.client, trial).catch((said: unknown) => said);
+			if (reason instanceof OneCError && reason.code === 'REFUSED_BY_1C') {
+				error.oneCMessage = reason.oneCMessage;
+				error.oneCCode = undefined;
+			}
+		}
+		throw error;
+	});
+}
+
+/** The answer of a save: the record, and how many rows each table got. */
+function saved(
+	[item]: INodeExecutionData[],
+	info: ObjectInfo,
+	rows: Record<string, number>,
+	more: IDataObject = {},
+): INodeExecutionData[] {
+	const json = simplify(item.json, info) as IDataObject;
+	const counted = Object.keys(rows).length > 0 && json._replayed !== true;
+	return [{ json: { ...json, ...more, ...(counted ? { _rows: rows } : {}) } }];
+}
+
+function dated(ctx: ActionContext, { set }: Chosen, data: Row): Row {
+	const undated = DATED.has(setKind(set)) && !data.Date;
+	return undated ? { ...data, Date: nowLocal(ctx.timeZone) } : data;
+}
+
+/** What a save hands over to the runner. */
+function writing({ set, info }: Chosen, ctx: ActionContext, form: FormData, more: Row = {}): Row {
+	const added = Object.fromEntries(
+		Object.entries(form.added).map(([key, value]) => [key, localTime(value, ctx.timeZone)]),
+	);
+	const extra = Object.keys(added).length > 0 ? { ...more, added } : more;
+	return {
+		entitySet: set,
+		dataMode: 'json',
+		data: form.data,
+		fieldRules: fieldRules(info),
+		postDocument: yes(field(ctx, 'post', false)),
+		more: Object.keys(extra).length > 0 ? extra : null,
+	};
+}
+
+export const create: Operation = async (ctx) => {
+	const o = await chosen(ctx, objectOf(ctx));
+	const form = formData(ctx, 'columns');
+	const startFrom = textOf(field(ctx, 'startFrom', 'empty'));
+	const sourceId = sourceIdOf(field(ctx, 'sourceId'));
+	if (sourceId === '' && startFrom !== 'record') {
+		throw invalid(
+			'Enter a Source ID: the number this record has where it comes from, such as the order number of the shop. With it a second run does not create the record twice.',
+		);
+	}
+	refuseTwins(ctx, 'Source ID and different data', (item) => {
+		const [object, sourceObject, id, sourceRecord, post] = [
+			'object',
+			'sourceObject',
+			'sourceId',
+			'sourceRecord',
+			'post',
+		].map((name) => field(item, name));
+		const { data, added } = formData(item, 'columns');
+		// Without a Source ID the source record says which record is meant.
+		const own = String(id) === '' ? { sourceObject, sourceRecord } : { id };
+		return [
+			{ object, ...own },
+			{ data, added, post, sourceObject, sourceRecord },
+		];
+	});
+	let key = keyFor(o.set, sourceId);
+	const more: Row = {};
+	if (startFrom === 'record' || startFrom === 'copy') {
+		const from =
+			startFrom === 'copy' ? o.set : objectOf(ctx, 'sourceObject', 'object to create from');
+		const id = await recordKey(ctx, from, field(ctx, 'sourceRecord'), 'Source Record');
+		if (startFrom === 'copy') more.copyOf = id;
+		else {
+			more.basedOn = { type: from, id };
+			if (sourceId === '') key = keyFrom(o.set, from, id);
+		}
+	}
+	const values = { ...writing(o, ctx, form, more), data: dated(ctx, o, form.data), newKey: key };
+	const items = await withReason(ctx, o.set, key, runOld(ctx, runRecord, 'create', values));
+	return saved(items, o.info, form.rows);
 };
 
-export const createOrUpdate: Operation = async () => {
-	throw new Error('Not built yet');
+const SHOWN = ['Description', 'Number', 'Code', 'Date', 'DeletionMark'];
+
+function nameOf(row: Row): string {
+	const [name, number, code, date] = SHOWN.map((one) => textOf(row[one]));
+	const more = [code || date.slice(0, 10), row.DeletionMark === true ? 'marked for deletion' : ''];
+	const inside = more.filter(Boolean).join(', ');
+	return `${name || number || String(row.Ref_Key)}${inside ? ` (${inside})` : ''}`;
+}
+
+/**
+ * The record that has the same values in the fields to match on, or the key that a new one gets: made from those
+ * values, so that two runs at the same moment cannot create it twice.
+ */
+async function matched(
+	ctx: ActionContext,
+	{ set, model, types, info }: Chosen,
+	{ match, data, sourceId: given }: Pick<FormData, 'match' | 'data' | 'sourceId'>,
+	place = '',
+): Promise<{ newKey: string; found?: string }> {
+	if (match.length === 0) throw invalid(`${place}Choose the fields to match on.`);
+	const sourceId = sourceIdOf(given);
+	const values: string[] = [];
+	const conditions = match.flatMap((name) => {
+		const bare = name.replace(/_Key$/, '');
+		const value = name === 'sourceId' ? sourceId : (data[bare] ?? data[`${bare}_Key`]);
+		if (value === undefined || value === null || value === '') {
+			const label = name === 'sourceId' ? 'Source ID' : name;
+			throw invalid(`${place}The field to match on, ${label}, is empty.`);
+		}
+		// 1C cuts a longer text without a word, and then no later run would find the record.
+		const length = info.fields.find((one) => one.name === bare)?.length ?? 0;
+		if (length > 0 && String(value).length > length) {
+			throw invalid(`${place}The field to match on, ${name}, takes only ${length} characters.`);
+		}
+		values.push(
+			`${name === 'sourceId' ? 'Source ID' : bare} ${typeof value === 'object' ? JSON.stringify(value) : String(value)}`,
+		);
+		return name === 'sourceId' ? [] : [{ field: name, operator: 'eq', value }];
+	});
+	const { rows } = await resolveFilters(ctx, model, set, types, conditions);
+	const { toolMode, timeZone } = ctx;
+	const tests = rows.map(
+		(row) => buildFilter([row], { fields: types }, 'and', { toolMode, timeZone }) as string,
+	);
+	const newKey = keyFor(set, sourceId === '' ? `match\n${tests.sort().join('\n')}` : sourceId);
+	const byKey = `(Ref_Key eq guid'${newKey}')`;
+	if (match.includes('sourceId')) tests.push(byKey);
+	if (types.has('IsFolder') && data.IsFolder !== true) tests.push('(IsFolder eq false)');
+	const select = selectList(['Ref_Key', ...SHOWN.filter((name) => types.has(name))]);
+	// Marked records too, and never only the allowed ones: a hidden one must not lead to a second.
+	const read = async (filter: string) =>
+		await fetchRows(
+			ctx.client,
+			entityPath(set),
+			[
+				['$select', select],
+				['$filter', filter],
+				['$orderby', 'Ref_Key asc'],
+			],
+			3,
+		);
+	const found = await read(tests.join(' and '));
+	if (found.length === 1) {
+		const [record] = found;
+		if (record.DeletionMark !== true) return { newKey, found: String(record.Ref_Key) };
+		throw invalid(
+			`${place}The only match, ${nameOf({ ...record, DeletionMark: false })}, is marked for deletion. Clear the mark in 1C or match on another field.`,
+		);
+	}
+	if (found.length > 1) {
+		const count = found.length === 3 ? '3 or more' : '2';
+		throw invalid(
+			`${place}${count} records of ${set} have ${values.join(' and ')}: ${found.map(nameOf).join(', ')}. Match on one more field, or give the record's key.`,
+		);
+	}
+	const [made] = await read(byKey);
+	if (made !== undefined) {
+		throw invalid(
+			`${place}This node has already made ${nameOf(made)} for ${values.join(' and ')}, but in 1C it has other values now. Change that record with Update, or match on another field.`,
+		);
+	}
+	return { newKey };
+}
+
+export const createOrUpdate: Operation = async (ctx) => {
+	const o = await chosen(ctx, objectOf(ctx));
+	const form = formData(ctx, 'columns');
+	// Other fields may differ, such as a new address: there the last item is right.
+	refuseTwins(ctx, 'values to match on and different rows', (item) => {
+		const { data, match, sourceId, rows } = formData(item, 'columns');
+		return [
+			{ object: field(item, 'object'), sourceId, by: match.map((name) => data[name]) },
+			{ rows: Object.keys(rows).map((table) => data[table]) },
+		];
+	});
+	const values = writing(o, ctx, form);
+	const { newKey, found } = await matched(ctx, o, form);
+	let key = found;
+	if (key === undefined) {
+		const data = dated(ctx, o, form.data);
+		const run = runOld(ctx, runRecord, 'create', { ...values, data, newKey });
+		const items = await withReason(ctx, o.set, newKey, run);
+		if (items[0].json._replayed !== true) {
+			return saved(items, o.info, form.rows, { _created: true });
+		}
+		// Another run has just made it, so this one updates it.
+		key = (await matched(ctx, o, form)).found ?? newKey;
+	}
+	const items = await changeRecord(ctx, o, key, values);
+	return saved(items, o.info, form.rows, { _created: false });
 };
 
-export const update: Operation = async () => {
-	throw new Error('Not built yet');
+async function changeRecord(
+	ctx: ActionContext,
+	{ set }: Chosen,
+	key: string,
+	values: Row,
+	expectedDataVersion = '',
+): Promise<INodeExecutionData[]> {
+	const how = { key, repost: true, oneStepOnly: true, expectedDataVersion };
+	return await withReason(ctx, set, key, runOld(ctx, runRecord, 'update', { ...values, ...how }));
+}
+
+export const update: Operation = async (ctx) => {
+	const o = await chosen(ctx, objectOf(ctx));
+	const form = formData(ctx, 'columns');
+	const values = writing(o, ctx, form);
+	if (Object.keys(form.data).length === 0 && values.more === null && values.postDocument !== true) {
+		throw invalid(
+			'There is nothing to change: every field is empty. To empty a field use null in More Fields (JSON).',
+		);
+	}
+	const key = await recordKey(ctx, o.set, field(ctx, 'record'), 'Record');
+	const version = textOf(field(ctx, 'expectedDataVersion'));
+	return saved(await changeRecord(ctx, o, key, values, version), o.info, form.rows);
 };
 
-export const changeState: Operation = async () => {
-	throw new Error('Not built yet');
+const STATES = new Map([
+	['completed', { operation: 'complete' }],
+	['marked', { operation: 'setDeletionMark', mark: true }],
+	['posted', { operation: 'post' }],
+	['started', { operation: 'start' }],
+	['unmarked', { operation: 'setDeletionMark', mark: false }],
+	['unposted', { operation: 'unpost' }],
+]);
+
+export const changeState: Operation = async (ctx) => {
+	const set = objectOf(ctx);
+	const state = textOf(field(ctx, 'state', 'posted'));
+	const change = STATES.get(state);
+	if (change === undefined) {
+		throw invalid(`New State must be one of ${[...STATES.keys()].join(', ')}.`);
+	}
+	const key = await recordKey(ctx, set, field(ctx, 'record'), 'Record');
+	const operational = field(ctx, 'operational', false);
+	const values = { entitySet: set, key, mark: change.mark, operational };
+	const run = runOld(ctx, runRecord, change.operation, values);
+	return await (state === 'posted' ? withReason(ctx, set, key, run) : run);
 };
 
-export const saveTogether: Operation = async () => {
-	throw new Error('Not built yet');
+const ENTRY_KEYS = ['object', 'data', 'sourceId', 'match', 'record', 'Ref_Key', 'post'];
+/** Keys that an extension before 1.2.0 would leave out without a word. */
+const NEW_KEYS = ['basedOn', 'copyOf', 'contacts', 'added'];
+
+const isRegister = ({ object }: Row) => setKind(textOf(object)) === 'informationRegister';
+
+export const saveTogether: Operation = async (ctx) => {
+	const records = readRecords(ctx);
+	for (const [i, record] of records.entries()) {
+		const known = isRegister(record) ? ['object', 'data'] : [...ENTRY_KEYS, ...NEW_KEYS];
+		const other = Object.keys(record).find((name) => !known.includes(name));
+		if (other !== undefined) {
+			throw invalid(`Record ${i + 1} cannot have "${other}". It takes ${known.join(', ')}.`);
+		}
+	}
+	if (records.some((one) => isRegister(one) || NEW_KEYS.some((name) => name in one))) {
+		await requireExtension(ctx.client, '1.2.0');
+	}
+	await findTogether(ctx, records);
+	const items: Row[] = [];
+	for (const [i, record] of records.entries()) {
+		items.push(await entryOf(ctx, record, `Record ${i + 1}`));
+	}
+	items.forEach((item, i) => {
+		const same = items.findIndex(
+			({ type, id, mode }) => mode === 'create' && type === item.type && id === item.id,
+		);
+		if (
+			same < i &&
+			item.mode === 'create' &&
+			JSON.stringify(items[same]) !== JSON.stringify(item)
+		) {
+			throw invalid(
+				`Records ${same + 1} and ${i + 1} are the same record with different data. Put all of it into one of them.`,
+			);
+		}
+	});
+	return await sendTogether(ctx, records, items);
 };
 
-export const print: Operation = async () => {
-	throw new Error('Not built yet');
+/** One entry of Save Several Together as the extension takes it. */
+async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<Row> {
+	const set = textOf(record.object);
+	if (set === '') {
+		throw invalid(`${place}: object is missing, such as "object": "Catalog_Контрагенты".`);
+	}
+	const data = record.data ?? {};
+	if (!isRow(data)) throw invalid(`${place}: data must be an object with field values.`);
+	const o = await chosen(ctx, set);
+	const rules = fieldRules(o.info);
+	if (isRegister(record)) {
+		const row = await rowValues(ctx, set, o.types, data, rules, place);
+		return { type: set, mode: 'save', data: row };
+	}
+	const t = await target(ctx, set);
+	const { sourceId, match, record: known = record.Ref_Key, basedOn, copyOf } = record;
+	const given = [sourceId, match, known].filter((one) => one !== undefined).length;
+	const filled = basedOn !== undefined || copyOf !== undefined;
+	if (given > 1 || (given === 0 && !filled)) {
+		throw invalid(
+			`${place}: give one of sourceId, to create the record once, match, a list of fields to create or update it by, or record, the key, number or name of the one to change.`,
+		);
+	}
+	if (filled && (match !== undefined || known !== undefined || (basedOn && copyOf))) {
+		throw invalid(
+			`${place}: basedOn or copyOf is for a new record, one of the two, with sourceId or alone.`,
+		);
+	}
+	const item: Row = { type: set, mode: 'create' };
+	if (basedOn !== undefined) {
+		if (!isRow(basedOn) || textOf(basedOn.object) === '') {
+			throw invalid(
+				`${place}: basedOn must be like {"object": "Document_ЗаказКлиента", "record": "000123"}.`,
+			);
+		}
+		const type = textOf(basedOn.object);
+		const id = await recordKey(ctx, type, basedOn.record, `${place}, basedOn`);
+		item.basedOn = { type, id };
+		item.id = keyFrom(set, type, id);
+	} else if (copyOf !== undefined) {
+		item.copyOf = await recordKey(ctx, set, copyOf, `${place}, copyOf`);
+		item.id = keyFrom(set, set, String(item.copyOf));
+	}
+	if (sourceId !== undefined) {
+		const id = sourceIdOf(sourceId);
+		if (id === '') throw invalid(`${place}: sourceId is empty.`);
+		item.id = keyFor(set, id);
+	} else if (match !== undefined) {
+		const names = Array.isArray(match) ? match.map(String) : [];
+		const { newKey, found } = await matched(ctx, o, { match: names, data }, `${place}: `);
+		item.id = found ?? newKey;
+		if (found !== undefined) item.mode = 'update';
+	} else if (known !== undefined) {
+		item.id = await recordKey(ctx, set, known, `${place}, record`);
+		item.mode = 'update';
+	}
+	// The extension itself dates a document, by the clock of 1C.
+	const undated = item.mode === 'create' && !filled && t.kind !== 'document';
+	item.data = await prepare(ctx, t, undated ? dated(ctx, o, data) : data, true, rules);
+	const post = record.post === undefined ? undefined : yes(record.post);
+	if (post !== undefined) item.post = post;
+	// As in 1C, a draft of a document may be incomplete.
+	if (t.kind === 'document' && item.mode === 'create' && !post) item.checkRequired = false;
+	const added = {
+		...addedKeys(ctx, o.info, record.contacts, true, place),
+		...addedKeys(ctx, o.info, record.added, false, place),
+	};
+	if (Object.keys(added).length > 0) item.added = added;
+	return item;
+}
+
+/** Contacts and added fields by their keys in 1C; given by title or key. */
+function addedKeys(
+	ctx: ActionContext,
+	{ set, added }: ObjectInfo,
+	given: unknown,
+	contact: boolean,
+	place: string,
+): Row {
+	if (given === undefined) return {};
+	const what = contact ? 'contacts' : 'added';
+	if (!isRow(given)) {
+		const example = contact ? '{"Email": "info@example.com"}' : '{"Credit days": 45}';
+		throw invalid(`${place}: ${what} must be like ${example}.`);
+	}
+	const known = added.filter((one) => (one.contact === true) === contact);
+	return Object.fromEntries(
+		Object.entries(given).map(([name, value]) => {
+			const same = known.filter(
+				({ key, title }) => key === name || title.toLowerCase() === name.trim().toLowerCase(),
+			);
+			if (same.length === 1) return [same[0].key, localTime(value, ctx.timeZone)];
+			const list = (same.length > 1 ? same : known).map(({ key, title }) => `${title} (${key})`);
+			throw invalid(
+				same.length > 1
+					? `${place}: ${what} "${name}" can mean more than one: ${list.join(', ')}. Give the key.`
+					: `${place}: ${set} has no ${what} "${name}". It has ${list.join(', ') || 'none'}.`,
+			);
+		}),
+	);
+}
+
+export const print: Operation = async (ctx) => {
+	const set = objectOf(ctx);
+	const more = field(ctx, 'moreRecords');
+	const others: unknown[] = Array.isArray(more) ? more : textOf(more).split(/[,;\n]+/);
+	const ids = [
+		idFor(set, field(ctx, 'record'), 'Record'),
+		...others.filter((one) => textOf(one) !== '').map((one) => idFor(set, one, 'More Records')),
+	];
+	const language = textOf(field(ctx, 'language'));
+	const stamp = yes(field(ctx, 'stamp', false));
+	if (language !== '' || stamp || !ids.every(isGuid)) await requireExtension(ctx.client, '1.2.0');
+	return await runOld(ctx, runPrintForm, 'print', {
+		entitySet: set,
+		printIds: ids,
+		printForm: field(ctx, 'printForm'),
+		printFormat: field(ctx, 'format', 'pdf'),
+		language,
+		stamp,
+		binaryPropertyName: field(ctx, 'binaryPropertyName', 'data'),
+	});
 };
