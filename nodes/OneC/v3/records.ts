@@ -7,7 +7,13 @@ import { invalid, isRow, OneCError, oneCError } from '../../shared/odata/errors'
 import { buildFilter, wholeDay } from '../../shared/odata/filter';
 import type { Found } from '../../shared/odata/links';
 import { recordKey } from '../../shared/odata/links';
-import { assertCleanText, isGuid, nowLocal } from '../../shared/odata/literals';
+import {
+	assertCleanText,
+	EMPTY_GUID,
+	guidLiteral,
+	isGuid,
+	nowLocal,
+} from '../../shared/odata/literals';
 import { fieldTypes, setKind } from '../../shared/odata/metadata';
 import { linksOf, NAME_SUFFIX } from '../../shared/odata/names';
 import { fetchRows } from '../../shared/odata/paging';
@@ -316,6 +322,52 @@ function dated(ctx: ActionContext, { set }: Chosen, data: Row): Row {
 	return undated ? { ...data, Date: nowLocal(ctx.timeZone) } : data;
 }
 
+/**
+ * 1C replaces all rows of a table that is written. When the new rows do not say what the old ones do, such as the item,
+ * the builder meant to change one column, and the others would be lost.
+ */
+async function refuseLostLinks(
+	ctx: ActionContext,
+	{ set, info }: Chosen,
+	key: string,
+	data: Row,
+	place = '',
+): Promise<void> {
+	const rowsOf = (from: Row | undefined, name: string) => {
+		const rows = from?.[name];
+		return Array.isArray(rows) ? rows.filter(isRow) : [];
+	};
+	const tables = info.tables.filter(({ name }) => rowsOf(data, name).length > 0);
+	if (tables.length === 0) return;
+	const query: Array<[string, string]> = [
+		['$select', selectList(['Ref_Key', ...tables.map(({ name }) => name)])],
+		['$filter', `Ref_Key eq ${guidLiteral(key)}`],
+		['$orderby', 'Ref_Key asc'],
+	];
+	const [record] = await fetchRows(ctx.client, entityPath(set), query, 1);
+	for (const { name, label, fields } of tables) {
+		const stored = rowsOf(record, name);
+		const given = new Set(
+			rowsOf(data, name).flatMap((row) => Object.keys(row).map((one) => one.replace(/_Key$/, ''))),
+		);
+		const lost = fields.filter(
+			({ name: column, field: own, mixed }) =>
+				own !== 'Ref_Key' &&
+				!given.has(column) &&
+				stored.some((row) =>
+					mixed
+						? /^StandardODATA\.(?!Undefined)/.test(textOf(row[`${own}_Type`])) && row[own] !== ''
+						: own.endsWith('_Key') && ![EMPTY_GUID, ''].includes(textOf(row[own])),
+				),
+		);
+		if (lost.length === 0) continue;
+		const example = JSON.stringify({ [name]: [{ [lost[0].name]: null }] });
+		throw invalid(
+			`${place}${label} has ${stored.length} ${stored.length === 1 ? 'row' : 'rows'} in 1C, and the new rows would replace them all without ${lost.map((one) => one.label).join(', ')}. Nothing was saved. Fill in ${lost.length === 1 ? 'this column' : 'these columns'} too. For one that must be empty write null in JSON, such as ${example}.`,
+		);
+	}
+}
+
 /** What a save hands over to the runner. */
 function writing({ set, info }: Chosen, ctx: ActionContext, form: FormData, more: Row = {}): Row {
 	const added = Object.fromEntries(
@@ -510,13 +562,14 @@ export const createOrUpdate: Operation = async (ctx) => {
 
 async function changeRecord(
 	ctx: ActionContext,
-	{ set }: Chosen,
+	o: Chosen,
 	key: string,
 	values: Row,
 	expectedDataVersion = '',
 ): Promise<INodeExecutionData[]> {
+	await refuseLostLinks(ctx, o, key, values.data as Row);
 	const how = { key, repost: true, oneStepOnly: true, expectedDataVersion };
-	return await withReason(ctx, set, key, runOld(ctx, runRecord, 'update', { ...values, ...how }));
+	return await withReason(ctx, o.set, key, runOld(ctx, runRecord, 'update', { ...values, ...how }));
 }
 
 export const update: Operation = async (ctx) => {
@@ -659,7 +712,10 @@ async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<
 	// The extension itself dates a document, by the clock of 1C.
 	const undated = item.mode === 'create' && !filled && t.kind !== 'document';
 	const key = String(item.id);
-	if (item.mode === 'update') base = { set, key };
+	if (item.mode === 'update') {
+		base = { set, key };
+		await refuseLostLinks(ctx, o, key, data, `${place}: `);
+	}
 	const full = undated ? dated(ctx, o, data) : data;
 	item.data = await prepare(ctx, t, full, { key, base }, true, rules);
 	const post = record.post === undefined ? undefined : yes(record.post);
