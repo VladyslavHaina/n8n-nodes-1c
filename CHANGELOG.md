@@ -42,6 +42,7 @@ Writing:
   drafts without required fields.
 - **Two changes at the same moment:** a save that 1C took back because of a lock or a deadlock is sent again, up to three
   times, and so is an Update without Expected Data Version that another save overtook. Before, one of them failed.
+  A file upload, a call of an HTTP service and a step of Post Again are still sent once.
 - **A field that also holds text** no longer stores a date or a list value as text without a word: give its kind in
   `_Type`.
 - **A lost answer** to a write of Record, Register or File says that it is not known whether 1C saved it, instead of
@@ -66,7 +67,7 @@ Trigger:
 
 Security:
 
-- **An AI agent** can no longer read fields and objects named after pay, staff, passwords, tokens or secrets.
+- **An AI agent** can no longer read fields and objects named after salaries, staff, passwords, tokens or secrets.
 - **Raw Filter** refuses a text with unbalanced parentheses or quotes, which could switch off the other conditions.
 - **The Exchange Trigger** writes one warning to n8n's log when an address reaches ten wrong logins.
 - **A file name from 1C** loses slashes, control characters and leading dots.

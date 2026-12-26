@@ -813,6 +813,30 @@ test('Save Row changes the row that is there and leaves its other fields alone',
 	);
 });
 
+test('a new row that another run adds at the same moment is changed', T, async (t) => {
+	const row = { Period: '2026-12-25', Валюта: IDS.eur, Курс: 19.5 };
+	const { mock, fn, run } = await setup(t, { register: RATES, row });
+	const send = fn.helpers.httpRequestWithAuthentication;
+	fn.helpers.httpRequestWithAuthentication = (async (...args: Parameters<typeof send>) => {
+		if (args[1].method === 'POST') {
+			const theirs = { Period: '2026-12-25T00:00:00', Валюта_Key: IDS.eur, Курс: 19.4 };
+			mock.state.rows.get(RATES)?.push({ ...theirs, Кратность: 1 });
+		}
+		return (await send.apply(fn, args)) as unknown;
+	}) as typeof send;
+	const [saved] = await run('saveRow');
+	assert.equal(saved.Курс, 19.5);
+	assert.deepEqual(
+		writes(mock).map((r) => r.method),
+		['PATCH', 'POST', 'PATCH'],
+	);
+	const stored = mock.state.rows.get(RATES)?.filter((r) => r.Period === '2026-12-25T00:00:00');
+	assert.deepEqual(
+		stored?.map((r) => r.Курс),
+		[19.5],
+	);
+});
+
 test('the row can be written as JSON text', T, async (t) => {
 	const { mock, run } = await setup(t, {
 		register: QUEUE,

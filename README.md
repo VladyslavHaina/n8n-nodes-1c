@@ -288,7 +288,8 @@ If other programs write to your base over COM, try it on a copy first.
 2. An error of the extension ends with a request number. Search 1C's event log for it: that entry has 1C's full
    reason, also for a missing right.
 3. "Another user or job holds this record. Nothing was saved. Run it again." is a passing lock, not a fault of your data.
-   The node has then already sent the change four times.
+   The node has then already sent the change four times; only a file upload, a call of an HTTP service and a step of
+   Post Again are sent once.
    When an earlier step was saved, the message says what is in 1C now, and whether to post the document yourself.
 4. "It is not known whether 1C did this" means that the answer was lost. The message says whether a second run is safe.
 
@@ -314,8 +315,8 @@ If other programs write to your base over COM, try it on a copy first.
   choose cost, margin or personal data. As a tool, the node refuses an object, field, register or filter whose name
   holds a common Russian, Romanian or English word for one: phone, e-mail, address, contact, passport, birth, fiscal
   code (in either word order, such as `КодФискальный`), tax number (`ИНН`, TIN), IDNP, bank account, IBAN, people
-  (`ФизическиеЛица`, Individuals, People), surname, patronymic, cost, purchase, margin, markup, supplier, vendor, pay,
-  salary, wage, employee, password, token, secret. Two words written as one, such as `Lastname` or `CODFISCAL`, are
+  (`ФизическиеЛица`, Individuals, People), surname, patronymic, cost, purchase, margin, markup, supplier, vendor,
+  salary, wage, payroll, pay rate, staff, employee, password, token, secret. Two words written as one, such as `Lastname` or `CODFISCAL`, are
   refused too. The check goes by name only, so a field with another name passes: give an agent its own 1C user with the
   fewest rights. For such data, call a sub-workflow with a 1C node (Call n8n Workflow Tool): there the node runs in
   normal mode, and you decide what the agent gets.
@@ -870,7 +871,7 @@ The rest of this section is about **Document Dates**.
 
 ## How it was tested
 
-- **Unit tests:** 945 tests with Node's test runner against a simulated 1C OData server, a mock of the extension and
+- **Unit tests:** 948 tests with Node's test runner against a simulated 1C OData server, a mock of the extension and
   a mock exchange server. The simulator was built from 1C's documentation, then corrected where the real 1C answered
   differently and the node depends on the answer. CI runs them on every push.
 - **A real 1C:** 170 tests run the nodes against 1C:Enterprise on Linux in Docker: file bases behind Apache 2.4. They use

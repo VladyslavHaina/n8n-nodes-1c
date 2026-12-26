@@ -361,25 +361,25 @@ function hasCode(error: unknown, code: OneCErrorCode): boolean {
 
 async function saveRow(ctx: ActionContext, model: ODataModel, register: string) {
 	const { row, types, path } = await rowOf(ctx, model, register);
-	const add = async () =>
+	const patch = async (address: string) =>
+		await odataRequest(ctx.client, { method: 'PATCH', path: address, body: row, kind: 'data' });
+	const add = async (address?: string) =>
 		await odataRequest(ctx.client, {
 			method: 'POST',
 			path: entityPath(register),
 			body: row,
 			kind: 'data',
-		}).catch((error: unknown) =>
-			unanswered(hasCode(error, 'ALREADY_EXISTS') ? invalid(KEY_NOT_IN_ADDRESS) : error),
-		);
-	const change = async (address: string) =>
-		await odataRequest(ctx.client, {
-			method: 'PATCH',
-			path: address,
-			body: row,
-			kind: 'data',
 		}).catch(async (error: unknown) => {
+			if (!hasCode(error, 'ALREADY_EXISTS')) return unanswered(error);
+			if (address === undefined) return unanswered(invalid(KEY_NOT_IN_ADDRESS));
+			// Another run has added the row since 1C did not find it.
+			return await patch(address).catch(unanswered);
+		});
+	const change = async (address: string) =>
+		await patch(address).catch(async (error: unknown) => {
 			// 1C changes only a row that is there; a new one is sent to the register itself.
-			if (hasCode(error, 'NOT_FOUND') || isAddressRefused(error, address)) return await add();
-			return unanswered(error);
+			if (hasCode(error, 'NOT_FOUND')) return await add(address);
+			return isAddressRefused(error, address) ? await add() : unanswered(error);
 		});
 	const response = path === undefined ? await add() : await change(path);
 	if (!isRow(response.json)) return [{ json: toJson(ctx, types)(row) as IDataObject }];

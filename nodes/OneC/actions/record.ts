@@ -600,11 +600,13 @@ async function update(ctx: ActionContext, attempt = 0): Promise<INodeExecutionDa
 		(await updateAtOnce(ctx, t, key, data, again, expected)) ??
 		(await updateInSteps(ctx, t, key, data, again, current));
 	const json = await change().catch(async (error: unknown) => {
-		// Somebody saved the record between our read and our change. 1C took nothing, and nobody asked for a version.
-		const overtaken = error instanceof OneCError && error.httpStatus === 412;
-		if (!overtaken || again || expected !== '' || attempt === LOCKED_DELAYS_MS.length) {
-			throw error;
-		}
+		// Somebody else saved the record at the same moment, and 1C took nothing of ours. The record may be posted now or
+		// have another version than expected, so all of it starts anew.
+		const overtaken =
+			error instanceof OneCError &&
+			((error.httpStatus === 412 && expected === '') ||
+				(error.httpStatus === 500 && error.code === 'CONFLICT' && error.retryable));
+		if (!overtaken || again || attempt === LOCKED_DELAYS_MS.length) throw error;
 		await sleep(LOCKED_DELAYS_MS[attempt] * (1 + Math.random()));
 		const [item] = await update(ctx, attempt + 1);
 		return item.json;
@@ -670,6 +672,7 @@ async function updateInSteps(
 			body: data,
 			kind: 'data',
 			ifMatch: typeof version === 'string' ? version : undefined,
+			once: true,
 		}).catch(unanswered);
 	};
 	const response = await change().catch(async (error: unknown) => {
@@ -847,14 +850,20 @@ async function setPosted(
 	}
 	if (current.Posted === posting) return { ...output(current, t, ctx.toolMode), _changed: false };
 	const declared = found.fn.params.some((param) => param.name === 'PostingModeOperational');
-	const after = await odataRequest(ctx.client, {
+	await odataRequest(ctx.client, {
 		method: 'POST',
 		path: actionPath(t.set, key, action),
 		query: posting && declared ? [['PostingModeOperational', String(operational)]] : [],
 		kind: 'action',
-	})
-		.then(async () => await readFields(ctx, t, path, fields))
-		.catch(unanswered);
+		once: version !== undefined,
+	}).catch(unanswered);
+	const after = await readFields(ctx, t, path, fields).catch((error: unknown) => {
+		if (error instanceof OneCError && error.message.includes(NOTHING_SAVED)) {
+			const done = posting ? 'posted' : 'unposted';
+			error.message = `1C has ${done} the document, but another user or job holds it, so it could not be read afterwards. ${SAFE}`;
+		}
+		return unanswered(error);
+	});
 	if (after.Posted !== posting) {
 		throw oneCError('REFUSED_BY_1C', {
 			message: posting ? '1C did not post the document.' : '1C did not unpost the document.',

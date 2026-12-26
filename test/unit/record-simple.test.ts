@@ -1060,6 +1060,73 @@ test('an Update that another save overtakes is sent again, but not for ever', T,
 	}
 });
 
+test('after a lock an Update looks at the record again before it changes it', T, async (t) => {
+	const LOCK = { status: 500, body: said('-1', 'Конфликт блокировок при выполнении транзакции:') };
+	const overtaken = async (
+		step: RegExp,
+		key: string,
+		theirs: IDataObject,
+		options: IDataObject,
+	) => {
+		const mock = await start(t);
+		const row = stored(mock, ORDERS, key);
+		const expectedDataVersion = options.expectedDataVersion === true ? row.DataVersion : '';
+		const parameters = { entitySet: ORDERS, key, ...json({ Комментарий: 'n8n' }) };
+		const { ctx, fn } = context(mock, {
+			parameters: { ...parameters, options: { ...options, expectedDataVersion } },
+		});
+		let met = 0;
+		intercept(fn, (_n, method, url) => {
+			if (!step.test(`${method} ${url}`) || ++met > 1) return undefined;
+			// The save of a colleague, which our request waited for.
+			Object.assign(row, { DataVersion: 'AAAAAAAAACA=', ...theirs });
+			return LOCK;
+		});
+		const error = await runRecord(ctx, 'update').then(
+			() => undefined,
+			(e: unknown) => e as OneCError,
+		);
+		return [error?.message, met, stored(mock, ORDERS, key).Комментарий];
+	};
+	const expected = { expectedDataVersion: true };
+	const theirs = { Комментарий: 'colleague' };
+	assert.deepEqual(await overtaken(/^PATCH/, IDS.orderDraft, theirs, expected), [
+		MESSAGES.CONFLICT,
+		1,
+		'colleague',
+	]);
+	assert.deepEqual(
+		await overtaken(/\/Unpost\?/, IDS.orderPosted, theirs, { ...expected, repost: true }),
+		['Another user or job holds this record. Nothing was saved. Run it again.', 1, 'colleague'],
+	);
+	const [message, patches, comment] = await overtaken(
+		/^PATCH/,
+		IDS.orderDraft,
+		{ Posted: true, ...theirs },
+		{},
+	);
+	assert.match(String(message), /^The document is posted\. Turn on the option Post Again/);
+	assert.deepEqual([patches, comment], [1, 'colleague']);
+	assert.deepEqual(await overtaken(/^PATCH/, IDS.orderDraft, theirs, {}), [undefined, 2, 'n8n']);
+});
+
+test('a posting whose confirmation meets a lock is not called unsaved', T, async (t) => {
+	const LOCK = { status: 500, body: said('-1', 'Конфликт блокировок при выполнении транзакции:') };
+	const mock = await start(t);
+	const { ctx, fn } = context(mock, { parameters: { entitySet: ORDERS, key: IDS.orderDraft } });
+	let posted = false;
+	intercept(fn, (_n, _method, url) => {
+		if (posted) return LOCK;
+		posted = /\/Post\?/.test(url);
+		return undefined;
+	});
+	await assert.rejects(runRecord(ctx, 'post'), {
+		message:
+			'1C has posted the document, but another user or job holds it, so it could not be read afterwards. Running it again is safe.',
+	});
+	assert.equal(stored(mock, ORDERS, IDS.orderDraft).Posted, true);
+});
+
 test('an Update that met a posting says that the registers show the old data', T, async (t) => {
 	const mock = await start(t);
 	const said =
@@ -1112,8 +1179,8 @@ test(
 			both.message,
 			`${HOLDS} The document may now be unposted in 1C. Check it. Post it yourself before you run this again.`,
 		);
-		// The change alone, also when it is sent again three times: the document is as it was before.
-		const change = await repost(await start(t), (n) => (n >= 5 && n <= 8 ? LOCK : undefined));
+		// The change alone, which is sent once while the document is unposted: it is as it was before.
+		const change = await repost(await start(t), (n) => (n === 5 ? LOCK : undefined));
 		assert.equal(change.message, `${HOLDS} Nothing was saved. Run it again.`);
 		assert.deepEqual(change.state, [true, '']);
 

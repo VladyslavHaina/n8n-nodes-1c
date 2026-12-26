@@ -35,6 +35,8 @@ export interface ODataRequest {
 	body?: unknown;
 	kind: RequestKind;
 	ifMatch?: string;
+	/** This write rests on a read before it, so after a lock the caller must read again, not send it again. */
+	once?: boolean;
 }
 
 export interface ODataResponse {

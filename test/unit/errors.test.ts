@@ -297,6 +297,7 @@ test('a lock of another user or job is a conflict that a later run may solve', (
 		assert.deepEqual(toToolResult(error), { error: 'CONFLICT', message });
 		// A handler of an HTTP service may have saved something before.
 		assert.equal(mapHttpError(500, said, {}, 'hs', 'POST').code, 'SERVER_ERROR');
+		assert.equal(mapHttpError(500, odataBody('-1', said), {}, 'hs', 'POST').retryable, false);
 	}
 	// The configuration's own code refuses with such words too, and there the data is the reason.
 	for (const said of [
@@ -304,6 +305,7 @@ test('a lock of another user or job is a conflict that a later run may solve', (
 		'Не удалось заблокировать скидку',
 		'Cannot lock the discount of this client',
 		'Contul clientului este blocat deja',
+		'Not enough "Yale deadlock PM552" in the warehouse',
 	]) {
 		const { code } = mapHttpError(500, odataBody('-1', said), {}, 'data', 'PATCH');
 		assert.equal(code, 'REFUSED_BY_1C', said);

@@ -220,13 +220,13 @@ const CANNOT_COMPARE =
 	/Нельзя сравнивать поля неограниченной длины|Cannot compare fields of unbounded length|Câmpurile cu lungime nelimitată și cele de tipuri incompatibile/;
 const CANNOT_SORT =
 	/Недопустимое поле для упорядочивания|Field may not be ordered|Aranjarea în acest câmp este interzisă/;
-// "deadlock" and "lock request time out" are the words of the database behind a 1C server.
+// "deadlock detected", "was deadlocked on" and "lock request time out" are the words of the database behind a 1C server.
 export const LOCKED = new RegExp(
 	[
 		'Конфликт блокировок|Не удалось заблокировать (?:запись|таблицу)|Ошибка блокировки объекта|ожидания предоставления блокировки',
 		'несоответствия версии',
 		"Lock conflict|(?:Cannot|Could not|Couldn't) lock (?:the )?(?:record|table)|Object lock error|Lock timeout|time for lock access",
-		'Record version mismatch|version mismatch or lack of|deadlock|lock request time out',
+		'Record version mismatch|version mismatch or lack of|deadlock detected|was deadlocked on|lock request time out',
 		'Conflictul? blocărilor|Conflict de blocare|Eșec la blocarea|Blocarea tabelului|Eroare de blocare obiect',
 		'prezentării blocării|necompatibilitatea versiunii',
 	].join('|'),
@@ -386,7 +386,8 @@ export function mapHttpError(
 	const failed = status === 500 && (ownText || parsed.oneCCode === '-1');
 	const refusal =
 		parsed.isPlatform || failed ? PLATFORM_REFUSALS.find(([words]) => words.test(said)) : undefined;
-	const locked = status === 500 && parsed.oneCCode === '-1' && LOCKED.test(said);
+	// A handler of an HTTP service may have saved something before it met the lock.
+	const locked = kind !== 'hs' && status === 500 && parsed.oneCCode === '-1' && LOCKED.test(said);
 	let code: OneCErrorCode;
 	let message: string | undefined;
 	if (refusal) {

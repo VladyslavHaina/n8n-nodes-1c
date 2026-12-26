@@ -145,7 +145,7 @@ function explain(error: OneCError, toolMode: boolean): OneCError {
 		return oneCError(locked ? 'CONFLICT' : code, {
 			message: locked ? LOCKED_MESSAGE : own.message,
 			httpStatus: error.httpStatus,
-			retryable: own.retry === true,
+			retryable: locked || own.retry === true,
 			oneCMessage: [messages, `Request ${String(own.requestId)} in 1C's event log.`]
 				.filter(Boolean)
 				.join(' '),

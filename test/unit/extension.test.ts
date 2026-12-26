@@ -956,19 +956,17 @@ test('Expected Data Version is compared by extension 1.1.0 under its lock', T, a
 
 test('extension 1.0.0 calls a lock a refusal, and the node tells them apart', T, async (t) => {
 	const mock = await start(t);
-	const save = async (reason: string) => {
+	const refuse = (reason: string) => {
 		mock.log.length = 0;
 		mock.refuseNext(422, 'refused', 'Record 1: 1C refused the operation.', [reason]);
-		return (await failure(run(mock, together([client('c-1')])))).message;
 	};
-	const lock = 'Ошибка блокировки объекта. Объект уже заблокирован:\nпользователь: Мария, сеанс: 7';
-	assert.equal(
-		await save(lock),
-		'Another user or job holds this record. Nothing was saved. Run it again.',
-	);
-	assert.equal(mock.log.length, 1);
+	refuse('Ошибка блокировки объекта. Объект уже заблокирован:\nпользователь: Мария, сеанс: 7');
+	const [saved] = await run(mock, together([client('c-1')]));
+	assert.deepEqual([saved.result, mock.log.length], ['created', 2]);
 	for (const reason of ['Клиент уже заблокирован: долг', 'Contul clientului este blocat deja']) {
-		assert.equal(await save(reason), 'Record 1: 1C refused the operation.');
+		refuse(reason);
+		const { message } = await failure(run(mock, together([client('c-2')])));
+		assert.deepEqual([message, mock.log.length], ['Record 1: 1C refused the operation.', 1]);
 	}
 });
 

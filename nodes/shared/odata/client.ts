@@ -72,6 +72,7 @@ interface SendOptions {
 	timeout?: number;
 	/** 1C refuses a call for want of a free session before any code of it runs, so even a write may be repeated then. */
 	repeatBusy?: boolean;
+	once?: boolean;
 }
 
 type Attempt = { response: RawResponse } | { error: OneCError; retryAfterMs?: number };
@@ -212,7 +213,7 @@ async function send(
 	kind: RequestKind,
 	headers: IDataObject,
 	body: unknown,
-	{ timeout = TIMEOUT_MS[kind], repeatBusy = false }: SendOptions = {},
+	{ timeout = TIMEOUT_MS[kind], repeatBusy = false, once = false }: SendOptions = {},
 ): Promise<RawResponse> {
 	const signal =
 		'getExecutionCancelSignal' in ctx.fn ? ctx.fn.getExecutionCancelSignal() : undefined;
@@ -250,7 +251,7 @@ async function send(
 		if ('response' in result) return result.response;
 		// 1C frees its only session within about 0.1 s, so a busy 1C gets one early repeat more.
 		const busy = result.error.code === 'BUSY' && (repeats || repeatBusy);
-		const locked = result.error.code === 'CONFLICT' && kind !== 'hs';
+		const locked = result.error.code === 'CONFLICT' && !once && kind !== 'hs';
 		const delays = busy
 			? [BUSY_FIRST_DELAY_MS, ...RETRY_DELAYS_MS]
 			: locked
@@ -281,22 +282,22 @@ export async function odataRequest(ctx: ClientContext, req: ODataRequest): Promi
 	if (req.ifMatch !== undefined) headers['If-Match'] = req.ifMatch;
 	const qs = queryString(query);
 	const url = ctx.creds.odataRoot + req.path + qs;
-	const res = await send(ctx, req.method, url, req.kind, headers, req.body).catch(
-		(error: unknown) => {
-			if (!(error instanceof OneCError)) throw error;
-			// IIS counts the query as sent, and axios sends it as WHATWG URL writes it: each ' as %27.
-			const tooLong = new URL(url).search.length - 1 > IIS_MAX_QUERY_STRING;
-			const iis = error.code === 'NOT_PUBLISHED' && tooLong;
-			// Apache says 414 itself; the model only needs to know what to do.
-			if (iis || (error.httpStatus === 414 && ctx.toolMode)) {
-				throw oneCError('REQUEST_TOO_LARGE', {
-					message: ctx.toolMode ? TOOL_QUERY_TOO_LONG : QUERY_TOO_LONG,
-					httpStatus: error.httpStatus,
-				});
-			}
-			throw error;
-		},
-	);
+	const res = await send(ctx, req.method, url, req.kind, headers, req.body, {
+		once: req.once,
+	}).catch((error: unknown) => {
+		if (!(error instanceof OneCError)) throw error;
+		// IIS counts the query as sent, and axios sends it as WHATWG URL writes it: each ' as %27.
+		const tooLong = new URL(url).search.length - 1 > IIS_MAX_QUERY_STRING;
+		const iis = error.code === 'NOT_PUBLISHED' && tooLong;
+		// Apache says 414 itself; the model only needs to know what to do.
+		if (iis || (error.httpStatus === 414 && ctx.toolMode)) {
+			throw oneCError('REQUEST_TOO_LARGE', {
+				message: ctx.toolMode ? TOOL_QUERY_TOO_LONG : QUERY_TOO_LONG,
+				httpStatus: error.httpStatus,
+			});
+		}
+		throw error;
+	});
 
 	const text = utf8.decode(res.body);
 	if (isHtmlPage(text)) {

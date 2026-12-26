@@ -293,7 +293,7 @@
 		+ "could not lock record. action,couldn't lock table,version mismatch or lack of,record version mismatch,with a nonunique reference value,"
 		+ "conflictul blocărilor la executarea,conflict de blocare fatal,al prezentării blocării,eroare de blocare obiect,"
 		+ "eșec la blocarea înregistrării. acțiunea,blocarea tabelului nu avut loc,necompatibilitatea versiunii sau,cu valoarea non-unică a referinței,"
-		+ "deadlock,взаимоблокировка,lock request time out";
+		+ "deadlock detected,was deadlocked on,взаимоблокировка,lock request time out";
 КонецФункции
 
 // Категория ошибки не зависит от языка сервера 1С, но относит к нарушению прав не все такие отказы: остальные - по словам.
