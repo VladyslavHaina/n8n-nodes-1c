@@ -12,6 +12,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { IExecuteFunctions, IHttpRequestOptions } from 'n8n-workflow';
 import {
 	BUSY_FIRST_DELAY_MS,
+	LOCKED_DELAYS_MS,
 	HS_MAX_RESPONSE_BYTES,
 	MAX_BYTES_DATA,
 	MAX_BYTES_METADATA,
@@ -382,6 +383,25 @@ test('POST and PATCH are never retried', async (t) => {
 		assert.equal(error.retryable, true);
 	}
 	assert.equal(server.seen.length, 2);
+});
+
+test('a write that 1C took back because of a deadlock is sent again, up to three times', async (t) => {
+	const value = 'Конфликт блокировок при выполнении транзакции:\nERROR: deadlock detected';
+	const deadlock = JSON.stringify({ 'odata.error': { code: '-1', message: { value } } });
+	let left = 2;
+	const server = await startServer((_req, res) =>
+		left-- > 0 ? reply(res, 500, deadlock, { 'Retry-After': '0' }) : reply(res, 200, '{}'),
+	);
+	t.after(server.close);
+	const { ctx } = clientFor(server.base);
+	const write = { method: 'PATCH', path: 'Catalog_A', body: {}, kind: 'data' } as const;
+
+	await odataRequest(ctx, write);
+	assert.equal(server.seen.length, 3);
+	left = 9;
+	const error = await failure(odataRequest(ctx, write));
+	assert.equal(error.code, 'CONFLICT');
+	assert.equal(server.seen.length, 3 + 1 + LOCKED_DELAYS_MS.length);
 });
 
 test('POST and PATCH are not repeated when 1C is busy either', async (t) => {
