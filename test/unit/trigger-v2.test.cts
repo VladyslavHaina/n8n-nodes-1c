@@ -656,7 +656,8 @@ test('documents that a poll has no time to read come with the next polls', T, as
 	await next();
 	await next();
 	await next();
-	assert.deepEqual(sizes, [50, 49, 20, 0]);
+	// The keys are random, so the removed one is in any of the later parts.
+	assert.deepEqual([sizes[0], seen.length, sizes[3]], [50, 119, 0]);
 	assert.deepEqual(new Set([...seen, gone]), new Set(keys));
 });
 
