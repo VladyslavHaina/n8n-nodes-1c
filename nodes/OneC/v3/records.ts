@@ -451,6 +451,9 @@ async function matched(
 	}
 	const [made] = await read(byKey);
 	if (made !== undefined) {
+		// Another run may have made it between the two questions.
+		const now = await read([...tests, byKey].join(' and '));
+		if (now.length === 1) return { newKey, found: newKey };
 		throw invalid(
 			`${place}This node has already made ${nameOf(made)} for ${values.join(' and ')}, but in 1C it has other values now. Change that record with Update, or match on another field.`,
 		);
