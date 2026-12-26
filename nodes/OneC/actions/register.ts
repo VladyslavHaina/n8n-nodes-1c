@@ -514,7 +514,7 @@ export const runRegister: ActionRunner = async (ctx, operation) => {
 	const totals = !isSlice && name !== ENTRIES;
 
 	const args = periodArgs(ctx, name);
-	const grouping = totals ? groupingOf(ctx, model, register, table) : undefined;
+	const grouping = totals ? groupingOf(ctx, model, register, table, fields) : undefined;
 	const { dimensions = [], bySelect = false } = grouping ?? {};
 	if (!bySelect && dimensions.length > 0) {
 		args.push({
@@ -629,6 +629,7 @@ function groupingOf(
 	model: ODataModel,
 	register: string,
 	{ fn, types }: ReturnType<typeof virtualTable>,
+	chosen: string[],
 ): Grouping {
 	const given = readNames(ctx, 'dimensions', 'Dimensions');
 	const available = totalsGroups(model, register, fn);
@@ -640,7 +641,7 @@ function groupingOf(
 		!available.includes(field);
 	const all = [...types.keys()].filter(isAmount);
 	const accounting = setKind(register) === 'accountingRegister';
-	const fields = chosenFields(ctx, types).map((name) => linkOfName(name, types) ?? firstStep(name));
+	const fields = chosen.map((name) => linkOfName(name, types) ?? firstStep(name));
 	// In version 3 the chosen fields say what the totals are for, or a product would come once for each warehouse.
 	const byFields = isForm(ctx) && given.length === 0;
 	const dimensions = byFields ? available.filter((name) => fields.includes(name)) : given;

@@ -688,10 +688,15 @@ async function sampledLists(
 		);
 		// The values of a list are names, and few. Anything else is a text, such as a code.
 		const isList = () => seen.size <= MOST_KINDS && [...seen].every((one) => LISTED.test(one));
-		for (let more = seen; lists.length === 0 && more.size > 0 && isList(); ) {
+		for (let known = 0; lists.length === 0 && seen.size > known && isList(); ) {
+			known = seen.size;
 			const others = [...seen].map((value) => `${field} ne '${value}'`);
-			more = valuesIn(await products([field], others), field);
-			for (const value of more) seen.add(value);
+			const rest = await products([field], others).catch((error: unknown) => {
+				// 1C compares no text of unlimited length, and such a field is no list either.
+				if (error instanceof OneCError && error.code === 'BAD_QUERY') return [];
+				throw error;
+			});
+			for (const value of valuesIn(rest, field)) seen.add(value);
 		}
 		if (lists.length > 0) found.push({ field, values: [...new Set(lists.flat())] });
 		else if (isList()) found.push({ field, values: [...seen] });
