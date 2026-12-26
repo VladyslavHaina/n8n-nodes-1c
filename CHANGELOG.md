@@ -1,5 +1,82 @@
 # Changelog
 
+## 0.5.0
+
+A new form for people who do not know 1C, a 1C without a public address, and a trigger that finds out by itself how to
+watch 1C. Comes with version 1.2.0 of the 1C extension.
+
+**What to do:**
+
+1. Update the package in n8n, in queue mode on every process. Workflows go on as they are: nodes that you have keep
+   version 1 or 2, triggers version 1, with their fields and their results.
+2. Update the extension in 1C. **Everybody leaves 1C once for this,** because 1.2.0 adds a register and a scheduled
+   job, which is off. Load the new file over the old one; waiting events, Safe mode and the role stay. The README says
+   how. The node also works with 1.1.0: what needs 1.2.0 says so.
+3. Move a workflow to version 3 only if you want something new from it. The README has a table from old to new.
+
+New in the node, version 3:
+
+- **Lists with 1C's own titles,** which can be searched. A record is named by its key, number, code, exact name or a
+  link copied in 1C. Filters also take columns of tables and fields of linked records. A day in Filters is the whole
+  day.
+- **One form for all fields,** with the rows of tables: drag the first row of your input onto the columns. Contacts and
+  fields that your firm has added are in it too.
+- **Create or Update** finds a record by the fields you choose. **Create** can start from another record, as Create
+  Based On in 1C, or from a copy. **Change State** posts, unposts, marks, starts a process or completes a task.
+  **Update** changes a posted document and posts it again in one step.
+- **Product: Get Many** finds by itself where your 1C keeps stock, prices, price types and companies, and asks where
+  two answers fit. It can return the whole price list.
+- **Register: Get Rows** reads balances, turnovers, latest values, rows and accounting entries with one form and one
+  period.
+- **Print** in another language and with signature and stamp. **Reports** with settings saved in 1C, also reports that
+  a partner added.
+- **System:** publish objects for OData without a programmer, run a partner's command, read the event log, describe any
+  object.
+- **An AI agent** sees only the six operations it may use, and fills only the record, the search text, the limit, the
+  period and the values of filters and parameters.
+- The node is also found in n8n by 1С with the Cyrillic letter, Бухгалтерия, Contabilitate, invoice, order, stock and
+  price.
+
+New around it:
+
+- **1C without a public address:** the new 1C:Enterprise Connector Trigger lets 1C call n8n. The credential has a new
+  field Connection; existing credentials stay Direct.
+- **1C:Enterprise Trigger, version 2:** choose the objects and what starts the workflow. It uses the extension where it
+  is installed, else the dates of documents, else it compares records. An order that is created and posted at once
+  gives one item with `_events: ["created", "posted"]`; version 1 gives two.
+- **Five ready workflows** in `examples/`: a website order with its customer, stock and price for a chat, an invoice as
+  PDF, a message on a new order, a daily sales report.
+
+What changes for the workflows you have, without any change of their fields:
+
+- **Reports run as jobs of 1C** with extension 1.2.0, so a slow one no longer stops after three minutes.
+- **`null` in JSON data** empties a text, a number or a yes/no field. Before, it was an error.
+- **A link in Data** also takes a link copied in 1C, a numeric code, dotted field names and, with extension 1.2.0, what
+  1C itself searches by. `{{ $today }}` in the date of such a link means the whole day.
+- **Errors say more:** a record that is not found by name comes with the names that are close, also of records marked
+  for deletion, and with all matches when there are several. Contains on a field with a list of values says to use
+  Equals.
+- **Other texts:** "Unknown operation." for an operation that the version does not have, and new texts for posting and
+  marking through Data and for unknown field names. Workflows that compare error texts need a look.
+- **Check Connection** has the new key `connection`. When only the extension answers, it no longer fails: `problems`
+  says why OData does not work.
+- **Plain http works inside your own network,** such as `http://192.168.1.10/trade` or `http://server/trade`. The
+  password then travels unencrypted. Outside addresses still need https. The Exchange Trigger accepts http straight
+  from the own network too, but not through a proxy or under a public name.
+- **The Test button** of the credential says more about 403, 404 and 503.
+- **Every write needs Access: Read and write,** now checked once more just before anything is sent.
+
+New in the extension 1.2.0:
+
+- It describes the base for the lists: titles, required fields, lists of values, contacts and added fields.
+- Documents based on another record or as a copy, never posted by themselves. Contacts, added fields and rows of
+  independent registers in one transaction with other records.
+- Publishing objects for OData, with a preview; nothing is ever removed. Partners' reports and commands, the event log,
+  languages, signature and stamp of print forms. A record may be given by its number, code or name.
+- Connection to n8n, a form for administrators. An administrator needs the role Access to the n8n service to open it.
+- Limits of its own: 200 records in one save, 100 in one print, 200 for a command, 100 MB for a file, 1,000 lines of
+  the event log, 10,000 events in one poll.
+
 ## 0.4.0
 
 Repairs after tests on the full 1C platform, with large bases, several users at once, broken connections and 1C servers

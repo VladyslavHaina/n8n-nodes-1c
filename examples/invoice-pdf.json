@@ -1,0 +1,122 @@
+{
+	"name": "1C: send an invoice as PDF",
+	"nodes": [
+		{
+			"name": "Set Up",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [-20, -240],
+			"parameters": {
+				"content": "## Send an invoice as PDF\n1. In the 1C node choose your credential, the object that you print, and the print form. It needs the 1C extension with Safe mode off.\n2. In Send Email choose your mail credential and the sender.\n3. Only people with a login to this n8n can open the form. Keep it so: it sends any invoice to any address.",
+				"width": 600,
+				"height": 180
+			}
+		},
+		{
+			"name": "Which Invoice",
+			"type": "n8n-nodes-base.formTrigger",
+			"typeVersion": 2.6,
+			"position": [0, 0],
+			"webhookId": "9d5c1f7a-0f6b-4b9e-8f5e-7a1c2d3e4f33",
+			"parameters": {
+				"authentication": "n8nUserAuth",
+				"formTitle": "Send an invoice",
+				"formDescription": "1C prints it, and it goes out by e-mail.",
+				"formFields": {
+					"values": [
+						{
+							"fieldLabel": "Number in 1C",
+							"fieldName": "number",
+							"requiredField": true
+						},
+						{
+							"fieldLabel": "Send to",
+							"fieldName": "email",
+							"fieldType": "email",
+							"requiredField": true
+						}
+					]
+				},
+				"responseMode": "lastNode",
+				"options": {
+					"appendAttribution": false,
+					"respondWithOptions": {
+						"values": {
+							"respondWith": "text",
+							"formSubmittedText": "The invoice was sent."
+						}
+					}
+				}
+			}
+		},
+		{
+			"name": "Print",
+			"type": "@polidataverse/n8n-nodes-1c.oneC",
+			"typeVersion": 3,
+			"position": [260, 0],
+			"parameters": {
+				"resource": "record",
+				"operation": "print",
+				"object": {
+					"__rl": true,
+					"mode": "list",
+					"value": "Document_ЗаказКлиента"
+				},
+				"record": {
+					"__rl": true,
+					"mode": "key",
+					"value": "={{ $json.number }}"
+				},
+				"printForm": "",
+				"format": "pdf",
+				"binaryPropertyName": "data",
+				"options": {}
+			}
+		},
+		{
+			"name": "Send Email",
+			"type": "n8n-nodes-base.emailSend",
+			"typeVersion": 2.1,
+			"position": [520, 0],
+			"parameters": {
+				"fromEmail": "accounts@example.com",
+				"toEmail": "={{ $('Which Invoice').item.json.email }}",
+				"subject": "=Invoice {{ $('Which Invoice').item.json.number }}",
+				"emailFormat": "text",
+				"text": "Hello,\n\nplease find the invoice attached.",
+				"options": {
+					"appendAttribution": false,
+					"attachments": "data"
+				}
+			}
+		}
+	],
+	"connections": {
+		"Which Invoice": {
+			"main": [
+				[
+					{
+						"node": "Print",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Print": {
+			"main": [
+				[
+					{
+						"node": "Send Email",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		}
+	},
+	"settings": {
+		"executionOrder": "v1"
+	},
+	"pinData": {}
+}

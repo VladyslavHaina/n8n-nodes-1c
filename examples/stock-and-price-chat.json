@@ -1,0 +1,98 @@
+{
+	"name": "1C: stock and price for a chat",
+	"nodes": [
+		{
+			"name": "Set Up",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [-20, -240],
+			"parameters": {
+				"content": "## Stock and price for a chat\n1. Open the 1C node and choose your credential; Access: Read only is enough.\n2. **Found in This 1C** fills itself. Choose what is red, such as the price type.\n3. Press **Open chat** and type a product name, an article or a code, not a sentence.\n4. For a chat with customers turn on *Make Chat Publicly Available* in the first node, then publish the workflow.",
+				"width": 640,
+				"height": 190
+			}
+		},
+		{
+			"name": "Question",
+			"type": "@n8n/n8n-nodes-langchain.chatTrigger",
+			"typeVersion": 1.4,
+			"position": [0, 0],
+			"webhookId": "5b0b6d0e-6c53-4a35-9d8a-0c5b8f3e2a22",
+			"parameters": {
+				"public": false,
+				"options": {
+					"responseMode": "lastNode"
+				}
+			}
+		},
+		{
+			"name": "Stock and Price",
+			"type": "@polidataverse/n8n-nodes-1c.oneC",
+			"typeVersion": 3,
+			"position": [260, 0],
+			"alwaysOutputData": true,
+			"parameters": {
+				"resource": "product",
+				"operation": "getMany",
+				"searchText": "={{ $json.chatInput }}",
+				"settings": {
+					"mappingMode": "defineBelow",
+					"value": null
+				},
+				"returnAll": false,
+				"limit": 5,
+				"options": {
+					"stockDisplay": "yesNo"
+				}
+			}
+		},
+		{
+			"name": "Answer",
+			"type": "n8n-nodes-base.set",
+			"typeVersion": 3.4,
+			"position": [520, 0],
+			"executeOnce": true,
+			"parameters": {
+				"assignments": {
+					"assignments": [
+						{
+							"id": "6f0e4d0a-2b8b-4e55-8c1f-6f3f0f9b0a01",
+							"name": "output",
+							"type": "string",
+							"value": "={{ $input.all().filter((item) => item.json.id).map(({ json }) => [json.name, json.available === null ? '' : json.available ? 'in stock' : 'out of stock', json.price === null ? 'ask for the price' : `${json.price} ${json.currency ?? ''}`.trim()].filter(Boolean).join(', ')).join('\\n') || 'Nothing found. Try the exact name, the article or the code.' }}"
+						}
+					]
+				},
+				"options": {}
+			}
+		}
+	],
+	"connections": {
+		"Question": {
+			"main": [
+				[
+					{
+						"node": "Stock and Price",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Stock and Price": {
+			"main": [
+				[
+					{
+						"node": "Answer",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		}
+	},
+	"settings": {
+		"executionOrder": "v1"
+	},
+	"pinData": {}
+}

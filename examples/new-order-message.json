@@ -1,0 +1,88 @@
+{
+	"name": "1C: message on a new posted order",
+	"nodes": [
+		{
+			"name": "Set Up",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [-20, -240],
+			"parameters": {
+				"content": "## Message on a new posted order\n1. In the 1C trigger choose your credential and the document.\n2. Leave Remove Duplicates as it is: an order that is corrected and posted again comes again.\n3. In Telegram choose your credential and enter the chat ID.\n4. Publish the workflow. Orders posted before the first poll are not reported.",
+				"width": 620,
+				"height": 180
+			}
+		},
+		{
+			"name": "Posted Order",
+			"type": "@polidataverse/n8n-nodes-1c.oneCTrigger",
+			"typeVersion": 2,
+			"position": [0, 0],
+			"parameters": {
+				"pollTimes": {
+					"item": [
+						{
+							"mode": "everyMinute"
+						}
+					]
+				},
+				"objects": ["Document_ЗаказКлиента"],
+				"events": ["posted"],
+				"options": {}
+			}
+		},
+		{
+			"name": "Each Order Once",
+			"type": "n8n-nodes-base.removeDuplicates",
+			"typeVersion": 2,
+			"position": [260, 0],
+			"parameters": {
+				"operation": "removeItemsSeenInPreviousExecutions",
+				"logic": "removeItemsWithAlreadySeenKeyValues",
+				"dedupeValue": "={{ $json.Ref_Key }}",
+				"options": {}
+			}
+		},
+		{
+			"name": "Tell the Team",
+			"type": "n8n-nodes-base.telegram",
+			"typeVersion": 1.2,
+			"position": [520, 0],
+			"parameters": {
+				"chatId": "",
+				"text": "=New order {{ $json.Number }}\n{{ ($json.Контрагент_Name ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;') }}\nTotal: {{ $json.СуммаДокумента }}",
+				"additionalFields": {
+					"appendAttribution": false,
+					"parse_mode": "HTML"
+				}
+			}
+		}
+	],
+	"connections": {
+		"Posted Order": {
+			"main": [
+				[
+					{
+						"node": "Each Order Once",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Each Order Once": {
+			"main": [
+				[
+					{
+						"node": "Tell the Team",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		}
+	},
+	"settings": {
+		"executionOrder": "v1"
+	},
+	"pinData": {}
+}
