@@ -176,7 +176,7 @@ abort_unless_ok
 
 # ---------------------------------------------------------------------------------------------------------
 begin "3. Mock 1C OData (HTTPS 18445) and LLM mock (18444)"
-node "$ROOT/.test-dist/test/e2e/mocks.js" "$RUN/certs" >"$RUN/mocks.log" 2>&1 &
+node "$ROOT/.test-dist/test/e2e/mocks.cjs" "$RUN/certs" >"$RUN/mocks.log" 2>&1 &
 MOCKS_PID=$!
 if wait_for 20 curl -sf "$CTL/sink"; then ok "mocks started"; else bad "mocks did not start"; cat "$RUN/mocks.log"; fi
 curl -s --cacert "$RUN/certs/ca.pem" -u n8n:secret "https://localhost:18445/trade/odata/standard.odata/?\$format=json" -o "$RUN/service.json"
@@ -417,7 +417,7 @@ end
 # ---------------------------------------------------------------------------------------------------------
 begin "11. CommerceML exchange"
 EX_URL=$BASE/webhook/$EXCHANGE_WEBHOOK_ID/exchange
-exchange() { E2E_EXCHANGE_PASSWORD=$EXCHANGE_PASSWORD node "$ROOT/.test-dist/test/e2e/exchange.js" "$1" >"$RUN/$2" 2>&1; }
+exchange() { E2E_EXCHANGE_PASSWORD=$EXCHANGE_PASSWORD node "$ROOT/.test-dist/test/e2e/exchange.cjs" "$1" >"$RUN/$2" 2>&1; }
 sink_has() { curl -s "$CTL/sink" | node -e 'const s=JSON.parse(require("fs").readFileSync(0,"utf8")).filter((e)=>e.path==="/sink/exchange");process.exit(s.some((e)=>e.body.kind==="product")&&s.some((e)=>e.body.kind==="offer")?0:1)'; }
 for ct in none application/x-www-form-urlencoded text/xml application/octet-stream; do
 	reset_mocks

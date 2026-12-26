@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes the 1C configuration "trade" as XML files that Designer loads: gen.py <out dir>.
 
-The model is the plugin's simulator (test/mock/odata-model.ts) as real 1C metadata. The 1C code is in modules/,
+The model is the plugin's simulator (test/mock/odata-model.cts) as real 1C metadata. The 1C code is in modules/,
 laid out as in the dump, and is copied as it is.
 """
 import sys
