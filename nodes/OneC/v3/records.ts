@@ -35,8 +35,11 @@ import { field, filterForm, formData, idFor, picked, runOld, simplify } from './
 
 type Operation = (ctx: ActionContext) => Promise<INodeExecutionData[]>;
 
+/** The kinds that 1C keeps by date, and whose new records it does not date itself. */
+const DATED = new Set(['document', 'businessProcess', 'task']);
+
 /** The chosen object, with what 1C says about it. */
-export interface Chosen {
+interface Chosen {
 	set: string;
 	model: ODataModel;
 	types: Map<string, string>;
@@ -127,7 +130,7 @@ function partly([first, ...others]: INodeExecutionData[]): INodeExecutionData[] 
 	return [{ ...first, json: { ...first.json, _warnings: [PARTLY] } }, ...others];
 }
 
-export interface SortRule {
+interface SortRule {
 	path: FieldPath;
 	direction: 'asc' | 'desc';
 }
@@ -159,7 +162,7 @@ export const getMany: Operation = async (ctx) => {
 	const { set, model, types, info } = o;
 	const { rows, onTables } = await resolveFilters(ctx, model, set, types, filterForm(ctx));
 	const rules = await sortForm(ctx, o);
-	if (rules.length === 0 && types.has('Date')) {
+	if (rules.length === 0 && DATED.has(setKind(set))) {
 		const path = await fieldPath(ctx, model, set, types, 'Date', 'Date');
 		rules.push({ path, direction: 'desc' });
 	}
@@ -233,24 +236,16 @@ const keyFor = (set: string, source: string) => uuidFromKey(`${set}\n${source}`)
 const keyFrom = (set: string, sourceSet: string, sourceKey: string) =>
 	keyFor(set, `from\n${sourceSet}\n${sourceKey}`);
 
-/** Pairs of input items that mean the same new record with different data. */
+/** Pairs of input items that mean one record and do not agree. */
 const twins = new WeakMap<object, Map<string, [number, number]>>();
 
 /**
- * With Split Out each row of an order is an item of its own: the first would make the order, and the others would
- * return it, so their rows were lost. Looked for before anything is saved.
+ * With Split Out each row of an order is an item of its own. Then only the rows of one of them would be saved, in a run
+ * without an error. `read` gives the record an item means, and what must be equal. Looked for before anything is saved.
  */
-function refuseTwins(ctx: ActionContext): void {
-	const what = (itemIndex: number) => {
-		const item = { ...ctx, itemIndex };
-		const read = (name: string) => field(item, name);
-		const source = String(read('sourceId')) || JSON.stringify(read('sourceRecord'));
-		const { data, added } = formData(item, 'columns');
-		return {
-			id: JSON.stringify([read('object'), read('startFrom'), read('sourceObject'), source]),
-			data: JSON.stringify([data, added, read('post')]),
-		};
-	};
+function refuseTwins(ctx: ActionContext, same: string, read: (item: ActionContext) => [Row, Row]) {
+	const texts = (itemIndex: number) =>
+		read({ ...ctx, itemIndex }).map((one) => JSON.stringify(one)) as [string, string];
 	let pairs = twins.get(ctx.root);
 	if (pairs === undefined) {
 		pairs = new Map();
@@ -258,24 +253,23 @@ function refuseTwins(ctx: ActionContext): void {
 		const seen = new Map<string, { index: number; data: string }>();
 		const { length } = ctx.fn.getInputData();
 		for (let index = 0; index < length && length > 1; index++) {
-			let own: { id: string; data: string };
+			let own: [string, string];
 			try {
-				own = what(index);
+				own = texts(index);
 			} catch {
 				// That item says itself what is wrong with it.
 				continue;
 			}
-			const first = seen.get(own.id);
-			if (first === undefined) seen.set(own.id, { index, data: own.data });
-			else if (first.data !== own.data && !pairs.has(own.id)) {
-				pairs.set(own.id, [first.index, index]);
-			}
+			const [id, data] = own;
+			const first = seen.get(id);
+			if (first === undefined) seen.set(id, { index, data });
+			else if (first.data !== data && !pairs.has(id)) pairs.set(id, [first.index, index]);
 		}
 	}
-	const pair = pairs.size > 0 ? pairs.get(what(ctx.itemIndex).id) : undefined;
+	const pair = pairs.size > 0 ? pairs.get(texts(ctx.itemIndex)[0]) : undefined;
 	if (pair !== undefined) {
 		throw invalid(
-			`Items ${pair[0] + 1} and ${pair[1] + 1} have the same Source ID and different data. One order is one item: drag its rows from the list without Split Out, or join the items with the Aggregate node.`,
+			`Items ${pair[0] + 1} and ${pair[1] + 1} have the same ${same}. One order is one item: drag its rows from the list without Split Out, or join the items with the Aggregate node.`,
 		);
 	}
 }
@@ -317,9 +311,9 @@ function saved(
 	return [{ json: { ...json, ...more, ...(counted ? { _rows: rows } : {}) } }];
 }
 
-/** 1C itself dates no new document, process or task. */
-function dated(ctx: ActionContext, { types }: Chosen, data: Row): Row {
-	return types.has('Date') && !data.Date ? { ...data, Date: nowLocal(ctx.timeZone) } : data;
+function dated(ctx: ActionContext, { set }: Chosen, data: Row): Row {
+	const undated = DATED.has(setKind(set)) && !data.Date;
+	return undated ? { ...data, Date: nowLocal(ctx.timeZone) } : data;
 }
 
 /** What a save hands over to the runner. */
@@ -345,7 +339,22 @@ export const create: Operation = async (ctx) => {
 			'Enter a Source ID: the number this record has where it comes from, such as the order number of the shop. With it a second run does not create the record twice.',
 		);
 	}
-	refuseTwins(ctx);
+	refuseTwins(ctx, 'Source ID and different data', (item) => {
+		const [object, sourceObject, id, sourceRecord, post] = [
+			'object',
+			'sourceObject',
+			'sourceId',
+			'sourceRecord',
+			'post',
+		].map((name) => field(item, name));
+		const { data, added } = formData(item, 'columns');
+		// Without a Source ID the source record says which record is meant.
+		const own = String(id) === '' ? { sourceObject, sourceRecord } : { id };
+		return [
+			{ object, ...own },
+			{ data, added, post, sourceObject, sourceRecord },
+		];
+	});
 	let key = keyFor(o.set, sourceId);
 	const more: Row = {};
 	if (startFrom === 'record' || startFrom === 'copy') {
@@ -450,6 +459,14 @@ async function matched(
 export const createOrUpdate: Operation = async (ctx) => {
 	const o = await chosen(ctx, objectOf(ctx));
 	const form = formData(ctx, 'columns');
+	// Other fields may differ, such as a new address: there the last item is right.
+	refuseTwins(ctx, 'values to match on and different rows', (item) => {
+		const { data, match, sourceId, rows } = formData(item, 'columns');
+		return [
+			{ object: field(item, 'object'), sourceId, by: match.map((name) => data[name]) },
+			{ rows: Object.keys(rows).map((table) => data[table]) },
+		];
+	});
 	const values = writing(o, ctx, form);
 	const { newKey, found } = await matched(ctx, o, form);
 	let key = found;

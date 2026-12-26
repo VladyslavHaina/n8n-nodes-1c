@@ -208,28 +208,34 @@ async function modelOr(ctx: ActionContext): Promise<{ model?: ODataModel; error?
 	);
 }
 
-const ALL: Record<string, RegExp> = {
-	'*Catalog': /^Catalog_/,
-	'*Document': /^Document_/,
-	'*Register': /^(?:Information|Accumulation|Accounting|Calculation)Register_/,
-};
+/** The entries of the list that stand for all objects of a kind. */
+const ALL = new Map([
+	['*Catalog', /^Catalog_/],
+	['*Document', /^Document_/],
+	['*Register', /^(?:Information|Accumulation|Accounting|Calculation)Register_/],
+]);
 
 export const publishObjects: Operation = async (ctx) => {
 	await requireExtension(ctx.client, '1.2.0');
 	const given = field(ctx, 'publish', []);
 	if (!Array.isArray(given) || given.length === 0) throw invalid('Choose what to publish.');
 	const { model } = await modelOr(ctx);
-	const known = given.some((name) => String(name) in ALL)
-		? await describeList(ctx.client, model ?? ctx.root)
-		: undefined;
 	const objects = new Set<string>();
 	for (const name of given.map(String)) {
-		if (!(name in ALL)) objects.add(name);
-		else {
-			for (const one of known?.values() ?? []) {
-				const wanted = ALL[name].test(one.name) && !one.technical && !one.off;
-				if (wanted && !model?.entitySets.has(one.name)) objects.add(one.name);
-			}
+		const all = ALL.get(name);
+		if (all === undefined) {
+			objects.add(name);
+			continue;
+		}
+		const known = await describeList(ctx.client, model ?? ctx.root);
+		if (known === undefined) {
+			throw oneCError('UNAVAILABLE', {
+				message: '1C did not give the list of its objects. Run the node again.',
+			});
+		}
+		for (const { name: one, technical, off } of known.values()) {
+			const wanted = all.test(one) && !technical && !off;
+			if (wanted && !model?.entitySets.has(one)) objects.add(one);
 		}
 	}
 	if (objects.size === 0) {

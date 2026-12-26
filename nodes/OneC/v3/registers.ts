@@ -33,7 +33,7 @@ const TOTALS = new Set(['balance', 'turnovers', 'balanceAndTurnovers']);
 const FIRST_DAY = '0001-01-01T00:00:00';
 
 /** What Automatic reads: the balance where there is one, else the turnovers, the latest values or all rows. */
-export function automaticView(model: ODataModel, register: string): string {
+function automaticView(model: ODataModel, register: string): string {
 	const views = ['balance', 'turnovers', 'sliceLast'];
 	return views.find((view) => findFunction(model, register, TABLES[view])) ?? 'records';
 }

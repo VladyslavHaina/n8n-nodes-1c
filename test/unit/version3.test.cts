@@ -728,6 +728,14 @@ test(
 		assert.deepEqual(written(mock), []);
 		const [first, second] = await run(mock, order, each(1, 1));
 		assert.deepEqual([first._replayed, second._replayed], [undefined, true]);
+		// The rows of the first item would be replaced by those of the last.
+		const upsert = record('createOrUpdate', ORDERS, {});
+		const row = (n: number) => fields({ Number: 'W-1', 'Товары.Количество': n }, ['Number']);
+		const rows = { items: [{ json: {} }, { json: {} }], itemParameters: [row(1), row(2)] };
+		assert.match(
+			(await failure(mock, upsert, rows)).message,
+			/^Items 1 and 2 have the same values to match on and different rows\. One order is one item/,
+		);
 	},
 );
 
@@ -1105,4 +1113,20 @@ test('Run Command and Get Event Log pass on what the form says', T, async (t) =>
 		limit: '50',
 		errors: '1',
 	});
+});
+
+test('what needs no web server asks OData for nothing', T, async (t) => {
+	const mock = await start(t, { table: { columns: ['N'], rows: [[1]] } });
+	const order = { object: ORDERS, record: IDS.orderPosted };
+	const printed = { ...order, printForm: 'СчетНаОплату', format: 'pdf' };
+	const calledFor = [
+		{ resource: 'report', operation: 'run', report: 'СписокСкладов' },
+		{ resource: 'record', operation: 'print', ...printed },
+		{ resource: 'file', operation: 'getMany', ...order },
+		system('runQuery', { queryText: 'ВЫБРАТЬ 1 КАК N' }),
+		system('runCommand', { command: COMMAND }),
+		system('getEventLog'),
+	];
+	for (const parameters of calledFor) assert.ok((await run(mock, parameters)).length > 0);
+	assert.equal(mock.odata.log.length, 0);
 });
