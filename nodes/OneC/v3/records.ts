@@ -6,7 +6,7 @@ import { batchVersion, requireExtension, saveBatch } from '../../shared/extensio
 import { invalid, isRow, OneCError, oneCError } from '../../shared/odata/errors';
 import { buildFilter } from '../../shared/odata/filter';
 import { recordKey } from '../../shared/odata/links';
-import { assertCleanText, isGuid, localTime } from '../../shared/odata/literals';
+import { assertCleanText, isGuid, localTime, nowLocal } from '../../shared/odata/literals';
 import { entityTypeOf, setKind } from '../../shared/odata/metadata';
 import { linksOf, NAME_SUFFIX } from '../../shared/odata/names';
 import { fetchRows } from '../../shared/odata/paging';
@@ -288,12 +288,15 @@ async function withReason<T>(
 	run: Promise<T>,
 ): Promise<T> {
 	return await run.catch(async (error: unknown) => {
-		const refused = error instanceof OneCError && error.code === 'REFUSED_BY_1C';
+		if (!(error instanceof OneCError)) throw error;
+		// The extension counts the records of a batch, and here there is only one.
+		error.message = error.message.replace(`Record 1 (${set}): `, '');
+		const refused = error.code === 'REFUSED_BY_1C' && setKind(set) === 'document';
 		if (refused && (await batchVersion(ctx.client)) !== undefined) {
 			const item = { type: set, mode: 'update', id: key, data: {}, post: true };
 			const trial = { dryRun: true, items: [{ ...item, checkRequired: false }] };
 			const reason: unknown = await saveBatch(ctx.client, trial).catch((said: unknown) => said);
-			if (reason instanceof OneCError && reason.oneCMessage) {
+			if (reason instanceof OneCError && reason.code === 'REFUSED_BY_1C') {
 				error.oneCMessage = reason.oneCMessage;
 				error.oneCCode = undefined;
 			}
@@ -312,6 +315,11 @@ function saved(
 	const json = simplify(item.json, info) as IDataObject;
 	const counted = Object.keys(rows).length > 0 && json._replayed !== true;
 	return [{ json: { ...json, ...more, ...(counted ? { _rows: rows } : {}) } }];
+}
+
+/** 1C itself dates no new document, process or task. */
+function dated(ctx: ActionContext, { types }: Chosen, data: Row): Row {
+	return types.has('Date') && !data.Date ? { ...data, Date: nowLocal(ctx.timeZone) } : data;
 }
 
 /** What a save hands over to the runner. */
@@ -350,7 +358,7 @@ export const create: Operation = async (ctx) => {
 			if (sourceId === '') key = keyFrom(o.set, from, id);
 		}
 	}
-	const values = { ...writing(o, ctx, form, more), newKey: key };
+	const values = { ...writing(o, ctx, form, more), data: dated(ctx, o, form.data), newKey: key };
 	const items = await withReason(ctx, o.set, key, runOld(ctx, runRecord, 'create', values));
 	return saved(items, o.info, form.rows);
 };
@@ -370,7 +378,7 @@ function nameOf(row: Row): string {
  */
 async function matched(
 	ctx: ActionContext,
-	{ set, model, types }: Omit<Chosen, 'info'>,
+	{ set, model, types, info }: Chosen,
 	{ match, data, sourceId: given }: Pick<FormData, 'match' | 'data' | 'sourceId'>,
 	place = '',
 ): Promise<{ newKey: string; found?: string }> {
@@ -383,6 +391,11 @@ async function matched(
 		if (value === undefined || value === null || value === '') {
 			const label = name === 'sourceId' ? 'Source ID' : name;
 			throw invalid(`${place}The field to match on, ${label}, is empty.`);
+		}
+		// 1C cuts a longer text without a word, and then no later run would find the record.
+		const length = info.fields.find((one) => one.name === bare)?.length ?? 0;
+		if (length > 0 && String(value).length > length) {
+			throw invalid(`${place}The field to match on, ${name}, takes only ${length} characters.`);
 		}
 		values.push(
 			`${name === 'sourceId' ? 'Source ID' : bare} ${typeof value === 'object' ? JSON.stringify(value) : String(value)}`,
@@ -441,7 +454,8 @@ export const createOrUpdate: Operation = async (ctx) => {
 	const { newKey, found } = await matched(ctx, o, form);
 	let key = found;
 	if (key === undefined) {
-		const run = runOld(ctx, runRecord, 'create', { ...values, newKey });
+		const data = dated(ctx, o, form.data);
+		const run = runOld(ctx, runRecord, 'create', { ...values, data, newKey });
 		const items = await withReason(ctx, o.set, newKey, run);
 		if (items[0].json._replayed !== true) {
 			return saved(items, o.info, form.rows, { _created: true });
@@ -597,7 +611,9 @@ async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<
 		item.id = await recordKey(ctx, set, known, `${place}, record`);
 		item.mode = 'update';
 	}
-	item.data = await prepare(ctx, t, data, true, links);
+	// The extension itself dates a document, by the clock of 1C.
+	const undated = item.mode === 'create' && !filled && t.kind !== 'document';
+	item.data = await prepare(ctx, t, undated ? dated(ctx, o, data) : data, true, links);
 	const post = record.post === undefined ? undefined : yes(record.post);
 	if (post !== undefined) item.post = post;
 	// As in 1C, a draft of a document may be incomplete.
