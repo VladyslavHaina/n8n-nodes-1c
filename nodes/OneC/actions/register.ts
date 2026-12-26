@@ -86,6 +86,12 @@ export interface TableArg extends FunctionArg {
 const ENTRIES = TABLES.entries;
 const ENTRY_ORDER = 'Period desc,Recorder asc,LineNumber asc';
 
+/** An accounting register keeps its totals for each account, whatever else they are grouped by. */
+const ACCOUNT = 'Account';
+
+/** So many amounts of an accounting register fit into one address of IIS, beside ten accounts. */
+const AMOUNTS_AT_ONCE = 8;
+
 const ACCOUNT_CODE = /^[\p{L}\p{N}.]{1,20}$/u;
 
 const accountCache = new WeakMap<object, Map<string, string[]>>();
@@ -227,6 +233,14 @@ export function totalsDimensions(model: ODataModel, register: string, fn: EdmFun
 		return stored.has(name) || (accounting && stored.has(side));
 	};
 	return names.filter(isDimension).map((name) => name.replace(/_Key$/, ''));
+}
+
+/** What totals can be grouped by: their dimensions, and in accounting the analytics and the account of the other side. */
+export function totalsGroups(model: ODataModel, register: string, fn: EdmFunction): string[] {
+	const analytics = functionFields(model, fn)
+		.map(({ name }) => name.replace(/_Key$/, ''))
+		.filter((name) => /^(?:(?:Balanced)?ExtDimension\d+|BalancedAccount)$/.test(name));
+	return [...new Set([...totalsDimensions(model, register, fn), ...analytics])];
 }
 
 /** The field a path begins with, such as Валюта of Валюта/Code or of cast(Валюта,'Catalog_Валюты')/Code, without _Key. */
@@ -500,11 +514,9 @@ export const runRegister: ActionRunner = async (ctx, operation) => {
 	const totals = !isSlice && name !== ENTRIES;
 
 	const args = periodArgs(ctx, name);
-	const dimensions = totals ? readNames(ctx, 'dimensions', 'Dimensions') : [];
-	const available = totals ? totalsDimensions(model, register, table.fn) : [];
-	const unknown = dimensions.find((dimension) => !available.includes(dimension));
-	if (unknown !== undefined) throw notInMetadata(unknown, 'Dimensions');
-	if (dimensions.length > 0) {
+	const grouping = totals ? groupingOf(ctx, model, register, table) : undefined;
+	const { dimensions = [], bySelect = false } = grouping ?? {};
+	if (!bySelect && dimensions.length > 0) {
 		args.push({
 			name: 'Dimensions',
 			literal: stringLiteral(dimensions.join(',')),
@@ -536,6 +548,7 @@ export const runRegister: ActionRunner = async (ctx, operation) => {
 	const sort = param(ctx, 'resolvedSort', null) as Row[] | null;
 	if (sort?.length) always.push(['$orderby', orderOf(ctx, types, [])]);
 	else if (name === ENTRIES) always.push(['$orderby', ENTRY_ORDER]);
+	else if (grouping?.group.includes(ACCOUNT)) always.push(['$orderby', `${ACCOUNT}_Key asc`]);
 	const readTable = async (chosen: Array<[string, string]>) => {
 		const query = [...always, ...chosen];
 		const call = async (more: TableArg[]) =>
@@ -550,9 +563,9 @@ export const runRegister: ActionRunner = async (ctx, operation) => {
 			);
 		}
 		const found: Row[] = [];
-		for (const group of chunks(accounts, MAX_OR_VALUES)) {
+		for (const some of chunks(accounts, MAX_OR_VALUES)) {
 			if (found.length > max) break;
-			const literal = group.map((key) => `Account_Key eq ${guidLiteral(key)}`).join(' or ');
+			const literal = some.map((key) => `Account_Key eq ${guidLiteral(key)}`).join(' or ');
 			found.push(...(await call(accountArg(account ? andAll([literal, account]) : literal))));
 		}
 		return found;
@@ -561,29 +574,34 @@ export const runRegister: ActionRunner = async (ctx, operation) => {
 	const named = select === undefined ? [] : [['$select', select] as [string, string]];
 	// A 1C that refuses to choose rows here is asked for the whole table, which is then cut. $top gives the rows of a
 	// table in another order, so version 2 keeps asking for the whole one when it is only the names that 1C refuses.
-	const read = namesIfPossible(true, async (chosen) => {
-		if (!chosen) return await readTable([]);
-		if (!isForm(ctx)) return await readTable([top, ...named]);
-		return await namesIfPossible(
-			named.length > 0,
-			async (names) => await readTable(names ? [top, ...named] : [top]),
-		);
-	});
-	const rows = await orSayPartly(ctx, read);
+	const readAll = async () =>
+		await namesIfPossible(true, async (whole) => {
+			if (!whole) return await readTable([]);
+			if (!isForm(ctx)) return await readTable([top, ...named]);
+			return await namesIfPossible(
+				named.length > 0,
+				async (names) => await readTable(names ? [top, ...named] : [top]),
+			);
+		});
+	const rows = await orSayPartly(
+		ctx,
+		grouping && bySelect ? readGroups(ctx, types, fields, grouping, top, readTable) : readAll(),
+	);
 	if (!totals) checkPeriod(ctx, name, args, rows);
 	if (returnAll && rows.length > max) throw tooManyRows();
 
 	const keep =
 		fields.length > 0
 			? new Set(
-					[...fields, ...dimensions.flatMap((d) => [d, `${d}_Key`, `${d}_Type`])].flatMap(
-						(name) => [
-							name,
-							...(isSimple(ctx) && !ctx.toolMode
-								? [name.replace(/_(?:Key|Type)$/, '') + NAME_SUFFIX]
-								: []),
-						],
-					),
+					[
+						...fields,
+						...(grouping?.group ?? []).flatMap((d) => [d, `${d}_Key`, `${d}_Type`]),
+					].flatMap((name) => [
+						name,
+						...(isSimple(ctx) && !ctx.toolMode
+							? [name.replace(/_(?:Key|Type)$/, '') + NAME_SUFFIX]
+							: []),
+					]),
 				)
 			: undefined;
 	const convert = toJson(ctx, types, keep);
@@ -592,6 +610,94 @@ export const runRegister: ActionRunner = async (ctx, operation) => {
 		max,
 	);
 };
+
+interface Grouping {
+	dimensions: string[];
+	/** The dimensions, and the account of an accounting register. */
+	group: string[];
+	/** The amounts to read. */
+	amounts: string[];
+	/**
+	 * 1C groups by the fields that $select names. The argument Dimensions leaves the totals of an accounting register
+	 * split by every analytic, and cannot ask for one total of everything.
+	 */
+	bySelect: boolean;
+}
+
+function groupingOf(
+	ctx: ActionContext,
+	model: ODataModel,
+	register: string,
+	{ fn, types }: ReturnType<typeof virtualTable>,
+): Grouping {
+	const given = readNames(ctx, 'dimensions', 'Dimensions');
+	const available = totalsGroups(model, register, fn);
+	const unknown = given.find((dimension) => !available.includes(dimension));
+	if (unknown !== undefined) throw notInMetadata(unknown, 'Dimensions');
+	const isAmount = (field: string) =>
+		NUMERIC_TYPES.has(types.get(field) as string) &&
+		!OWN_FIELDS.has(field) &&
+		!available.includes(field);
+	const all = [...types.keys()].filter(isAmount);
+	const accounting = setKind(register) === 'accountingRegister';
+	const fields = chosenFields(ctx, types).map((name) => linkOfName(name, types) ?? firstStep(name));
+	// In version 3 the chosen fields say what the totals are for, or a product would come once for each warehouse.
+	const byFields = isForm(ctx) && given.length === 0;
+	const dimensions = byFields ? available.filter((name) => fields.includes(name)) : given;
+	const amounts = accounting ? all : all.filter((name) => fields.includes(name));
+	const isGrouped =
+		dimensions.length > 0 || (byFields && fields.length > 0 && (accounting || amounts.length > 0));
+	const group = accounting && isGrouped ? [ACCOUNT, ...dimensions] : dimensions;
+	const sort = (param(ctx, 'resolvedSort', null) ?? []) as Row[];
+	const split = sort
+		.map(({ field }) => firstStep(String(field)))
+		.find((name) => isGrouped && !group.includes(name) && !all.includes(name));
+	if (split !== undefined) {
+		throw invalid(
+			`Sort: the totals here are not counted for ${split}. Add it to ${byFields ? 'Field Names' : 'Group By'}, or sort by another field.`,
+		);
+	}
+	const bySelect = isGrouped && (accounting || dimensions.length === 0);
+	return { dimensions, group, amounts, bySelect };
+}
+
+/** The totals that 1C groups by the fields it is asked for. */
+async function readGroups(
+	ctx: ActionContext,
+	types: Map<string, string>,
+	fields: string[],
+	{ group, amounts }: Grouping,
+	top: [string, string],
+	read: (query: Array<[string, string]>) => Promise<Row[]>,
+): Promise<Row[]> {
+	const columns = group
+		.flatMap((name) => [name, `${name}_Key`, `${name}_Type`])
+		.filter((name) => types.has(name));
+	const texts = linksOf(types)
+		.filter((link) => group.includes(link))
+		.filter((link) => namesWanted(ctx) || fields.includes(link + NAME_SUFFIX))
+		.map(nameField);
+	const select = (...names: string[]): [string, string] => ['$select', names.join(',')];
+	// Asked for one total and a $top, 1C forgets to group.
+	const first = columns.length > 0 ? [top] : [];
+	return await namesIfPossible(texts.length > 0, async (names) => {
+		const shown = names ? [...columns, ...texts] : columns;
+		return await read([...first, select(...shown, ...amounts)]).catch(async (error: unknown) => {
+			if (!hasCode(error, 'REQUEST_TOO_LARGE') || columns.length === 0) throw error;
+			// IIS takes no address as long as all amounts need. Asked for none of them, 1C still gives every group.
+			const rows = await read([...first, select(...shown)]);
+			const idOf = (row: Row) => JSON.stringify(columns.map((name) => row[name]));
+			const known = new Map(rows.map((row) => [idOf(row), row]));
+			for (const row of rows) for (const name of amounts) row[name] = 0;
+			for (const part of chunks(amounts, AMOUNTS_AT_ONCE)) {
+				for (const row of await read([select(...columns, ...part)])) {
+					Object.assign(known.get(idOf(row)) ?? {}, row);
+				}
+			}
+			return rows;
+		});
+	});
+}
 
 /** The $select of a virtual table; undefined when all its fields are wanted, without the names of links. */
 function tableSelect(

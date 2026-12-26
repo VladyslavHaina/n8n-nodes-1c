@@ -30,7 +30,7 @@ import { NO_CHOICE } from '../../shared/odata/path';
 import { entityPath, searchFilter } from '../../shared/odata/url';
 import type { ClientContext, ODataModel } from '../../shared/types';
 import { isWritableField } from '../actions/record';
-import { isWritable, totalsDimensions } from '../actions/register';
+import { isWritable, totalsDimensions, totalsGroups } from '../actions/register';
 import { askOneC, fromExtension } from '../loadOptions';
 import { ALL_COMPANIES, ALL_WAREHOUSES, isPlace, planOf, storedSettings } from './product';
 import { automaticView, TOTALS } from './registers';
@@ -282,10 +282,15 @@ async function viewFields(
 		});
 }
 
-/** What a total can be filtered by. */
-function groupings(model: ODataModel, register: string, view: string): string[] {
+/** The fields of a view of totals that `choose` gives, and none for any other view. */
+function ofTotals(
+	model: ODataModel,
+	register: string,
+	view: string,
+	choose: typeof totalsDimensions,
+): string[] {
 	const found = TOTALS.has(view) ? tableOf(model, register, view) : undefined;
-	return found ? totalsDimensions(model, register, found.fn) : [];
+	return found ? choose(model, register, found.fn) : [];
 }
 
 /** A list of the extension, which must be there. */
@@ -374,7 +379,7 @@ const searchRegisterFields: Search = async function (filter, token) {
 		const fields = await viewFields(client, model, register, view);
 		if (sorts) return pageOf(fieldEntries(fields, 0), filter, token);
 		// 1C can test only what a total is grouped by, and the account.
-		const groups = new Set([...groupings(model, register, view), 'Account']);
+		const groups = new Set([...ofTotals(model, register, view, totalsDimensions), 'Account']);
 		const tested = TOTALS.has(view) ? fields.filter(({ name }) => groups.has(name)) : fields;
 		return pageOf(await withLinked(client, model, tested), filter, token);
 	});
@@ -614,7 +619,8 @@ export const loadOptions = {
 	getRegisterTables,
 	getDimensions: async function () {
 		return await fromRegister(this, (model, register, fields) => {
-			const groups = groupings(model, register, viewOf(this, model, register));
+			const view = viewOf(this, model, register);
+			const groups = ofTotals(model, register, view, totalsGroups);
 			return fieldEntries(
 				fields.filter(({ name }) => groups.includes(name)),
 				0,

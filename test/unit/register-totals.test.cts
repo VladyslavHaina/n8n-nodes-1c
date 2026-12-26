@@ -3,6 +3,7 @@ import type { TestContext } from 'node:test';
 import { test } from 'node:test';
 import type { IDataObject } from 'n8n-workflow';
 import { runProduct } from '../../nodes/OneC/actions/product';
+import { totalsGroups, virtualTable } from '../../nodes/OneC/actions/register';
 import { createActionContext } from '../helpers/action-context.cjs';
 import type { ExecuteContextOptions } from '../helpers/fake-context.cjs';
 import { createExecuteContext } from '../helpers/fake-context.cjs';
@@ -15,6 +16,12 @@ import { IDS, startMockOData, TRADE_BASE } from '../mock/odata-server.cjs';
 const T = { timeout: 15_000 };
 const PRICES = 'InformationRegister_ЦеныНоменклатуры';
 const RATES = 'InformationRegister_КурсыВалют';
+const STOCK = 'AccumulationRegister_ТоварыНаСкладах';
+const SALES = 'AccumulationRegister_Продажи';
+const LEDGER = 'AccountingRegister_Хозрасчетный';
+const GOODS = IDS.accounts['216'];
+const SHIPPED = IDS.accounts['2171'];
+const CUSTOMERS = IDS.accounts['221'];
 
 type Call = Omit<ExecuteContextOptions, 'parameters' | 'credentials'> & { style?: string };
 
@@ -178,3 +185,153 @@ test('a price type that is no dimension is looked for among the latest prices', 
 	assert.equal(option(asked, 'Condition'), `((Номенклатура_Key eq guid'${IDS.samsung}'))`);
 	assert.equal(option(asked, '$filter'), `((Валюта_Key eq guid'${IDS.eur}'))`);
 });
+
+test('totals of an accounting register are grouped by 1C, with the account', T, async (t) => {
+	const mock = await start(t);
+	const period = { period: 'custom', start: '2026-01-01', end: '2026-12-31' };
+	const byGoods = { dimensions: ['ExtDimension1'], ...filters() };
+	const stock = await lines(
+		mock,
+		rows(LEDGER, 'balance', { ...byGoods, returnAll: true, options: { accountCodes: '216' } }),
+		['Account_Key', 'Account_Name', 'ExtDimension1_Name', 'КоличествоBalance', 'СуммаBalanceDr'],
+	);
+	assert.deepEqual(
+		stock,
+		[
+			`${GOODS} Товары Mașină de spălat Bosch Serie 4 4 22000`,
+			`${GOODS} Товары Смартфон Samsung Galaxy A15 12 30000`,
+			`${GOODS} Товары Телевизор LG 43UR78006LK 1 4500`,
+		].sort(),
+	);
+	assert.equal(option(last(mock), 'Dimensions'), undefined);
+	assert.equal(
+		option(last(mock), '$select'),
+		'Account_Key,ExtDimension1,ExtDimension1_Type,Account____Presentation,ExtDimension1____Presentation,' +
+			'СуммаBalance,СуммаBalanceDr,СуммаBalanceCr,КоличествоBalance,КоличествоBalanceDr,КоличествоBalanceCr',
+	);
+	// Without an order 1C may forget to group once it gets a $top.
+	assert.equal(option(last(mock), '$orderby'), 'Account_Key asc');
+	const names = ['Account_Key', 'СуммаTurnoverDr'];
+	const fields = { options: { fields: ['Account_Key', 'СуммаTurnoverDr'] } };
+	assert.deepEqual(
+		await lines(mock, rows(LEDGER, 'turnovers', { ...period, ...fields }), names),
+		[`${GOODS} 64000`, `${SHIPPED} 12500`, `${CUSTOMERS} 5998`].sort(),
+	);
+	assert.equal(option(last(mock), '$select')?.includes('ExtDimension'), false);
+});
+
+test('versions 1 and 2 group accounting totals too, and keep all their amounts', T, async (t) => {
+	const mock = await start(t);
+	const grouped = old('balance', LEDGER, { dimensions: ['ExtDimension2'], accountCodes: '216' });
+	const [plain] = await run(mock, grouped, { typeVersion: 1 });
+	assert.deepEqual(plain, {
+		Account_Key: GOODS,
+		ExtDimension2: IDS.warehouseCentral,
+		ExtDimension2_Type: 'StandardODATA.Catalog_Склады',
+		СуммаBalance: 56500,
+		СуммаBalanceDr: 56500,
+		СуммаBalanceCr: 0,
+		КоличествоBalance: 17,
+		КоличествоBalanceDr: 17,
+		КоличествоBalanceCr: 0,
+	});
+	const named = await run(mock, grouped, { typeVersion: 2 });
+	assert.equal(named.length, 1);
+	assert.equal(named[0].Account_Name, 'Товары');
+	assert.equal(named[0].ExtDimension2_Name, 'Depozitul central Chișinău');
+	// Two rows of one warehouse would say nothing without their account.
+	const few = { ...grouped, accountCodes: '', fields: ['СуммаBalance'] };
+	const [one] = await run(mock, few, { typeVersion: 1 });
+	assert.ok('Account_Key' in one);
+});
+
+test('a web server that takes only short addresses gives the same totals', T, async (t) => {
+	const mock = await start(t);
+	const ask = rows(LEDGER, 'balance', { dimensions: ['ExtDimension1'], ...sort('СуммаBalance') });
+	const whole = await run(mock, ask);
+	const before = reads(mock).length;
+	mock.set({ failNext: { status: 414 } });
+	assert.deepEqual(await run(mock, ask), whole);
+	const asked = reads(mock)
+		.slice(before)
+		.map((request) => option(request, '$select')?.split(',').length);
+	// All at once, then the groups with their names, then the amounts of each.
+	assert.deepEqual(asked, [11, 5, 9]);
+});
+
+test('the chosen fields are what totals are counted for in version 3', T, async (t) => {
+	const mock = await start(t);
+	const fields = (...names: string[]) => ({ options: { fields: names }, returnAll: true });
+	const SAMSUNG = 'Смартфон Samsung Galaxy A15';
+	const samsung = filters(['Номенклатура', 'eq', SAMSUNG]);
+	const item = await lines(
+		mock,
+		rows(STOCK, 'balance', { ...samsung, ...fields('Номенклатура', 'ВНаличииBalance') }),
+		['Номенклатура_Name', 'ВНаличииBalance'],
+	);
+	assert.deepEqual(item, [`${SAMSUNG} 15`]);
+	assert.equal(option(last(mock), 'Dimensions'), 'Номенклатура');
+	// An amount alone is one total, also for an agent.
+	const amount = rows(STOCK, 'balance', { ...samsung, ...fields('ВНаличииBalance') });
+	assert.deepEqual(await run(mock, amount), [{ ВНаличииBalance: 15 }]);
+	assert.deepEqual(await run(mock, amount, { nodeType: 'oneCTool' }), [{ ВНаличииBalance: 15 }]);
+	assert.equal(option(last(mock), '$top'), undefined);
+	const sales = rows(SALES, 'turnovers', fields('Контрагент', 'СуммаTurnover'));
+	assert.deepEqual(await lines(mock, sales, ['Контрагент_Name', 'СуммаTurnover']), [
+		'Alfa-Trade SRL 8997',
+		'ÎI Popescu Ion 9495',
+		'Ştefan şi Fiii SRL 7499',
+	]);
+	// Group By goes first, and versions 1 and 2 stay as they are.
+	const both = { ...fields('Номенклатура', 'ВНаличииBalance'), dimensions: ['Склад'] };
+	assert.equal((await run(mock, rows(STOCK, 'balance', { ...samsung, ...both }))).length, 2);
+	const conditions = {
+		conditions: [{ field: 'Номенклатура', operator: 'eq', value: IDS.samsung }],
+	};
+	const chosen = { conditions, fields: ['Номенклатура_Key', 'ВНаличииBalance'] };
+	for (const typeVersion of [1, 2]) {
+		assert.equal((await run(mock, old('balance', STOCK, chosen), { typeVersion })).length, 2);
+	}
+});
+
+test('totals are not sorted by what they are not counted for', T, async (t) => {
+	const mock = await start(t);
+	const by = (field: string, more: IDataObject) =>
+		run(mock, rows(STOCK, 'balance', { ...sort(field), ...more }));
+	const dimensions = ['Склад'];
+	await assert.rejects(by('Номенклатура.Description', { dimensions }), {
+		message:
+			'Sort: the totals here are not counted for Номенклатура. Add it to Group By, or sort by another field.',
+	});
+	const options = { fields: ['ВНаличииBalance', 'Склад'] };
+	await assert.rejects(by('Номенклатура', { options }), /Add it to Field Names/);
+	assert.equal((await by('ВНаличииBalance', { dimensions })).length, 2);
+	assert.equal((await by('Склад', { dimensions })).length, 2);
+	assert.ok((await by('Номенклатура', {})).length > 2);
+	const accounts = rows(LEDGER, 'balance', {
+		dimensions: ['ExtDimension2'],
+		...sort('Account'),
+	});
+	assert.ok((await run(mock, accounts)).length > 0);
+});
+
+test(
+	'accounting totals can be grouped by analytics and the account of the other side',
+	T,
+	async (t) => {
+		const mock = await start(t);
+		const { ctx } = createActionContext({ credentials: credentials(mock) });
+		const model = await ctx.model();
+		const groups = (register: string, table: string) =>
+			totalsGroups(model, register, virtualTable(model, register, table).fn);
+		assert.deepEqual(groups(LEDGER, 'Balance'), ['ExtDimension1', 'ExtDimension2']);
+		assert.deepEqual(groups(LEDGER, 'Turnovers'), [
+			'ExtDimension1',
+			'ExtDimension2',
+			'BalancedAccount',
+			'BalancedExtDimension1',
+			'BalancedExtDimension2',
+		]);
+		assert.deepEqual(groups(STOCK, 'Balance'), ['Номенклатура', 'Склад']);
+	},
+);
