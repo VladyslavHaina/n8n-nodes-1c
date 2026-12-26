@@ -512,9 +512,14 @@ function storedPlans(fn: ILoadOptionsFunctions, model: ODataModel) {
 		const there = [set, items, companies, types].every((one) => !one || model.entitySets.has(one));
 		return there ? plan : undefined;
 	};
+	const stock = read<StockPlan | AccountPlan>(stored.stock);
+	const prices = read<PricePlan>(stored.prices);
 	return {
-		stock: read<StockPlan | AccountPlan>(stored.stock),
-		prices: read<PricePlan>(stored.prices),
+		stock,
+		prices,
+		/** The entry that shows none is chosen, so nothing more is to ask about it. */
+		without: (id: 'stock' | 'prices') =>
+			stored[id] !== undefined && !isPlace(planOf<StockPlan>(stored[id])),
 	};
 }
 
@@ -858,8 +863,8 @@ const getProductSettings: Mapping = async function () {
 		const { items, catalogs, companies, priceTypes, currency, services } = found;
 		const stock = stored.stock ?? found.stock.taken;
 		const prices = stored.prices ?? found.prices.taken;
-		const stocks = stock ? [stock] : found.stock.plans;
-		const priced = prices ? [prices] : found.prices.plans;
+		const stocks = stored.without('stock') ? [] : stock ? [stock] : found.stock.plans;
+		const priced = stored.without('prices') ? [] : prices ? [prices] : found.prices.plans;
 		const fields = [planField('stock', 'Stock', found.stock, catalogs, items)];
 		if (companies.length > 1 && stocks.some((plan) => plan.company)) {
 			const all = { name: 'All Companies Together', value: ALL_COMPANIES };
@@ -893,7 +898,7 @@ const getProductSettings: Mapping = async function () {
 				}),
 			);
 		}
-		if (services.length > 0) {
+		if (services.length > 0 && stocks.length > 0) {
 			const options = services.map((mark) => {
 				const values = mark.values
 					.filter((value) => value !== true)
