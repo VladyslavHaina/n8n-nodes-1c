@@ -70,6 +70,7 @@ import {
 	readList,
 	readNames,
 	readText,
+	textOf,
 } from './common';
 import type { FieldRules } from './values';
 import { coerce, differences, fieldFor, guidOf, ownersFirst, ruledValue, valueOf } from './values';
@@ -420,7 +421,7 @@ async function tableRows(
 			if (given === 'LineNumber' || given === 'Ref_Key') continue;
 			const field = fieldFor(rowFields, given) as string;
 			const type = rowFields.get(field) as string;
-			const label = `Data field ${name}.${given}`;
+			const label = `${name}.${given}, row ${lines.length + 1}`;
 			const ruled = await ruledValue(ctx, rules, `${name}.`, field, row, cell, label, near);
 			if (ruled !== undefined) Object.assign(line, ruled);
 			else {
@@ -879,6 +880,11 @@ export function yes(value: unknown): boolean {
 export function readRecords(ctx: ActionContext): Row[] {
 	const raw = param(ctx, 'records', '[]');
 	const records = typeof raw === 'string' ? parseJson(raw) : raw;
+	if (records === undefined && textOf(raw) !== '') {
+		throw invalid(
+			'Records is not valid JSON. A text that may hold quotes or line breaks goes in as {{ JSON.stringify($json.name) }}, without quotes around it.',
+		);
+	}
 	if (!Array.isArray(records) || records.length === 0 || !records.every(isRow)) {
 		throw invalid(
 			'Records must be a list of objects, such as [{"object": "Catalog_…", "sourceId": "shop-1", "data": {}}].',
@@ -929,6 +935,16 @@ export async function sendTogether(
 	}));
 }
 
+/** Any error about one record of Save Several Together says which record it is. */
+export async function ofRecord<T>(place: string, run: Promise<T>): Promise<T> {
+	return await run.catch((error: unknown) => {
+		if (error instanceof OneCError && !error.message.startsWith(place)) {
+			error.message = `${place}: ${error.message}`;
+		}
+		throw error;
+	});
+}
+
 /** Saves the records of one item in one 1C transaction, through the extension. */
 async function saveTogether(ctx: ActionContext): Promise<INodeExecutionData[]> {
 	const records = readRecords(ctx);
@@ -937,34 +953,38 @@ async function saveTogether(ctx: ActionContext): Promise<INodeExecutionData[]> {
 	const items: Row[] = [];
 	for (const [index, record] of records.entries()) {
 		const place = `Record ${index + 1}`;
-		const t = await target(ctx, record.object);
-		const data = record.data ?? {};
-		if (!isRow(data)) throw invalid(`${place}: data must be an object with field values.`);
-		const { Ref_Key: key, sourceId, post } = record;
-		const named =
-			typeof sourceId === 'string' ? sourceId.trim() !== '' : typeof sourceId === 'number';
-		if (named === (key !== undefined)) {
-			throw invalid(
-				`${place}: give either sourceId, a text or a number, to create the record once, or Ref_Key, to change an existing one.`,
-			);
-		}
-		const id = named ? uuidFromKey(`${t.set}\n${sourceKey(String(sourceId))}`) : guidOf(key);
-		items.push({
-			type: t.set,
-			mode: named ? 'create' : 'update',
-			id,
-			data: await prepare(
-				ctx,
-				t,
-				data,
-				{ key: id, base: named ? undefined : { set: t.set, key: id } },
-				true,
-			),
-			...(post === undefined ? {} : { post: yes(post) }),
-			checkRequired,
-		});
+		items.push(await ofRecord(place, entryOf(ctx, record, place, checkRequired)));
 	}
 	return await sendTogether(ctx, records, items);
+}
+
+async function entryOf(
+	ctx: ActionContext,
+	record: Row,
+	place: string,
+	checkRequired: boolean,
+): Promise<Row> {
+	const t = await target(ctx, record.object);
+	const data = record.data ?? {};
+	if (!isRow(data)) throw invalid(`${place}: data must be an object with field values.`);
+	const { Ref_Key: key, sourceId, post } = record;
+	const named =
+		typeof sourceId === 'string' ? sourceId.trim() !== '' : typeof sourceId === 'number';
+	if (named === (key !== undefined)) {
+		throw invalid(
+			`${place}: give either sourceId, a text or a number, to create the record once, or Ref_Key, to change an existing one.`,
+		);
+	}
+	const id = named ? uuidFromKey(`${t.set}\n${sourceKey(String(sourceId))}`) : guidOf(key);
+	const at = { key: id, base: named ? undefined : { set: t.set, key: id } };
+	return {
+		type: t.set,
+		mode: named ? 'create' : 'update',
+		id,
+		data: await prepare(ctx, t, data, at, true),
+		...(post === undefined ? {} : { post: yes(post) }),
+		checkRequired,
+	};
 }
 
 async function setDeletionMark(ctx: ActionContext): Promise<INodeExecutionData[]> {

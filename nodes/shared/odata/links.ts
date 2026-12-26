@@ -620,7 +620,11 @@ async function notOne(
 	if (matches.length > 0) {
 		const example = fields.has('Date')
 			? '{"Number": "...", "Date": "..."}'
-			: `{"${isOwned(model, sets[0]) ? 'Owner' : 'Code'}": "...", "Description": "..."}`;
+			: !isOwned(model, sets[0])
+				? '{"Code": "...", "Description": "..."}'
+				: new Set(matches.map(({ set, row }) => ownerOf(model, set, row).key)).size === 1
+					? '{"Code": "..."}'
+					: '{"Owner": "...", "Description": "..."}';
 		return invalid(
 			`${label}: more than one record in ${where} matches ${shown}: ${listed(matches)}. Give its key, or fields that only one has, such as ${example}.`,
 		);

@@ -31,6 +31,7 @@ import { chunks, limitsOf, readRows, textOf } from '../actions/common';
 import { runPrintForm } from '../actions/file';
 import {
 	findTogether,
+	ofRecord,
 	prepare,
 	readRecords,
 	runRecord,
@@ -39,7 +40,7 @@ import {
 	yes,
 } from '../actions/record';
 import { rowValues } from '../actions/register';
-import { differences, fieldFor, fieldRules, untyped, valueOf } from '../actions/values';
+import { differences, fieldFor, fieldRules, isHeld, untyped, valueOf } from '../actions/values';
 import type { FormData, Operation } from './form';
 import {
 	field,
@@ -334,12 +335,10 @@ async function withReason<T>(
 function saved(
 	[item]: INodeExecutionData[],
 	info: ObjectInfo,
-	{ rows, warnings }: RecordForm,
+	{ rows, warnings }: Pick<RecordForm, 'rows' | 'warnings'>,
 	more: IDataObject = {},
 ): INodeExecutionData[] {
 	const json = simplify(item.json, info) as IDataObject;
-	// The data of this run was not used.
-	if (json._replayed === true) return [{ json: { ...json, ...more } }];
 	const known = Array.isArray(json._warnings) ? json._warnings : [];
 	const all = [...known, ...warnings] as string[];
 	return [
@@ -492,6 +491,11 @@ function recordForm(ctx: ActionContext, { info }: Chosen): RecordForm {
 	return { ...form, data, added, warnings: [...checkCells(info, form), ...leftOut(form)] };
 }
 
+function rowsOf(from: Row | undefined, table: string): Row[] {
+	const rows = from?.[table];
+	return Array.isArray(rows) ? rows.filter(isRow) : [];
+}
+
 /** Whether 1C holds more in a cell than its empty value. */
 function hasValue(type: string, value: unknown): boolean {
 	const text = textOf(value);
@@ -511,12 +515,12 @@ async function checkRows(
 	{ set, info }: Chosen,
 	key: string,
 	data: Row,
-	{ place = '', rowless }: { place?: string; rowless?: FormData['rowless'] } = {},
+	{
+		place = '',
+		rowless,
+		warnings,
+	}: { place?: string; rowless?: FormData['rowless']; warnings: string[] },
 ): Promise<Row> {
-	const rowsOf = (from: Row | undefined, name: string) => {
-		const rows = from?.[name];
-		return Array.isArray(rows) ? rows.filter(isRow) : [];
-	};
 	const isEmptied = (name: string) => rowless?.has(name) === true && Array.isArray(data[name]);
 	const tables = info.tables.filter(({ name }) => rowsOf(data, name).length > 0 || isEmptied(name));
 	const result = { ...data };
@@ -545,12 +549,21 @@ async function checkRows(
 				!given.has(column) &&
 				stored.some((row) => hasValue(mixed ? textOf(row[`${own}_Type`]) : type, row[own])),
 		);
-		if (lost.length === 0) continue;
+		if (lost.length === 0) {
+			const count = rowsOf(data, name).length;
+			if (count < stored.length) {
+				const now = yes(field(ctx, 'checkOnly', false)) ? 'would have' : 'now has';
+				warnings.push(`${label} had ${stored.length} rows in 1C and ${now} ${count}.`);
+			}
+			continue;
+		}
 		if (await isSame(ctx, set, key, name, data[name], stored, info)) {
 			delete result[name];
 			continue;
 		}
-		const example = JSON.stringify({ [name]: [{ [lost[0].name]: null }] });
+		const [{ name: first, type }] = lost;
+		const empty = NUMERIC_TYPES.has(type) ? 0 : null;
+		const example = JSON.stringify({ [name]: [{ [first]: empty }] });
 		const names = firstOf(lost.map((one) => one.label));
 		throw invalid(
 			`${has} the new rows would replace them all without ${names}. Nothing was saved. Fill in ${lost.length === 1 ? 'this column' : 'these columns'} too. For one that must be empty write 0 if it is a number, else null in JSON, such as ${example}.`,
@@ -644,8 +657,11 @@ export const create: Operation = async (ctx) => {
 	const values = { ...writing(o, ctx, form, more), data, newKey: key, base };
 	const items = await withReason(ctx, o.set, key, runOld(ctx, runRecord, 'create', values));
 	const [{ json }] = items;
-	if (json._replayed === true && json.DeletionMark === true) throw deleted(json, sourceId !== '');
-	return saved(items, o.info, form);
+	if (json._replayed !== true) return saved(items, o.info, form);
+	if (json.DeletionMark === true) throw deleted(json, sourceId !== '');
+	const other = otherValues(await preparable(ctx, o, key, form.data), json, o.info);
+	const warnings = unsaved(json, other, sourceId !== '', KEPT);
+	return saved(items, o.info, { rows: {}, warnings });
 };
 
 const SHOWN = ['Description', 'Number', 'Code', 'Date', 'DeletionMark'];
@@ -665,6 +681,81 @@ function deleted(row: Row, hasId: boolean, place = ''): OneCError {
 		: `${name}, made from the same source record before,`;
 	return invalid(
 		`${place}${which} is marked for deletion in 1C. Remove the mark, or use another Source ID.`,
+	);
+}
+
+const KEPT =
+	'and this run saved nothing. For a new record use another Source ID; to change this one use Create or Update.';
+const KEPT_TOGETHER =
+	'and this run did not change it. For a new record use another Source ID; to change this one give match or record in place of sourceId.';
+
+/** The record of an earlier run stays as it is, in a run without an error, so a warning names what differs. */
+function unsaved(row: Row, other: string[], hasId: boolean, end: string): string[] {
+	if (other.length === 0) return [];
+	const which = hasId
+		? `This Source ID already has ${nameOf(row)}.`
+		: `${nameOf(row)} was made from the same source record before.`;
+	return [`${which} 1C holds other values than this run gave for ${firstOf(other)}, ${end}`];
+}
+
+/**
+ * The data as 1C takes it, for a record that is there. A value that 1C no longer finds, such as a client with a new
+ * name, is left out; when it stands in a table, only its column is.
+ */
+async function preparable(
+	ctx: ActionContext,
+	{ set, info }: Chosen,
+	key: string,
+	data: Row,
+): Promise<Row> {
+	const t = await target(ctx, set);
+	const at = { key, base: { set, key } };
+	const attempt = async (part: Row) =>
+		await prepare(ctx, t, part, at, true, fieldRules(info)).catch(() => undefined);
+	const result: Row = {};
+	for (const [name, value] of Object.entries(data)) {
+		const whole = await attempt({ [name]: value });
+		if (whole !== undefined || !Array.isArray(value)) {
+			Object.assign(result, whole);
+			continue;
+		}
+		const rows = value.filter(isRow);
+		const lines = rows.map((): Row => ({}));
+		for (const column of new Set(rows.flatMap((row) => Object.keys(row)))) {
+			const cells = rows.map((row) => (column in row ? { [column]: row[column] } : {}));
+			const made = rowsOf(await attempt({ [name]: cells }), name);
+			made.forEach((line, i) => Object.assign(lines[i], line));
+		}
+		result[name] = lines;
+	}
+	return result;
+}
+
+/** The fields and tables of which a record in 1C holds other values than this prepared data. */
+function otherValues(data: Row, stored: Row, { fields, tables }: ObjectInfo): string[] {
+	const differing = (known: FieldInfo[], sent: Row, held: Row) =>
+		Object.entries(sent).flatMap(([name, value]) => {
+			const about = known.find((one) => name === one.field || name === `${one.field}_Type`);
+			return about === undefined || isHeld(about, value, held[name]) ? [] : [about.label];
+		});
+	const others = tables.filter(({ name, fields: columns }) => {
+		if (!(name in data)) return false;
+		const lines = rowsOf(data, name);
+		const held = inOrder(rowsOf(stored, name)) as Row[];
+		const isOther = (line: Row, i: number) => differing(columns, line, held[i]).length > 0;
+		return lines.length !== held.length || lines.some(isOther);
+	});
+	return [...new Set([...others.map(({ label }) => label), ...differing(fields, data, stored)])];
+}
+
+/** The data with clean values to match on: a cell is often copied with a space, which would make a second record. */
+function trimmed({ match, data }: Pick<FormData, 'match' | 'data'>): Row {
+	const names = new Set(match.map((name) => name.replace(/_Key$/, '')));
+	return Object.fromEntries(
+		Object.entries(data).map(([name, value]) => {
+			const matches = typeof value === 'string' && names.has(name.replace(/_Key$/, ''));
+			return [name, matches ? value.trim() : value];
+		}),
 	);
 }
 
@@ -691,7 +782,7 @@ async function matched(
 		}
 		// 1C cuts a longer text without a word, and then no later run would find the record.
 		const length = info.fields.find((one) => one.name === bare)?.length ?? 0;
-		if (length > 0 && String(value).trimEnd().length > length) {
+		if (length > 0 && String(value).length > length) {
 			throw invalid(`${place}The field to match on, ${name}, takes only ${length} characters.`);
 		}
 		values.push(
@@ -710,9 +801,7 @@ async function matched(
 		const wanted =
 			type !== 'Edm.String'
 				? await valueOf(ctx, set, field, type, value, place + name, [{ set, row }])
-				: typeof value === 'string'
-					? value.trimEnd()
-					: value;
+				: value;
 		conditions.push({ field: name, operator: 'eq', value: wanted });
 	}
 	const { rows } = await resolveFilters(ctx, model, set, types, conditions);
@@ -770,12 +859,15 @@ export const createOrUpdate: Operation = async (ctx) => {
 	const form = recordForm(ctx, o);
 	// Other fields may differ, such as a new address: there the last item is right.
 	refuseTwins(ctx, 'values to match on and different rows', (item) => {
-		const { data, match, sourceId, rows } = formData(item, 'columns');
+		const given = formData(item, 'columns');
+		const { match, sourceId, rows } = given;
+		const data = trimmed(given);
 		return [
 			{ object: field(item, 'object'), sourceId, by: match.map((name) => data[name]) },
 			{ rows: Object.keys(rows).map((table) => data[table]) },
 		];
 	});
+	form.data = trimmed(form);
 	const values = writing(o, ctx, form);
 	const { newKey, found } = await matched(ctx, o, form);
 	let key = found;
@@ -814,8 +906,11 @@ export const update: Operation = async (ctx) => {
 	const form = recordForm(ctx, o);
 	const values = writing(o, ctx, form);
 	if (Object.keys(form.data).length === 0 && values.more === null && values.postDocument !== true) {
+		const lost = [...form.rowless.keys()].map((name) => labelOf(o.info, name));
 		throw invalid(
-			'There is nothing to change: every field is empty. To empty a field use null in More Fields (JSON).',
+			lost.length > 0
+				? `${lost.join(', ')} got no rows. ${FROM_LIST} Nothing was saved.`
+				: 'There is nothing to change: every field is empty. To empty a field use null in More Fields (JSON).',
 		);
 	}
 	const key = await recordKey(ctx, o.set, field(ctx, 'record'), 'Record');
@@ -873,8 +968,10 @@ export const saveTogether: Operation = async (ctx) => {
 	}
 	await findTogether(ctx, records);
 	const items: Row[] = [];
+	const warnings: string[][] = records.map(() => []);
 	for (const [i, record] of records.entries()) {
-		items.push(await entryOf(ctx, record, `Record ${i + 1}`));
+		const place = `Record ${i + 1}`;
+		items.push(await ofRecord(place, entryOf(ctx, record, place, warnings[i])));
 	}
 	items.forEach((item, i) => {
 		const same = items.findIndex(
@@ -890,47 +987,68 @@ export const saveTogether: Operation = async (ctx) => {
 			);
 		}
 	});
-	await refuseDeleted(ctx, records, items);
+	await checkMade(ctx, records, items, warnings);
 	const answers = await sendTogether(ctx, records, items);
 	return answers.map(({ json: { zeros, ...json } }, i) => {
 		const given = items[i].data as Row;
 		const left = Array.isArray(zeros) ? zeros.map(String).filter((name) => !(name in given)) : [];
-		if (left.length === 0) return { json };
-		const holds = json.saved === true ? 'now holds' : 'would hold';
-		const warning = `This row is new, and 1C ${holds} 0 in ${left.join(', ')}: no value was given.`;
-		return { json: { ...json, _warnings: [warning] } };
+		if (left.length > 0) {
+			const holds = json.saved === true ? 'now holds' : 'would hold';
+			warnings[i].push(
+				`This row is new, and 1C ${holds} 0 in ${left.join(', ')}: no value was given.`,
+			);
+		}
+		return { json: warnings[i].length > 0 ? { ...json, _warnings: warnings[i] } : json };
 	});
 };
 
 /**
- * 1C answers only that such a record is there, and saves the others. A user who may not read the records can still save
- * them, so a failure here stops nothing.
+ * 1C answers only that a record of an earlier run is there, and saves the others. One that somebody has deleted stops
+ * all, and for any other a warning names the values that this run gave in vain. A user who may not read the records can
+ * still save them, so a failure here stops nothing.
  */
-async function refuseDeleted(ctx: ActionContext, records: Row[], items: Row[]): Promise<void> {
+async function checkMade(
+	ctx: ActionContext,
+	records: Row[],
+	items: Row[],
+	warnings: string[][],
+): Promise<void> {
 	const made = items.filter(({ mode }) => mode === 'create');
 	for (const set of new Set(made.map(({ type }) => textOf(type)))) {
-		const types = fieldTypes(await ctx.model(), set);
-		if (!types.has('DeletionMark')) continue;
-		const select = selectList(['Ref_Key', ...SHOWN.filter((name) => types.has(name))]);
-		const keys = made.filter(({ type }) => type === set).map(({ id }) => textOf(id));
-		for (const group of chunks([...new Set(keys)], MAX_OR_VALUES)) {
-			const some = group.map((key) => `Ref_Key eq ${guidLiteral(key)}`).join(' or ');
+		const { info } = await chosen(ctx, set);
+		const own = made.filter(({ type }) => type === set);
+		const tables = info.tables.filter(({ name }) => own.some(({ data }) => name in (data as Row)));
+		for (const group of chunks([...new Set(own.map(({ id }) => textOf(id)))], MAX_OR_VALUES)) {
 			const query: Array<[string, string]> = [
-				['$select', select],
-				['$filter', `(${some}) and DeletionMark eq true`],
+				['$select', ['**', ...tables.map(({ name }) => name)].join(',')],
+				['$filter', group.map((key) => `Ref_Key eq ${guidLiteral(key)}`).join(' or ')],
 				['$orderby', 'Ref_Key asc'],
 			];
-			const [row] = await fetchRows(ctx.client, entityPath(set), query, 1).catch(() => []);
-			if (row === undefined) continue;
-			const key = textOf(row.Ref_Key).toLowerCase();
-			const i = items.findIndex(({ type, id }) => type === set && id === key);
-			throw deleted(row, records[i].sourceId !== undefined, `Record ${i + 1}: `);
+			const rows = await fetchRows(ctx.client, entityPath(set), query, group.length).catch(
+				() => [],
+			);
+			for (const row of rows) {
+				const key = textOf(row.Ref_Key).toLowerCase();
+				const i = items.findIndex(({ type, id }) => type === set && id === key);
+				const { data: given, sourceId } = records[i];
+				const hasId = sourceId !== undefined;
+				if (row.DeletionMark === true) throw deleted(row, hasId, `Record ${i + 1}: `);
+				const { Date: date, ...data } = items[i].data as Row;
+				if (isRow(given) && given.Date) data.Date = date;
+				const other = otherValues(data, row, info);
+				warnings[i].push(...unsaved(row, other, hasId, KEPT_TOGETHER));
+			}
 		}
 	}
 }
 
 /** One entry of Save Several Together as the extension takes it. */
-async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<Row> {
+async function entryOf(
+	ctx: ActionContext,
+	record: Row,
+	place: string,
+	warnings: string[],
+): Promise<Row> {
 	const set = textOf(record.object);
 	if (set === '') {
 		throw invalid(`${place}: object is missing, such as "object": "Catalog_Контрагенты".`);
@@ -983,6 +1101,7 @@ async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<
 		item.id = keyFor(set, id);
 	} else if (match !== undefined) {
 		const names = Array.isArray(match) ? match.map(String) : [];
+		data = trimmed({ match: names, data });
 		const { newKey, found } = await matched(ctx, o, { match: names, data }, `${place}: `);
 		item.id = found ?? newKey;
 		if (found !== undefined) item.mode = 'update';
@@ -996,8 +1115,9 @@ async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<
 	const key = String(item.id);
 	if (item.mode === 'update') {
 		base = { set, key };
-		data = await checkRows(ctx, o, key, data, { place: `${place}: ` });
+		data = await checkRows(ctx, o, key, data, { place: `${place}: `, warnings });
 	}
+	refuseGaps(o.info, data, place);
 	const full = undated ? dated(ctx, o, data) : data;
 	item.data = await prepare(ctx, t, full, { key, base }, true, rules);
 	const post = record.post === undefined ? undefined : yes(record.post);
@@ -1010,6 +1130,21 @@ async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<
 	};
 	if (Object.keys(added).length > 0) item.added = added;
 	return item;
+}
+
+/** 1C would take 0 for a number that a row lacks. A column that no row has was left out on purpose. */
+function refuseGaps({ tables }: ObjectInfo, data: Row, place: string): void {
+	for (const { name, label, fields } of tables) {
+		const rows = rowsOf(data, name);
+		for (const { field: column, type, label: title } of fields) {
+			if (!NUMERIC_TYPES.has(type) || column === 'LineNumber') continue;
+			const empty = rows.flatMap((row, i) => (textOf(row[column]) === '' ? [i + 1] : []));
+			if (empty.length === 0 || !rows.some((row) => column in row)) continue;
+			throw invalid(
+				`${place}: ${label}.${title} got nothing in ${empty.length === 1 ? 'row' : 'rows'} ${firstOf(empty)}. Write 0 if it may be missing.`,
+			);
+		}
+	}
 }
 
 /** Contacts and added fields by their keys in 1C; given by title or key. */

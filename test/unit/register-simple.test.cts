@@ -894,8 +894,8 @@ test('a value of a wrong type is refused with the name of its field', T, async (
 	const cases: Array<[IDataObject, RegExp]> = [
 		[{ Period: '25.12.2026' }, /^Row field Period: Dates must look like 2026-11-24/],
 		[{ Period: '2026-02-30' }, /^Row field Period: Dates must look like/],
-		[{ Курс: 'nouăsprezece' }, /^Row field Курс: Numbers must be written with digits/],
-		[{ Курс: '19,5' }, /^Row field Курс: Numbers must be written with digits/],
+		[{ Курс: 'nouăsprezece' }, /^Row field Курс: "nouăsprezece" is not a number\./],
+		[{ Курс: '19,5' }, /^Row field Курс: "19,5" is not a number\. Write it with a point/],
 		[{ Курс: true }, /^Row field Курс: Numbers must be/],
 		[{ Кратность: 1.5 }, /^Row field Кратность: Expected a whole number/],
 		[{ Валюта: true }, /^Row field Валюта: give the key, the exact code or name/],

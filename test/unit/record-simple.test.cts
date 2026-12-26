@@ -197,7 +197,10 @@ test('a wrong table or field on the form is refused and nothing is written', T, 
 		[form({ Товары: '[{"Количество": 1' }), /^Data field Товары is a tabular section: give it as/],
 		[form({ Товары: '{"Количество": 1}' }), /give it as a list of row objects/],
 		[form({ Товары: ['Tricou'] }), /give it as a list of row objects/],
-		[form({ Товары: [{ Количество: 'două' }] }), /^Data field Товары\.Количество: Numbers must/],
+		[
+			form({ Товары: [{ Количество: 1 }, { Количество: 'două' }] }),
+			/^Товары\.Количество, row 2: "două" is not a number\. Write it with a point, such as 12\.50\.$/,
+		],
 		[form({ Товары: [{ Cantitate: 1 }] }), /Товары\.Cantitate\. Use field names/, 'NAME_NOT_FOUND'],
 		[
 			form({ Цвет: 'roșu' }),
@@ -205,7 +208,7 @@ test('a wrong table or field on the form is refused and nothing is written', T, 
 			'NAME_NOT_FOUND',
 		],
 		[form({ Posted: true }), /: Posted\. .*Posting a document .* operations of their own/],
-		[form({ СуммаДокумента: '12,5' }), /^Data field СуммаДокумента: Numbers must be written/],
+		[form({ СуммаДокумента: '12,5' }), /^Data field СуммаДокумента: "12,5" is not a number\./],
 		['Description', /^Fields must be filled in the form\.$/],
 	];
 	for (const [columns, message, code = 'INVALID_INPUT'] of cases) {
@@ -427,7 +430,10 @@ test('broken or wrong JSON is refused before any request for data', T, async (t)
 	);
 	await assert.rejects(
 		update({ Комментарий: { text: 'x' } }),
-		fails('INVALID_INPUT', /^Data field Комментарий: Expected text\.$/),
+		fails(
+			'INVALID_INPUT',
+			/^Data field Комментарий: Expected text\. The value is \{"text":"x"\}\.$/,
+		),
 	);
 	assert.equal(dataLog(mock).length, 0);
 });

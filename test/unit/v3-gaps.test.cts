@@ -266,7 +266,7 @@ test('columns that would be lost are named, all of them', T, async (t) => {
 	Object.assign(table[0], Object.fromEntries(more.map((name) => [name, '0'])), empty);
 	const price = { 'Товары.Номенклатура': 'SM-A155F', 'Товары.Цена': 12 };
 	const lost = (names: string, columns = 'these columns') =>
-		`Товары has 1 row in 1C, and the new rows would replace them all without ${names}. Nothing was saved. Fill in ${columns} too. For one that must be empty write 0 if it is a number, else null in JSON, such as {"Товары":[{"Количество":null}]}.`;
+		`Товары has 1 row in 1C, and the new rows would replace them all without ${names}. Nothing was saved. Fill in ${columns} too. For one that must be empty write 0 if it is a number, else null in JSON, such as {"Товары":[{"Количество":0}]}.`;
 	await assert.rejects(run(mock, changing(price)), { message: lost('Количество, Сумма') });
 	Object.assign(table[0], Object.fromEntries(more.map((name) => [name, '7'])));
 	Object.assign(table[0], { Дата: '2026-12-26T00:00:00', Подарок: true, Текст: 'x' });

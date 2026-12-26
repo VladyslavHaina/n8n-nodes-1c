@@ -72,11 +72,20 @@ function valueFor(type: string, value: unknown): unknown {
 	throw invalid(`Values of type ${type} cannot be written by this node.`);
 }
 
+const MAX_SHOWN = 120;
+
+/** An AI agent writes nothing, so the error may show the value. */
 export function coerce(label: string, type: string, value: unknown): unknown {
 	try {
 		return valueFor(type, value);
 	} catch (error) {
-		throw invalid(`${label}: ${(error as Error).message}`);
+		const text = typeof value === 'number' ? String(value) : String(JSON.stringify(value));
+		const given = text.slice(0, MAX_SHOWN);
+		throw invalid(
+			NUMERIC_TYPES.has(type) && Number.isNaN(Number(value))
+				? `${label}: ${given} is not a number. Write it with a point, such as 12.50.`
+				: `${label}: ${(error as Error).message} The value is ${given}.`,
+		);
 	}
 }
 
@@ -174,6 +183,23 @@ function sameValue(type: string | undefined, sent: unknown, back: unknown): bool
 	if (type === 'Edm.Guid') return back.toLowerCase() === sent;
 	if (type === 'Edm.DateTime') return back.slice(0, 19) === sent;
 	return back === sent;
+}
+
+/**
+ * Whether 1C holds a value that was given, seen loosely: 1C cuts a long text and rounds a number without an error, and
+ * then the same data given again is no other value. `back` is as the node reads it: null is an empty date or key, and
+ * undefined a field that this user may not see.
+ */
+export function isHeld({ type, length = 0 }: FieldInfo, sent: unknown, back: unknown): boolean {
+	if (back === undefined) return true;
+	if (typeof sent === 'number') {
+		const digits = Math.max(2, String(back).split('.')[1]?.length ?? 0);
+		return Math.abs(sent - Number(back)) < 0.51 / 10 ** digits;
+	}
+	if (typeof sent !== 'string') return back === sent;
+	if (back === null) return ['', EMPTY_DATE, EMPTY_GUID].includes(sent);
+	const text = length > 0 ? sent.slice(0, length) : sent;
+	return sameValue(type, text.trimEnd(), String(back).trimEnd());
 }
 
 /** Real 1C ignores unknown fields, cuts long texts and rounds numbers without an error, so its answer is compared. */

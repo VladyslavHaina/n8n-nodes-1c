@@ -184,6 +184,31 @@ test('a contract that only another client has is refused, and nothing is written
 });
 
 test(
+	'two contracts of one client with the same name are told apart by their code',
+	T,
+	async (t) => {
+		const { mock } = await start(t);
+		mock.odata.addRow(CONTRACTS, { Description: 'Doar Alfa', Owner_Key: ALFA });
+		for (const client of [{ Контрагент: 'Alfa-Trade SRL' }, {}]) {
+			await assert.rejects(
+				create(mock, { ...client, Договор: 'Doar Alfa' }),
+				refused(/more than one record .* that only one has, such as \{"Code": "\.\.\."\}\.$/),
+			);
+		}
+		const contracts = mock.odata.state.rows.get(CONTRACTS) ?? [];
+		for (const { Ref_Key: key, Code } of contracts.filter(
+			(one) => one.Description === 'Doar Alfa',
+		)) {
+			const order = await create(mock, {
+				Контрагент: 'Alfa-Trade SRL',
+				Договор: { Code } as IDataObject,
+			});
+			assert.equal(order.Договор_Key, key);
+		}
+	},
+);
+
+test(
 	'a contract is looked up as before when no client is known, or when it has none',
 	T,
 	async (t) => {
@@ -276,11 +301,11 @@ test('a row of a table names the owner before its document does', T, async (t) =
 	assert.equal(row.Договор_Key, keys.popescu);
 	await assert.rejects(
 		create(mock, { ...rows, 'Товары.Номенклатура': 'Чайник электрический' }),
-		refused(/^Data field Товары\.Номенклатура: /),
+		refused(/^Товары\.Номенклатура, row 1: /),
 	);
 	await assert.rejects(
 		create(mock, { ...rows, 'Товары.Номенклатура': 'Livrare la domiciliu' }),
-		refused(/^Data field Товары\.Характеристика: "XL" in .* belongs to .*; .*, not to Livrare/),
+		refused(/^Товары\.Характеристика, row 1: "XL" in .* belongs to .*; .*, not to Livrare/),
 	);
 });
 
