@@ -6,7 +6,13 @@ import { batchVersion, requireExtension, saveBatch } from '../../shared/extensio
 import { invalid, isRow, OneCError, oneCError } from '../../shared/odata/errors';
 import { buildFilter, wholeDay } from '../../shared/odata/filter';
 import { recordKey } from '../../shared/odata/links';
-import { assertCleanText, isGuid, localTime, nowLocal } from '../../shared/odata/literals';
+import {
+	assertCleanText,
+	EMPTY_GUID,
+	isGuid,
+	localTime,
+	nowLocal,
+} from '../../shared/odata/literals';
 import { fieldTypes, setKind } from '../../shared/odata/metadata';
 import { linksOf, NAME_SUFFIX } from '../../shared/odata/names';
 import { fetchRows } from '../../shared/odata/paging';
@@ -399,7 +405,7 @@ async function matched(
 	const conditions = match.flatMap((name) => {
 		const bare = name.replace(/_Key$/, '');
 		const value = name === 'sourceId' ? sourceId : (data[bare] ?? data[`${bare}_Key`]);
-		if (value === undefined || value === null || value === '') {
+		if (['', EMPTY_GUID].includes(textOf(value))) {
 			const label = name === 'sourceId' ? 'Source ID' : name;
 			throw invalid(`${place}The field to match on, ${label}, is empty.`);
 		}
