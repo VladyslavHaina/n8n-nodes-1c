@@ -333,15 +333,3 @@ test(
 		});
 	},
 );
-
-test('the tables of the 1C library are not written as rows', T, async (t) => {
-	const mock = await start(t);
-	const data = { ContactInformation: [{ Type: 'Phone', Presentation: '+37379' }] };
-	const message =
-		'ContactInformation cannot be written as a table: 1C would lose the contacts or added fields that it holds. Use the fields that begin with Contact: and Added:, or in JSON {"contacts": {"Email": "info@example.com"}} and {"added": {"Credit days": 45}}.';
-	const update = record('update', CLIENTS, { record: IDS.alfaTrade, ...form({}, [], data) });
-	await assert.rejects(run(mock, update), { message });
-	const entry = { object: CLIENTS, record: IDS.alfaTrade, data };
-	await assert.rejects(run(mock, together(entry)), { message: `Record 1: ${message}` });
-	assert.equal(written(mock), 0);
-});

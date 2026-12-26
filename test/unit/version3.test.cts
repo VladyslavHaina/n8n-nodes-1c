@@ -289,17 +289,17 @@ const SAME: Record<string, [IDataObject, IDataObject]> = {
 			file: `Catalog_ЗаказКлиентаПрисоединенныеФайлы/${SCAN_ID}`,
 		},
 	],
-	'metadata.checkConnection': [{}, system('checkConnection')],
 	'httpService.call': [
 		{ method: 'GET', path: 'n8n-polidataverse/v1/reports' },
 		system('callHttpService', { path: 'n8n-polidataverse/v1/reports' }),
 	],
 };
 
-/** Operations whose data stands in another place of version 3, each with a test of its own below. */
+/** Operations whose data stands in another place of version 3, each with a test of its own. */
 const ELSEWHERE = [
 	'file.getMany',
 	'file.upload',
+	'metadata.checkConnection',
 	'metadata.describeEntitySet',
 	'metadata.listEntitySets',
 	'printForm.getMany',
@@ -1314,7 +1314,7 @@ test('what needs no web server asks OData for nothing', T, async (t) => {
 		{ resource: 'file', operation: 'getMany', ...order },
 		system('runQuery', { queryText: 'ВЫБРАТЬ 1 КАК N' }),
 		system('runCommand', { command: COMMAND }),
-		system('getEventLog'),
+		system('getEventLog', { options: { start: '2026-12-25' } }),
 	];
 	for (const parameters of calledFor) assert.ok((await run(mock, parameters)).length > 0);
 	assert.equal(mock.odata.log.length, 0);

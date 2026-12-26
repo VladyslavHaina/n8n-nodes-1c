@@ -2,7 +2,13 @@ import type { IExecuteFunctions, INodeExecutionData } from 'n8n-workflow';
 import type { AddedField, ObjectInfo } from '../../shared/describe';
 import { invalid, isRow, parseJson } from '../../shared/odata/errors';
 import { fromLink } from '../../shared/odata/links';
-import { isGuid, nowLocal, periodMoment, periodTime } from '../../shared/odata/literals';
+import {
+	EMPTY_GUID,
+	isGuid,
+	nowLocal,
+	periodMoment,
+	periodTime,
+} from '../../shared/odata/literals';
 import { NAME_SUFFIX } from '../../shared/odata/names';
 import type { ActionContext, ActionRunner } from '../../shared/types';
 import type { Row } from '../actions/common';
@@ -133,7 +139,10 @@ function eachRow(
 	);
 }
 
-/** The rows of Filters. `fixed` marks a value typed in the node; an expression may carry text from a model. */
+/**
+ * The rows of Filters. `fixed` marks a value typed in the node; an expression may carry text from a model. One that
+ * gives nothing must not find the records without a value.
+ */
 export function filterForm(ctx: ActionContext): Row[] {
 	const stored: unknown = ctx.fn.getNode().parameters.filters;
 	const raw: unknown[] = isRow(stored) && Array.isArray(stored.conditions) ? stored.conditions : [];
@@ -141,14 +150,25 @@ export function filterForm(ctx: ActionContext): Row[] {
 		const typed = raw[i];
 		const value = isRow(typed) ? typed.value : undefined;
 		const fixed = typeof value === 'string' && !value.startsWith('=');
-		return { ...row, field: picked(row.field), fixed };
+		const name = textOf(picked(row.field));
+		const needsValue = name !== '' && row.operator !== 'empty' && row.operator !== 'notEmpty';
+		if (needsValue && ['', EMPTY_GUID].includes(textOf(row.value))) {
+			throw invalid(
+				ctx.toolMode
+					? `${name}: a value is required.`
+					: `${name}: the value is empty. To find records without one choose Is Empty.`,
+			);
+		}
+		return { ...row, field: name, fixed };
 	});
 }
 
 /** A record for the extension, which finds it without OData: its key, or its number, code or name as given. */
 export function idFor(set: string, value: unknown, label: string): string {
 	const text = textOf(value);
-	if (text === '') throw invalid(`${label} is empty. Give a key, a number, a code or a name.`);
+	if (text === '' || text === EMPTY_GUID) {
+		throw invalid(`${label} is empty. Give a key, a number, a code or a name.`);
+	}
 	const link = fromLink(text);
 	if (link !== undefined && link.set !== set) {
 		throw invalid(`${label}: this is a record of ${link.set}, and ${set} is expected.`);

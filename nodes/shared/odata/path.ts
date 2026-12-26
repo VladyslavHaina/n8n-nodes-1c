@@ -2,7 +2,7 @@ import type { DescribedField } from '../describe';
 import { describeObject, recordKinds } from '../describe';
 import type { ActionContext, FilterOperator, FilterRow, ODataModel } from '../types';
 import { invalid, isRow, oneCError } from './errors';
-import { linkedRecord, linkKey, PUBLISH_LINKED, recordKey } from './links';
+import { linkedRecord, linkKey, publishLinked, recordKey } from './links';
 import { EMPTY_DATE, EMPTY_GUID, NUMERIC_TYPES } from './literals';
 import { fieldTypes, navigationTargetSet, OBJECT_KINDS, setKind } from './metadata';
 import { assertName } from './url';
@@ -130,7 +130,7 @@ export async function fieldPath(
 		} else {
 			throw oneCError('NAME_NOT_FOUND', {
 				message: field.endsWith('_Key')
-					? `${label}: ${link} links to records that are not published for OData. ${PUBLISH_LINKED}`
+					? `${label}: ${link} links to records that are not published for OData. ${publishLinked(ctx)}`
 					: `${label}: ${link} of ${at} is not a link, so no field can follow it.`,
 			});
 		}

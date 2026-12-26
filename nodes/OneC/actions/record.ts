@@ -21,6 +21,7 @@ import {
 	assertCleanText,
 	booleanLiteral,
 	EMPTY_DATE,
+	EMPTY_GUID,
 	guidLiteral,
 	nowLocal,
 } from '../../shared/odata/literals';
@@ -178,7 +179,9 @@ export async function target(
 }
 
 function readKey(ctx: ActionContext): string {
-	return guidOf(ctx.fn.getNodeParameter('key', ctx.itemIndex, ''));
+	const key = guidOf(ctx.fn.getNodeParameter('key', ctx.itemIndex, ''));
+	if (key === EMPTY_GUID) throw invalid('Key is empty. Give the Ref_Key of a record.');
+	return key;
 }
 
 function selection(ctx: ActionContext, t: Target, names: boolean, allTables: boolean): Selection {

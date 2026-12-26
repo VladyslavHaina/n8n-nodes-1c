@@ -316,7 +316,7 @@ test('Test says what is wrong: no objects, no such user, no OData there, 1C clos
 		return (await pressTest({ baseUrl: `${mock.url}${path}`, username, password: 'secret' })).shown;
 	};
 	assert.equal(await press(TRADE_BASE), 'Connection successful!');
-	assert.match(await press(EMPTY_BASE), /^OData is on but publishes no objects\./);
+	assert.match(await press(EMPTY_BASE), /^The connection works, but 1C shows no objects yet\./);
 	assert.equal(
 		await press(TRADE_BASE, 'nobody'),
 		'1C rejected the user name or password. Check both. If the 1C base has no users yet, it rejects every name: create the user first.',

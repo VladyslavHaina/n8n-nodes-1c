@@ -25,11 +25,16 @@ export interface Found {
 	key: string;
 }
 
-export const PUBLISH_LINKED = 'Publish them with Publish Objects.';
-
 /** The form of version 3. Versions 1 and 2 keep their results, and lack some of its operations. */
 export function isForm(ctx: ActionContext): boolean {
 	return ctx.fn.getNode().typeVersion >= 3;
+}
+
+/** What to do when the records of a link are not published for OData. */
+export function publishLinked(ctx: ActionContext): string {
+	return isForm(ctx)
+		? 'Publish them with Publish Objects.'
+		: 'Ask your 1C partner to add them to the standard OData interface content.';
 }
 
 /**
@@ -142,6 +147,9 @@ export async function recordKey(
 ): Promise<string> {
 	const { set: own = set, key, wanted } = meant(ctx, value, label);
 	if (own !== set) throw invalid(`${label}: this is a record of ${own}, and ${set} is expected.`);
+	if (key === EMPTY_GUID) {
+		throw invalid(`${label} is empty. Give a key, a number, a code or a name.`);
+	}
 	return key ?? (await find(ctx, await ctx.model(), [set], wanted, { label, marked })).key;
 }
 
@@ -166,11 +174,8 @@ export async function linkKey(
 	if (target !== undefined && set !== target) throw wrongKind(label, set, [target]);
 	if (key !== undefined) return key;
 	if (set === undefined) {
-		const publish = isForm(ctx)
-			? PUBLISH_LINKED
-			: 'Ask your 1C partner to add them to the standard OData interface content.';
 		throw invalid(
-			`${label}: give the key (Ref_Key) of the record, a GUID. The records it links to are not published for OData, so they cannot be found by name. ${publish}`,
+			`${label}: give the key (Ref_Key) of the record, a GUID. The records it links to are not published for OData, so they cannot be found by name. ${publishLinked(ctx)}`,
 		);
 	}
 	// A folder can only be a parent, and only a folder can be one.

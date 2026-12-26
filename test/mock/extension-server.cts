@@ -147,6 +147,8 @@ const REPORTS: Record<
 		filterFields: [
 			{ name: 'Склад', title: 'Depozit', type: 'Справочник ссылка: Склады' },
 			{ name: 'Номенклатура.Артикул', title: 'Артикул', type: 'Строка' },
+			{ name: 'Дата', title: 'Дата', type: 'Дата и время' },
+			{ name: 'ДатаОплаты', title: 'Дата оплаты', type: 'Дата' },
 		],
 	},
 	СписокСкладов: {
@@ -163,6 +165,8 @@ const TYPES: Record<string, string[]> = {
 	'Справочник ссылка: Валюты': ['Catalog_Валюты'],
 	'Справочник ссылка: Склады': ['Catalog_Склады'],
 	Строка: ['text'],
+	'Дата и время': ['dateTime'],
+	Дата: ['date'],
 };
 
 const NEW_IN_12 = new Set([

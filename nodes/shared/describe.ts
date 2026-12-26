@@ -1,5 +1,5 @@
 import { extensionRequest } from './extension';
-import { OneCError } from './odata/errors';
+import { invalid, OneCError } from './odata/errors';
 import {
 	entityTypeOf,
 	navigationTargetSet,
@@ -105,6 +105,33 @@ interface Known {
 }
 
 const BINARY = new Set(['Edm.Binary', 'Edm.Stream']);
+
+/** Here 1C's library keeps contacts and added fields. */
+export const ADDED_TABLES = new Set([
+	'КонтактнаяИнформация',
+	'ДополнительныеРеквизиты',
+	'ContactInformation',
+	'AdditionalAttributes',
+]);
+
+/**
+ * An update replaces all rows of a table, and the library drops rows that lack a part. A new record may get its
+ * contacts as rows only where the extension does not offer them as fields.
+ */
+export function refuseAddedTables(
+	{ added }: ObjectInfo,
+	data: Record<string, unknown>,
+	isNew: boolean,
+	place = '',
+): void {
+	const table = Object.keys(data).find(
+		(name) => ADDED_TABLES.has(name) && (!isNew || added.some((one) => one.in === name)),
+	);
+	if (table === undefined) return;
+	throw invalid(
+		`${place}${table} cannot be written as a table: 1C would lose the contacts or added fields that it holds. Use the fields that begin with Contact: and Added:, or in JSON {"contacts": {"Email": "info@example.com"}} and {"added": {"Credit days": 45}}. They need the 1C extension.`,
+	);
+}
 
 const REMEMBER_MISSING_MS = 5 * 60_000;
 // No extension, an old one, or a user without its role.

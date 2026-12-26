@@ -8,7 +8,7 @@ import type {
 } from 'n8n-workflow';
 import { MAX_OR_VALUES, MIN_SEARCH_LENGTH } from '../../shared/constants';
 import type { AddedField, FieldInfo, ListedObject, ObjectInfo } from '../../shared/describe';
-import { describeList, labelOf, objectInfo, titleOf } from '../../shared/describe';
+import { ADDED_TABLES, describeList, labelOf, objectInfo, titleOf } from '../../shared/describe';
 import { extensionRequest, requireExtension } from '../../shared/extension';
 import type { AccountPlan, Choice, PricePlan, StockPlan } from '../../shared/finder';
 import { findProducts, recordOptions } from '../../shared/finder';
@@ -446,6 +446,17 @@ export const listSearch = {
 	searchDescribable,
 };
 
+/**
+ * While an expression in the node has no data, n8n does not load a list again after another object is chosen, and the
+ * old error stays on the screen.
+ */
+async function orReopen(list: Promise<INodePropertyOptions[]>): Promise<INodePropertyOptions[]> {
+	return await list.catch((error: Error) => {
+		error.message = `${error.message.replace(/\.?$/, '.')} If you have just chosen another object or credential, close this node and open it again.`;
+		throw error;
+	});
+}
+
 /** A list from the chosen object; empty until one is chosen. */
 async function fromObject(
 	fn: ILoadOptionsFunctions,
@@ -453,8 +464,10 @@ async function fromObject(
 ): Promise<INodePropertyOptions[]> {
 	const set = current(fn, 'object');
 	if (set === '') return [];
-	return await askOneC(fn, async (client) =>
-		sorted(entries(await objectInfo(client, await getModel(client), set))),
+	return await orReopen(
+		askOneC(fn, async (client) =>
+			sorted(entries(await objectInfo(client, await getModel(client), set))),
+		),
 	);
 }
 
@@ -464,11 +477,12 @@ async function fromRegister(
 ): Promise<INodePropertyOptions[]> {
 	const register = current(fn, 'register');
 	if (register === '') return [];
-	return await askOneC(fn, async (client) => {
+	const list = askOneC(fn, async (client) => {
 		const model = await getModel(client);
 		const view = viewOf(fn, model, register);
 		return sorted(entries(model, register, await viewFields(client, model, register, view)));
 	});
+	return await orReopen(list);
 }
 
 /** The first entry is what an empty field means, so it stays when the rest of the list cannot load. */
@@ -537,7 +551,7 @@ const getWarehouses: Options = async function () {
 const getRegisterTables: Options = async function () {
 	const register = current(this, 'register');
 	if (register === '') return [];
-	return await askOneC(this, async (client) => {
+	const views = askOneC(this, async (client) => {
 		const model = await getModel(client);
 		entityTypeOf(model, register);
 		const automatic = automaticView(model, register);
@@ -548,6 +562,7 @@ const getRegisterTables: Options = async function () {
 				.map(([value, name]) => ({ name, value })),
 		];
 	});
+	return await orReopen(views);
 };
 
 const getUnpublished: Options = async function () {
@@ -582,7 +597,7 @@ export const loadOptions = {
 	getPrintForms: async function () {
 		const type = current(this, 'object');
 		if (type === '') return [];
-		return await fromExtension(this, 'printforms', 'printForms', [['type', type]]);
+		return await orReopen(fromExtension(this, 'printforms', 'printForms', [['type', type]]));
 	} as Options,
 	getLanguages: async function () {
 		const languages = askOneC(this, async (client) => {
@@ -627,15 +642,8 @@ export const loadOptions = {
 const FORM_FIELDS = 8;
 const FORM_COLUMNS = 4;
 const FILLED_BY_1C = new Set(['Number', 'Code']);
-// The library keeps contacts, added fields and translations here; people do not fill in these rows.
-const LIBRARY_TABLES = new Set([
-	'Представления',
-	'Presentations',
-	'КонтактнаяИнформация',
-	'ДополнительныеРеквизиты',
-	'ContactInformation',
-	'AdditionalAttributes',
-]);
+// Contacts and added fields have entries of their own, and 1C itself keeps the translations.
+const LIBRARY_TABLES = new Set([...ADDED_TABLES, 'Представления', 'Presentations']);
 
 /** n8n takes away a form whose list failed without a word, so what went wrong stands in its place. */
 async function mapped(
@@ -734,9 +742,9 @@ const getRecordColumns: Mapping = async function () {
 			entry: formField(one, { removed: !isOpen || !shown.has(one) }),
 			last: isLast(one),
 		}));
-		const isOwn = ({ name, off }: Table) => !off && !LIBRARY_TABLES.has(name);
-		const first = info.tables.find(isOwn);
-		const ofTables = info.tables.flatMap((table) => {
+		const tables = info.tables.filter(({ name }) => !LIBRARY_TABLES.has(name));
+		const first = tables.find(({ off }) => !off);
+		const ofTables = tables.flatMap((table) => {
 			const columns = table.fields.filter(
 				({ field: name }) => !['Ref_Key', 'LineNumber'].includes(name),
 			);
@@ -746,7 +754,7 @@ const getRecordColumns: Mapping = async function () {
 				entry: field(`${table.name}.${one.name}`, `${table.label} › ${formLabel(one)}`, {
 					removed: !open.has(one),
 				}),
-				last: !isOwn(table) || isLast(one),
+				last: table.off || isLast(one),
 			}));
 		});
 		const byTitle = [...ofHeader].sort((a, b) =>
@@ -875,7 +883,7 @@ const getProductSettings: Mapping = async function () {
 			);
 		}
 		if (priced.some((plan) => !plan.currency)) {
-			const name = currency ? 'Currency' : 'Currency (Not in 1C)';
+			const name = currency ? 'Currency' : 'Currency (Type, e.g. MDL)';
 			fields.push(
 				field('currency', name, {
 					type: 'string',

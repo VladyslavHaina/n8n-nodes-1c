@@ -1311,9 +1311,10 @@ class MockServer {
 		// Without Dimensions, $select groups the totals by the dimensions it names.
 		const selected = options.select?.split(',').map((name) => name.trim());
 		const all = selected?.includes('*') || selected?.includes('**');
-		// 1C then has only the chosen dimensions, and fails on the texts of the others.
-		if (dims.length > 0 && selected?.includes(`*${PRESENTATION}`))
-			throw fail(500, '-1', '{(1, 110)}: Поле не найдено "alias1.Склад"');
+		// 1C then has only the chosen dimensions, and fails on the texts of the others. Turnovers have no Period.
+		const missing = name.endsWith('Turnovers') ? 'Period' : dims.length > 0 ? 'Склад' : undefined;
+		if (missing && selected?.includes(`*${PRESENTATION}`))
+			throw fail(500, '-1', `{(1, 110)}: Поле не найдено "alias1.${missing}"`);
 		const grouped =
 			selected && !all
 				? register.dimensions.filter((d) => selected.includes(d))

@@ -76,6 +76,8 @@ test('the lists of a report keep the order of 1C; an empty title gives the name'
 	assert.deepEqual(await list(mock, 'getReportFilterFields', { report: REPORT }), [
 		{ name: 'Depozit', value: 'Склад', description: 'Склад' },
 		{ name: 'Артикул', value: 'Номенклатура.Артикул', description: 'Номенклатура.Артикул' },
+		{ name: 'Дата', value: 'Дата', description: 'Дата' },
+		{ name: 'Дата оплаты', value: 'ДатаОплаты', description: 'ДатаОплаты' },
 	]);
 	for (const { method, url } of mock.log) {
 		assert.equal(`${method} ${url}`, `GET ${SERVICE}report?name=${encodeURIComponent(REPORT)}`);

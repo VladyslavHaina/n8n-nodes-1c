@@ -236,6 +236,8 @@ test('reports, their settings and fields, print forms, languages and commands', 
 		'Склад',
 		'Валюта',
 		'Номенклатура.Артикул',
+		'Дата',
+		'ДатаОплаты',
 		'Период',
 	]);
 	assert.deepEqual(values(await options(mock, 'getReportSettings', report)), [
@@ -268,6 +270,22 @@ test(
 		assert.ok(values(await search(mock, 'searchDescribable')).includes(ORDER));
 	},
 );
+
+test('a list that fails says how to load it for another object', T, async (t) => {
+	const mock = await start(t);
+	const again =
+		/\. If you have just chosen another object or credential, close this node and open it again\.$/;
+	const missing = { object: picked('Catalog_Нет'), register: picked('InformationRegister_Нет') };
+	for (const method of [
+		'getPrintForms',
+		'getReadableFields',
+		'getTables',
+		'getRegisterTables',
+		'getDimensions',
+	] as const) {
+		await assert.rejects(options(mock, method, missing), again, method);
+	}
+});
 
 test('fields to return, text fields and tables of an object', T, async (t) => {
 	const mock = await start(t);
@@ -397,6 +415,27 @@ test('the form of a task leaves out what 1C itself links and sets', T, async (t)
 	const filter = await search(mock, 'searchFields', { object: picked('Task_Поручение') });
 	assert.deepEqual(values(filter).sort(), ['BusinessProcess', 'Description', 'Executed']);
 });
+
+test(
+	'the form has no columns of the tables of contacts, added fields and translations',
+	T,
+	async (t) => {
+		const mock = await start(t);
+		const rows = 'Collection(StandardODATA.Document_ЗаказКлиента_Товары_RowType)';
+		const tables = ['ContactInformation', 'ДополнительныеРеквизиты', 'Представления', 'Товары'];
+		const catalog = Object.fromEntries(tables.map((table) => [table, rows]));
+		for (const operation of ['create', 'update', 'createOrUpdate']) {
+			mock.odata.set({ failNext: { status: 200, body: edmxWith('Catalog_Партнеры', catalog) } });
+			const { fields } = await form(mock, 'getRecordColumns', {
+				operation,
+				object: picked('Catalog_Партнеры'),
+			});
+			const shown = new Set(fields.map(({ id }) => id.split('.')[0]));
+			shown.delete('sourceId');
+			assert.deepEqual([...shown], ['Товары'], operation);
+		}
+	},
+);
 
 test('the form of a register row requires its keys', T, async (t) => {
 	const mock = await start(t);

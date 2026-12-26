@@ -11,6 +11,8 @@ import {
 	linkKey,
 	recordKey,
 } from '../../nodes/shared/odata/links';
+import { fieldTypes } from '../../nodes/shared/odata/metadata';
+import { fieldPath } from '../../nodes/shared/odata/path';
 import type { ODataModel } from '../../nodes/shared/types';
 import { uuidFromKey } from '../../nodes/shared/uuid';
 import type { ActionContextOptions } from '../helpers/action-context.cjs';
@@ -441,6 +443,12 @@ test('a link whose object is not published takes only a key', T, async (t) => {
 		linkKey(form, model, ORDERS, 'Склад', 'Magazinul Bălți', 'Склад'),
 		fails('INVALID_INPUT', /cannot be found by name\. Publish them with Publish Objects\.$/),
 	);
+	const types = fieldTypes(model, ORDERS);
+	const [old, now] = [ctx, form].map((one) =>
+		fieldPath(one, model, ORDERS, types, 'Склад.Code', 'Склад.Code'),
+	);
+	await assert.rejects(old, fails('NAME_NOT_FOUND', /OData\. Ask your 1C partner to add them/));
+	await assert.rejects(now, fails('NAME_NOT_FOUND', /OData\. Publish them with Publish Objects/));
 	assert.equal(lookups(mock).length + writes(mock).length, 0);
 	const key = await linkKey(ctx, model, ORDERS, 'Склад', IDS.warehouseBalti, 'Склад');
 	assert.equal(key, IDS.warehouseBalti);

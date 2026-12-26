@@ -1,7 +1,7 @@
 import type { IDataObject, INodeExecutionData } from 'n8n-workflow';
 import { MAX_LIMIT } from '../../shared/constants';
 import type { ObjectInfo } from '../../shared/describe';
-import { objectInfo } from '../../shared/describe';
+import { objectInfo, refuseAddedTables } from '../../shared/describe';
 import { batchVersion, requireExtension, saveBatch } from '../../shared/extension';
 import { invalid, isRow, OneCError, oneCError } from '../../shared/odata/errors';
 import { buildFilter, wholeDay } from '../../shared/odata/filter';
@@ -332,22 +332,13 @@ function recordForm(ctx: ActionContext, { info }: Chosen): FormData {
 		if (name.startsWith('added:')) byKey[name.slice('added:'.length)] = value;
 		else data[name] = value;
 	}
-	refuseLibraryTables(info, data);
+	refuseAddedTables(info, data, true);
 	const added = {
 		...Object.fromEntries(Object.entries(byKey).map(([key, value]) => [key, untyped(ctx, value)])),
 		...addedKeys(ctx, info, contacts, true, 'More Fields (JSON)'),
 		...addedKeys(ctx, info, titled, false, 'More Fields (JSON)'),
 	};
 	return { ...form, data, added };
-}
-
-/** Raw rows of these tables would replace what 1C's library keeps there, and it drops those that lack a part. */
-function refuseLibraryTables({ added }: ObjectInfo, data: Row, place = ''): void {
-	const table = added.find((one) => one.in in data)?.in;
-	if (table === undefined) return;
-	throw invalid(
-		`${place}${table} cannot be written as a table: 1C would lose the contacts or added fields that it holds. Use the fields that begin with Contact: and Added:, or in JSON {"contacts": {"Email": "info@example.com"}} and {"added": {"Credit days": 45}}.`,
-	);
 }
 
 /**
@@ -486,7 +477,7 @@ async function matched(
 	for (const name of match) {
 		const bare = name.replace(/_Key$/, '');
 		const value = name === 'sourceId' ? sourceId : (data[bare] ?? data[`${bare}_Key`]);
-		if (textOf(value) === '') {
+		if (['', EMPTY_GUID].includes(textOf(value))) {
 			const label = name === 'sourceId' ? 'Source ID' : name;
 			throw invalid(`${place}The field to match on, ${label}, is empty.`);
 		}
@@ -601,6 +592,7 @@ async function changeRecord(
 	values: Row,
 	expectedDataVersion = '',
 ): Promise<INodeExecutionData[]> {
+	refuseAddedTables(o.info, values.data as Row, false);
 	await refuseLostLinks(ctx, o, key, values.data as Row);
 	const how = { key, repost: true, oneStepOnly: true, expectedDataVersion };
 	return await withReason(ctx, o.set, key, runOld(ctx, runRecord, 'update', { ...values, ...how }));
@@ -697,7 +689,6 @@ async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<
 		const row = await rowValues(ctx, set, data, rules, place);
 		return { type: set, mode: 'save', data: row };
 	}
-	refuseLibraryTables(o.info, data, `${place}: `);
 	const t = await target(ctx, set);
 	const { sourceId, match, record: known = record.Ref_Key, basedOn, copyOf } = record;
 	const given = [sourceId, match, known].filter((one) => one !== undefined).length;
@@ -744,6 +735,7 @@ async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<
 		item.id = await recordKey(ctx, set, known, `${place}, record`);
 		item.mode = 'update';
 	}
+	refuseAddedTables(o.info, data, item.mode === 'create', `${place}: `);
 	// The extension itself dates a document, by the clock of 1C.
 	const undated = item.mode === 'create' && !filled && t.kind !== 'document';
 	const key = String(item.id);
