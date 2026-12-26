@@ -43,12 +43,8 @@ export function publishLinked(ctx: ActionContext): string {
  */
 export type Near = Array<{ set: string; row: () => Row | Promise<Row> }>;
 
-/** Who may own a record: the links around it, by place. */
-interface Owners {
-	places: Found[][];
-	/** Whether 1C says which kinds can own it. Then there is one place, and it decides. */
-	known: boolean;
-}
+/** The links around a record that may own it, by place. Each kind stands only in the nearest place that has it. */
+type Owners = Found[][];
 
 /** How to look for a record. */
 interface How {
@@ -234,7 +230,7 @@ function cacheId(
 	value: unknown,
 	owners: Owners[] = [],
 ): string {
-	const keys = owners.flatMap(({ places }) => places.flat().map(({ key }) => key));
+	const keys = owners.flat(2).map(({ key }) => key);
 	return [sets.join(), folder, marked, keys.join(), JSON.stringify(value)].join('\n');
 }
 
@@ -298,18 +294,19 @@ export function ownerDepth(model: ODataModel, set: string): number {
 	return depth;
 }
 
-/** The links around that may own a record of `set`: of the nearest place that has one, if it is known which can. */
 async function ownersNear(
 	ctx: ActionContext,
 	model: ODataModel,
 	set: string,
 	near: Near,
 ): Promise<Owners> {
-	if (near.length === 0 || !isOwned(model, set)) return { places: [], known: false };
+	if (near.length === 0 || !isOwned(model, set)) return [];
 	const { fields } = await objectInfo(ctx.client, model, set);
 	const kinds = fields.find(({ name }) => name === 'Owner')?.kinds;
-	const places: Found[][] = [];
+	const places: Owners = [];
+	const seen = new Set<string>();
 	for (const place of near) {
+		if (kinds?.every((kind) => seen.has(kind))) break;
 		const row = await place.row();
 		const here = Object.entries(row).flatMap(([name, value]): Found[] => {
 			if (typeof value !== 'string' || !isGuid(value) || value === EMPTY_GUID) return [];
@@ -318,13 +315,13 @@ async function ownersNear(
 				name === 'Ref_Key'
 					? place.set
 					: (navigationTargetSet(model, place.set, link) ?? kindOf(row[`${name}_Type`]));
-			const fits = kinds?.includes(kind) ?? true;
+			const fits = !seen.has(kind) && (kinds?.includes(kind) ?? true);
 			return fits && model.entitySets.has(kind) ? [{ set: kind, key: value.toLowerCase() }] : [];
 		});
 		if (here.length > 0) places.push(here);
-		if (kinds !== undefined && places.length > 0) break;
+		for (const one of here) seen.add(one.set);
 	}
-	return { places, known: kinds !== undefined };
+	return places;
 }
 
 function ownerOf(model: ODataModel, set: string, row: Row): Found {
@@ -334,14 +331,16 @@ function ownerOf(model: ODataModel, set: string, row: Row): Found {
 	};
 }
 
-/** Whether a record belongs to another owner than those around the link. One without an owner is there for all. */
-function isForeign(model: ODataModel, set: string, row: Row, { places, known }: Owners): boolean {
+/**
+ * Whether a record belongs to another owner than the one around the link. An owner of a kind that is not around proves
+ * nothing: a size can belong to the category of the item, and a bank account to our own firm.
+ */
+function isForeign(model: ODataModel, set: string, row: Row, owners: Owners): boolean {
 	const owner = ownerOf(model, set, row);
-	const around = places.flat();
-	if (owner.key === EMPTY_GUID || around.length === 0) return false;
-	if (around.some(({ key }) => key === owner.key)) return false;
-	// Where 1C does not say who can be an owner, a link of another kind than this owner proves nothing.
-	return known || around.some((one) => one.set === owner.set);
+	const around = owners.flat().filter((one) => one.set === owner.set);
+	return (
+		owner.key !== EMPTY_GUID && around.length > 0 && around.every(({ key }) => key !== owner.key)
+	);
 }
 
 /** The one record in `sets`. */
@@ -397,7 +396,7 @@ const OWNER = ['Owner_Key', 'Owner', 'Owner_Type'];
 
 /**
  * The records that meet a condition, enough to tell one from more and to name them: those of an owner around, the
- * nearest first, else those of nobody, else those of others.
+ * nearest first, else those that are not foreign, else those of others.
  */
 async function matching(
 	ctx: ActionContext,
@@ -412,7 +411,7 @@ async function matching(
 		const query = lookup(fields, how, test, isOwned(model, set) ? [...SHOWN, ...OWNER] : SHOWN);
 		return await fetchRows(ctx.client, entityPath(set), query, MAX_NAMED + 1);
 	};
-	for (const place of owners.places) {
+	for (const place of owners) {
 		const tests = place.map((one) =>
 			fields.has('Owner_Key')
 				? `Owner_Key eq guid'${one.key}'`
@@ -425,9 +424,16 @@ async function matching(
 		}
 		if (own.length > 0) return own;
 	}
-	const rows = await read(condition);
-	const free = rows.filter((row) => !isForeign(model, set, row, owners));
-	return free.length > 0 ? free : rows;
+	if (owners.length > 0) {
+		// Asked for alone: every item can have a size of its own that is called M.
+		const kinds = new Set(owners.flat().map((one) => one.set));
+		const free = fields.has('Owner_Key')
+			? `Owner_Key eq guid'${EMPTY_GUID}'`
+			: [...kinds].map((kind) => `not isof(Owner,'${kind}')`).join(' and ');
+		const rows = await read(`(${condition}) and (${free})`);
+		if (rows.length > 0) return rows;
+	}
+	return await read(condition);
 }
 
 /** The query for records that meet the condition and can be linked to; with `marked`, also for those that cannot. */
@@ -558,9 +564,7 @@ async function belongsToAnother(
 ): Promise<OneCError> {
 	const theirs = matches.map(({ set, row }) => ownerOf(model, set, row));
 	const kinds = new Set(theirs.map(({ set }) => set));
-	const all = owners.flatMap(({ places }) => places.flat());
-	const sameKind = all.filter(({ set }) => kinds.has(set));
-	const ours = sameKind.length > 0 ? sameKind : all;
+	const ours = owners.flat(2).filter(({ set }) => kinds.has(set));
 	const names = async (records: Found[]) => {
 		const list: string[] = [];
 		for (const one of records.slice(0, MAX_NAMED)) list.push(await nameOf(ctx, model, one));

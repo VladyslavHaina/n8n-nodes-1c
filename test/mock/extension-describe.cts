@@ -65,10 +65,14 @@ const OBJECTS: Record<string, Extra> = {
 		},
 	},
 	Catalog_ХарактеристикиНоменклатуры: { title: 'Характеристики номенклатуры', off: true },
-	// Not in the simulator: owners.test adds it.
+	// Not in the simulator: owners.test adds these two.
 	Catalog_БанковскиеСчета: {
 		title: 'Банковские счета',
 		about: { Owner: { types: ['Catalog_Организации', 'Catalog_Контрагенты'] } },
+	},
+	Catalog_Варианты: {
+		title: 'Варианты',
+		about: { Owner: { types: ['Catalog_Номенклатура', 'Catalog_Категории'] } },
 	},
 	Document_ЗаказКлиента: {
 		title: 'Заказ клиента',
