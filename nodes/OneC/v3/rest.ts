@@ -3,6 +3,7 @@ import { MAX_LIMIT } from '../../shared/constants';
 import { describeList, describeObject, objectInfo, titleOf } from '../../shared/describe';
 import { extensionRequest, requireExtension } from '../../shared/extension';
 import { invalid, isRow, OneCError, oneCError } from '../../shared/odata/errors';
+import { wholeDay } from '../../shared/odata/filter';
 import { fromLink } from '../../shared/odata/links';
 import { isGuid, localTime, nowLocal, periodMoment, periodTime } from '../../shared/odata/literals';
 import {
@@ -14,7 +15,7 @@ import {
 	TABLES,
 } from '../../shared/odata/metadata';
 import { limitOf } from '../../shared/toolMode';
-import type { ActionContext, ODataModel } from '../../shared/types';
+import type { ActionContext, FilterRow, ODataModel } from '../../shared/types';
 import type { Row } from '../actions/common';
 import { readRows, textOf } from '../actions/common';
 import { runFile } from '../actions/file';
@@ -75,9 +76,9 @@ async function reportRows(ctx: ActionContext, name: string) {
 		const empty = { empty: 'eq', notEmpty: 'ne' }[String(row.operator)];
 		const given: Row = empty
 			? { field: wanted, operator: empty, value: '', fixed: true }
-			: { field: wanted, operator: row.operator, value: reportValue(row.value, known) };
+			: { field: wanted, operator: row.operator, value: reportValue(ctx, row.value, known) };
 		if (parameter === undefined || (row.operator !== 'eq' && find(about.filterFields, wanted))) {
-			filters.push(given);
+			filters.push(...(empty ? [given] : wholeDays(ctx, given, known)));
 		} else if (given.operator === 'eq') {
 			parameters.push({ ...given, name: wanted });
 		} else throw invalid(`${wanted} is a setting of the report. Use Equals for it.`);
@@ -85,14 +86,38 @@ async function reportRows(ctx: ActionContext, name: string) {
 	return { parameters, filters };
 }
 
+const hasType = ({ types }: Row, name: string) => Array.isArray(types) && types.includes(name);
+/** An extension before 1.2.0 does not say which fields are dates. */
+const isDate = (about: Row) => hasType(about, 'date') || hasType(about, 'dateTime');
+
+/** A day without a time is the whole day, as in Filters elsewhere. A report has no "or", so no day can be left out. */
+function wholeDays(ctx: ActionContext, given: Row, about: Row = {}): Row[] {
+	if (!isDate(about)) return [given];
+	const row = { ...given, type: 'Edm.DateTime' } as FilterRow;
+	const { value, until } = wholeDay(row, ctx.timeZone);
+	const { field: name, operator } = given;
+	const plain = operator === 'ne' && hasType(about, 'date');
+	if (until === undefined || plain) return [{ ...given, value }];
+	if (operator === 'eq') {
+		return [
+			{ field: name, operator: 'ge', value },
+			{ field: name, operator: 'le', value: until },
+		];
+	}
+	throw invalid(
+		`${textOf(name)}: a report cannot leave out one day. Use Less Than for the days before it, or Greater Than for the days after it.`,
+	);
+}
+
 /** A 1C link as key, with the kind where the field takes several; a value of a list also by its title. */
-function reportValue(value: unknown, about: Row = {}): unknown {
+function reportValue(ctx: ActionContext, value: unknown, about: Row = {}): unknown {
 	const link = typeof value === 'string' ? fromLink(value) : undefined;
 	if (link !== undefined) {
 		const { types } = about;
 		const single = Array.isArray(types) && types.length === 1;
 		return single ? link.key : `${link.set}/${link.key}`;
 	}
+	if (isDate(about)) return periodTime(value, ctx.timeZone);
 	const text = textOf(value).toLowerCase();
 	const values = Array.isArray(about.values) ? about.values.filter(isRow) : [];
 	return values.find(({ title }) => textOf(title).toLowerCase() === text)?.value ?? value;

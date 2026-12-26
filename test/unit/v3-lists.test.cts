@@ -236,6 +236,8 @@ test('reports, their settings and fields, print forms, languages and commands', 
 		'Склад',
 		'Валюта',
 		'Номенклатура.Артикул',
+		'Дата',
+		'ДатаОплаты',
 		'Период',
 	]);
 	assert.deepEqual(values(await options(mock, 'getReportSettings', report)), [
