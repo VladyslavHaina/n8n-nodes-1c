@@ -321,7 +321,7 @@ assert_js "seven workflows active" "$RUN/active.json" '[Array.isArray(d.data) &&
 api_post credentials/e2eODataRW000001/test cred-rw.json
 assert_js "OData credential (HTTPS, /trade, NODE_EXTRA_CA_CERTS) tests OK" "$RUN/cred-rw.json" '[d.status === "OK", d]'
 api_post credentials/e2eODataEmpty001/test cred-empty.json
-assert_js "credential on /empty says it publishes no objects" "$RUN/cred-empty.json" '[d.status === "Error" && /publishes no objects/.test(d.message), d]'
+assert_js "credential on /empty says 1C shows no objects" "$RUN/cred-empty.json" '[d.status === "Error" && /shows no objects yet/.test(d.message), d]'
 api_post credentials/e2eODataNoUser01/test cred-no-user.json
 assert_js "credential with a user 1C does not know says so, not only Unauthorized" "$RUN/cred-no-user.json" '[d.status === "Error" && /^1C rejected the user name or password\./.test(d.message), d]'
 api_post credentials/e2eExchange00001/test cred-exchange.json

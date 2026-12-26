@@ -44,8 +44,11 @@ export const MESSAGES: Record<OneCErrorCode, string> = {
 
 export const PUBLISH_HINT =
 	'If it exists in 1C, ask your 1C partner to add it to the standard OData interface content.';
+/** The same for version 3, which can do it itself. */
+const PUBLISH_OBJECTS =
+	'If it exists in 1C, publish it with System > Publish Objects (needs the 1C extension), or ask your 1C partner.';
 export const NOTHING_PUBLISHED =
-	'OData is on but publishes no objects. Ask your 1C partner to add them in the standard OData interface settings.';
+	'The connection works, but 1C shows no objects yet. Run System > Publish Objects (needs the 1C extension), or ask your 1C partner.';
 export const PASSWORD_EXPIRED =
 	'The password of the 1C user has expired or must be changed. Set a new one in 1C, then in the credential.';
 
@@ -558,6 +561,9 @@ export function toNodeError(
 	if (err instanceof NodeOperationError || err instanceof ExpressionError) return err;
 	const known = err instanceof OneCError ? err : undefined;
 	const e = known ?? oneCError('INTERNAL');
+	const node = fn.getNode();
+	const message =
+		node.typeVersion >= 3 ? e.message.replace(PUBLISH_HINT, PUBLISH_OBJECTS) : e.message;
 	let description: string | undefined;
 	if (!toolMode && known) {
 		const code = known.oneCCode === undefined ? undefined : `1C error code ${known.oneCCode}`;
@@ -566,13 +572,12 @@ export function toNodeError(
 		description = sanitize(String(asRecord(err)?.message ?? err)) || undefined;
 	}
 	// A fresh cause: the helper's error holds the request options and the Authorization header.
-	const cause = new OneCError(e.code, e.message);
-	const node = fn.getNode();
+	const cause = new OneCError(e.code, message);
 	if (OPERATION_CODES.has(e.code)) {
 		return new NodeOperationError(node, cause, { itemIndex, description });
 	}
 	return new NodeApiError(node, cause as unknown as JsonObject, {
-		message: e.message,
+		message,
 		description,
 		httpCode: e.httpStatus === undefined ? e.code : String(e.httpStatus),
 		itemIndex,
