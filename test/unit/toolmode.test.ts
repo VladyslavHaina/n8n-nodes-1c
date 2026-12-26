@@ -307,6 +307,7 @@ test('a name that looks like personal data or cost is refused in every structura
 		'Employee',
 		'Angajat',
 		'Пароль',
+		'Catalog_Пароли',
 		'PasswordHash',
 		'ApiToken',
 		'СекретныйКлюч',

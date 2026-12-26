@@ -262,11 +262,7 @@ test('T1: the lists of the node fill from the real base', T, async () => {
 	};
 	const documents = ['Document_SalesInvoice', 'Document_SupplierInvoice'];
 	assert.deepEqual(await names('getDocumentSets', {}), documents);
-	assert.deepEqual(await names('getRegisterSets', {}), [
-		STOCK,
-		'Constant_PriceCurrency',
-		PRICES,
-	]);
+	assert.deepEqual(await names('getRegisterSets', {}), [STOCK, 'Constant_PriceCurrency', PRICES]);
 	const stock = { stockRegister: STOCK, stockWarehouseDimension: 'Warehouse' };
 	const warehouses = ['Bălți Depot', 'Chișinău Central', 'Warehouse_1', 'Warehouse_2'];
 	assert.deepEqual(await names('getWarehouses', stock), warehouses);
@@ -492,15 +488,19 @@ test('T8: a stale Expected Data Version is a conflict and writes nothing', T, as
 test('the node refuses unknown and misspelled fields and a fraction itself', T, async () => {
 	const create = { ...SUPPLIES, operation: 'create', idempotencyKey: 'real:refused' };
 	const row = { Product_Key: HAMMER, Quantity: 1, Price: 1, Amount: 1 };
-	const cases: Array<[IDataObject, RegExp]> = [
+	const cases: Array<[IDataObject, RegExp, string?]> = [
 		[{ Date: '2026-11-20', Nope: 1 }, /cannot be written to Document_SupplierInvoice: Nope\./],
 		[{ Date: '2026-11-20', Warehous: CENTRAL }, /: Warehous\./],
 		[{ Date: '2026-11-20', Products: [{ ...row, Qty: 1 }] }, /: Products\.Qty\./],
-		[{ Date: '2026-11-20', Products: [{ ...row, Quantity: 2.5 }] }, /Expected a whole number/],
+		[
+			{ Date: '2026-11-20', Products: [{ ...row, Quantity: 2.5 }] },
+			/Expected a whole number/,
+			'INVALID_INPUT',
+		],
 	];
-	for (const [data, message] of cases) {
+	for (const [data, message, code = 'NAME_NOT_FOUND'] of cases) {
 		const refused = await failure({ ...create, data });
-		assert.equal(refused.code, 'INVALID_INPUT');
+		assert.equal(refused.code, code);
 		assert.match(refused.message, message);
 		assert.ok(refused.sent.every((request) => request === 'GET $metadata'));
 	}

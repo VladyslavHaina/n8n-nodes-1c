@@ -351,6 +351,9 @@ If other programs write to your base over COM, try it on a copy first.
   included: a read still waiting for one of its credential's 2 request slots then gets BUSY, and one still waiting
   for 1C gets TIMEOUT. Loading 1C's object list, once an hour per credential, is not inside those 30 seconds, so the
   first tool call in an hour can take longer.
+- **The extension works with the rights of the 1C user who calls it.** It raises them (1C's privileged mode) in six places
+  only, for its own queue of events (three), the list of forbidden file types, and the number of published objects and
+  the distributed base in Check Connection (two). No data of the firm is read or changed there.
 - **File > Upload stores what it is given.** It refuses the file types that the 1C base forbids in its own settings,
   if that setting is on. Check files that come from customers before you attach them. With version 1.1.0 of the extension
   the same file (record, name and content) is attached once, and a second upload answers `result: "unchanged"`.
