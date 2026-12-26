@@ -194,9 +194,14 @@ function plainDecimal(n: number): string {
 	return `${sign}0.${'0'.repeat(Number(exponent) - 1)}${digit}${fraction}`;
 }
 
-/** Without the noise of a calculation, such as 10.1 + 20.2 = 30.299999999999997. A long whole number has none. */
+/**
+ * Without the noise of a calculation, such as 10.1 + 20.2 = 30.299999999999997. Only noise makes a number three digits
+ * longer than it is when rounded: 123456789012.34567 is meant as it is.
+ */
 export function exact(value: number): number {
-	return Number.isInteger(value) ? value : Number(value.toPrecision(MAX_SIGNIFICANT_DIGITS));
+	const rounded = Number(value.toPrecision(MAX_SIGNIFICANT_DIGITS));
+	const digits = (n: number) => String(n).replace(/e.*|\D/g, '').length;
+	return digits(value) - digits(rounded) >= 3 ? rounded : value;
 }
 
 export function numberLiteral(value: number | string): string {
