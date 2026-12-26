@@ -27,6 +27,11 @@ export function fieldFor(types: Map<string, string>, name: string): string | und
 	return types.get(`${name}_Key`) === 'Edm.Guid' ? `${name}_Key` : undefined;
 }
 
+/** Without the noise of a calculation, such as 10.1 + 20.2 = 30.299999999999997. A long whole number has none. */
+function exact(value: number): number {
+	return Number.isInteger(value) ? value : Number(value.toPrecision(15));
+}
+
 function valueFor(type: string, value: unknown): unknown {
 	if (value === null) {
 		if (type === 'Edm.String') return '';
@@ -35,7 +40,7 @@ function valueFor(type: string, value: unknown): unknown {
 	}
 	if (type === 'Edm.String') {
 		if (typeof value === 'string') return value;
-		if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+		if (typeof value === 'number' && Number.isFinite(value)) return String(exact(value));
 		throw invalid('Expected text.');
 	}
 	if (type === 'Edm.Guid') {
@@ -46,7 +51,7 @@ function valueFor(type: string, value: unknown): unknown {
 	}
 	if (type === 'Edm.Boolean') return booleanLiteral(value as boolean | string) === 'true';
 	if (NUMERIC_TYPES.has(type)) {
-		const number = Number(numberLiteral(value as number | string));
+		const number = exact(Number(numberLiteral(value as number | string)));
 		if (INTEGER_TYPES.has(type) && !Number.isInteger(number)) {
 			throw invalid('Expected a whole number.');
 		}
