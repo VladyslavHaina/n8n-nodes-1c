@@ -266,10 +266,13 @@ export async function pollByComparing(
 	return items;
 }
 
+/** 1C records changes for a trigger that has not asked for them until this time is over. */
+const RECORDED_MS = 8 * 86_400_000;
+
 /** What is said when 1C did not record every change. */
 const GAPS = {
 	missed:
-		'This trigger did not ask 1C for changes for more than seven days, and 1C then stops recording them. The changes it still had were handed over, the later ones are missing.',
+		'This trigger did not ask 1C for changes for more than eight days, and 1C then stops recording them. The changes it still had were handed over, the later ones are missing.',
 	unknown:
 		'1C no longer knew this trigger. This happens after a long time without a poll, or when the extension was installed again. Changes made in 1C in the meantime are missing.',
 	off: '1C answered without the extension for a while. If the extension was switched off or in Safe mode, the changes made in 1C in that time were not recorded and are missing.',
@@ -298,6 +301,9 @@ export async function pollExtension(
 
 	const deadline = Date.now() + Math.min(READ_ON_MS, fn.getPollBudgetMs?.() ?? READ_ON_MS);
 	const data = fn.getWorkflowStaticData('node');
+	const now = nowLocal(client.creds.timeZone || fn.getTimezone());
+	// 1C says "missed" only once, so this also tells it when that answer was lost on the way.
+	let silent = Date.parse(`${now}Z`) - Date.parse(`${String(data.polled)}Z`) > RECORDED_MS;
 	const base = `${client.creds.origin}${client.creds.basePath}`;
 	// The same base can get a new address. The number is random, so another base does not know it and starts anew.
 	const known = typeof data.subscription === 'string';
@@ -335,7 +341,7 @@ export async function pollExtension(
 			throw oneCError('BAD_RESPONSE');
 		}
 		let gap: string | undefined;
-		if (answer.missed === true) gap = GAPS.missed;
+		if (answer.missed === true || (silent && answer.started !== true)) gap = GAPS.missed;
 		else if (known && answer.started === true && data.subscribed === base) gap = GAPS.unknown;
 		else if (data.off === true) gap = GAPS.off;
 		// At once, because 1C says it only once and this poll can still fail.
@@ -344,6 +350,7 @@ export async function pollExtension(
 			reportGap(fn, `${gap} Check in 1C what was changed after the last good poll${since}.`);
 		}
 		delete data.off;
+		silent = false;
 		if (!last) continue;
 		wanted = answer.events.filter(isWanted);
 		// What the workflow gets is confirmed by the next poll, in case n8n does not keep this one. The rest can go now.
@@ -382,7 +389,7 @@ export async function pollExtension(
 	data.subscribed = base;
 	data.subscription = subscription;
 	data.received = [...unconfirmed, ...wanted.map((event) => String(event.id))];
-	data.polled = nowLocal(client.creds.timeZone || fn.getTimezone());
+	data.polled = now;
 	return wanted.map(({ event, isNew, type, Ref_Key, time, user }) => ({
 		json: {
 			Ref_Key,

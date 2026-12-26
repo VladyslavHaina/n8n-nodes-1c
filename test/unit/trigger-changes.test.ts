@@ -621,7 +621,7 @@ class Extension {
 	next?: Answer;
 	/** 1C answers as if the extension were switched off, or refuses events in Safe mode. */
 	state: 'on' | 'off' | 'safe' = 'on';
-	/** The next answer says that nothing had asked for more than seven days. */
+	/** The next answer says that nothing had asked for more than eight days. */
 	missed = false;
 	/** The connection breaks after the next request was handled, so its answer is lost. */
 	loseNext = false;
@@ -1156,7 +1156,7 @@ test(
 );
 
 test(
-	'after more than seven days the stored events come, and the gap is said once',
+	'after more than eight days the stored events come, and the gap is said once',
 	T,
 	async (t) => {
 		const { mock, extension, state, gaps, url } = await subscribe(t);
@@ -1168,12 +1168,34 @@ test(
 		mock.set({ failNext: { status: 500, body: 'fatal' } });
 		await assert.rejects(next(), { message: MESSAGES.SERVER_ERROR });
 		assert.equal(gaps.length, 1);
-		assert.match(gaps[0], /^This trigger did not ask 1C for changes for more than seven days/);
+		assert.match(gaps[0], /^This trigger did not ask 1C for changes for more than eight days/);
 		assert.deepEqual(brief(await next()), [['posted', IDS.orderPosted]]);
 		assert.equal(await next(), null);
 		assert.equal(gaps.length, 1);
 	},
 );
+
+test('the gap is said also when the answer that names it was lost', T, async (t) => {
+	const { extension, state, gaps, url } = await subscribe(t);
+	const next = async () => await pollOf3(url, { parameters: watching([ORDERS]), state, gaps });
+	extension.changed('posted', ORDERS, IDS.orderPosted);
+	const daysAgo = (days: number) =>
+		new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 19);
+	// A trigger that asks every week comes a little early or late.
+	state.polled = daysAgo(7.5);
+	assert.deepEqual(brief(await next()), [['posted', IDS.orderPosted]]);
+	assert.deepEqual(gaps, []);
+
+	state.polled = daysAgo(9);
+	extension.missed = true;
+	extension.loseNext = true;
+	await assert.rejects(next(), { message: MESSAGES.UNREACHABLE });
+	assert.deepEqual(gaps, []);
+	assert.equal(await next(), null);
+	assert.equal(await next(), null);
+	assert.equal(gaps.length, 1);
+	assert.match(gaps[0], /^This trigger did not ask 1C for changes for more than eight days/);
+});
 
 test('changes missed while the extension was off are said at the first good poll', T, async (t) => {
 	const { extension, state, gaps, url } = await subscribe(t);
