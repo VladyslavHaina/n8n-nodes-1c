@@ -865,6 +865,19 @@ test('Save Several Together: when a later record fails, none of the list stays',
 	assert.deepEqual(await snapshot(), before);
 });
 
+test("a refusal of the configuration's own code is no lock, whatever its words", T, async () => {
+	const Description = 'Сейф уже заблокирован, already locked, blocat deja';
+	const goods = [{ Номенклатура: { sourceId: 'ext-safe-box' }, Количество: 1 }];
+	const order = { Склад: '000000001', Товары: goods };
+	const list = [
+		{ object: ITEMS, sourceId: 'ext-safe-box', data: { Description, ВидНоменклатуры: 'Товар' } },
+		{ object: ORDERS, sourceId: 'ext-safe-order', post: true, data: order },
+	];
+	const { message, description } = await failure(run(together(list)));
+	assert.equal(message, `Record 2 (${ORDERS}): 1C refused the operation.`);
+	assert.ok(String(description).startsWith(`Не хватает товара "${Description}"`));
+});
+
 test('Save Several Together posts a document that an earlier run saved unposted', T, async () => {
 	const goods = [{ Номенклатура: '000000011', Количество: 1, Цена: 100, Сумма: 100 }];
 	const data = { Контрагент: 'Alfa-Trade SRL', Склад: '000000001', Товары: goods };
