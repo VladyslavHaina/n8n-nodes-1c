@@ -2,7 +2,7 @@ import { sleep } from 'n8n-workflow';
 import type { ClientContext, OneCErrorCode } from './types';
 import { TIMEOUT_VIRTUAL_MS } from './constants';
 import { hsRequest } from './odata/client';
-import { isRow, OneCError, oneCError, parseJson } from './odata/errors';
+import { isRow, LOCKED, LOCKED_MESSAGE, OneCError, oneCError, parseJson } from './odata/errors';
 import { isPrivate } from './toolMode';
 
 /** The address of our 1C extension under /hs/ of the publication. The extension's source is in extension/. */
@@ -143,8 +143,10 @@ function explain(error: OneCError, toolMode: boolean): OneCError {
 		const code = CODES[String(own.code)] ?? 'SERVER_ERROR';
 		// 1C's own words can hold names, paths and links, so an AI agent gets only the kind of the error.
 		if (toolMode) return oneCError(code, { httpStatus: error.httpStatus });
-		return oneCError(code, {
-			message: own.message,
+		// Version 1.0.0 of the extension does not tell a lock from a refusal.
+		const locked = code === 'REFUSED_BY_1C' && LOCKED.test(messages);
+		return oneCError(locked ? 'CONFLICT' : code, {
+			message: locked ? LOCKED_MESSAGE : own.message,
 			httpStatus: error.httpStatus,
 			retryable: own.retry === true,
 			oneCMessage: [messages, `Request ${String(own.requestId)} in 1C's event log.`]

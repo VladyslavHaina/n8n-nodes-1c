@@ -221,7 +221,7 @@ const CANNOT_COMPARE =
 const CANNOT_SORT =
 	/Недопустимое поле для упорядочивания|Field may not be ordered|Aranjarea în acest câmp este interzisă/;
 // "deadlock" and "lock request time out" are the words of the database behind a 1C server.
-const LOCKED = new RegExp(
+export const LOCKED = new RegExp(
 	[
 		'Конфликт блокировок|Не удалось заблокировать (?:запись|таблицу)|Ошибка блокировки объекта|ожидания предоставления блокировки',
 		'несоответствия версии',
