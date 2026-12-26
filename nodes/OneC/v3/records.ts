@@ -402,7 +402,7 @@ function checkCells(info: ObjectInfo, form: FormData): string[] {
 	return warnings;
 }
 
-const orZero = ({ automatic }: FormData) =>
+export const orZero = ({ automatic }: FormData) =>
 	`Write ${automatic ? '0' : '?? 0 at the end of the expression'} if it may be missing.`;
 
 /** Something that 1C requires is not in the input of Map Automatically, or stands there under another name. */
@@ -414,7 +414,7 @@ function notInInput({ label, name }: FieldInfo, place = ''): OneCError {
 }
 
 /** What Map Automatically does not use of the input. */
-function leftOut({ unused, twice }: FormData): string[] {
+export function leftOut({ unused, twice }: FormData): string[] {
 	return [
 		...(unused.length > 0
 			? [`Not used, because 1C has no such field here: ${firstOf(unused)}.`]

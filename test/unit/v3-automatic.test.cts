@@ -18,6 +18,7 @@ const CLIENTS = 'Catalog_Контрагенты';
 const ITEMS = 'Catalog_Номенклатура';
 const ORDERS = 'Document_ЗаказКлиента';
 const INVOICES = 'Document_Накладная';
+const RATES = 'InformationRegister_КурсыВалют';
 
 const renamed = (text: string) => text.replace(ORDERS, INVOICES);
 for (const [name, type] of [...MODEL.types]) {
@@ -244,4 +245,37 @@ test('what Get returns goes into another 1C as it is', T, async (t) => {
 			assert.deepEqual(copy._rows, set === ORDERS ? { Товары: 1 } : undefined);
 		}
 	}
+});
+
+test('Save Row never takes a missing price or rate for 0', T, async (t) => {
+	const mock = await start(t);
+	const save = (value: IDataObject): IDataObject => ({
+		...{ resource: 'register', operation: 'saveRow', register: RATES },
+		rowColumns: { mappingMode: 'defineBelow', value, matchingColumns: [], schema: [] },
+	});
+	const day = { Period: '={{ $json.date }}', Валюта: 'EUR' };
+	const rate = { ...day, Курс: '={{ $json.Value }}', Кратность: '={{ $json.Nominal ?? 1 }}' };
+	const message = 'Курс got nothing. Write ?? 0 at the end of the expression if it may be missing.';
+	for (const json of [{}, { Value: '' }, { Value: null }, { value: 19.5 }] as IDataObject[]) {
+		await assert.rejects(run(mock, save(rate), { date: '2026-12-25', ...json }), { message });
+	}
+	const auto = await automatic(mock, 'saveRow', RATES);
+	const row = { period: '2026-12-25', Валюта: 'EUR', Кратность: 1 };
+	await assert.rejects(run(mock, auto, { ...row, Курс: '' }), {
+		message: 'Курс got nothing. Write 0 if it may be missing.',
+	});
+	assert.equal(written(mock), 0);
+
+	const made = await run(mock, save(rate), { date: '2026-12-25', Value: 0 });
+	assert.deepEqual([made.Курс, made.Кратность, made._warnings], [0, 1, undefined]);
+	const zero = 'This row is new, and 1C now holds 0 in Кратность: no value was given.';
+	const alone = await run(mock, save({ ...day, Курс: 19.6 }), { date: '2026-12-26' });
+	assert.deepEqual(alone._warnings, [zero]);
+	const wrong = await run(mock, auto, { ...row, period: '2026-12-27', rate: 19.5 });
+	assert.deepEqual(wrong._warnings, [
+		zero.replace('Кратность', 'Курс'),
+		'Not used, because 1C has no such field here: rate.',
+	]);
+	const right = await run(mock, auto, { ...row, period: '2026-12-28', Курс: 19.7 });
+	assert.deepEqual([right.Курс, right._warnings], [19.7, undefined]);
 });
