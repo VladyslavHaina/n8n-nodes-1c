@@ -814,8 +814,8 @@ async function rowFields(
 	});
 }
 
-const HOW_TO_PUBLISH =
-	'Not in the list? Publish its register with System: Publish Objects, then open the node again.';
+const NOTHING =
+	'Then choose Refresh Setting List above, so that nothing more is asked about it. Is a register missing here? Publish it with System: Publish Objects, then refresh.';
 
 /** One entry for each place where 1C can keep the stock or the prices, and one to show none. */
 function planField(
@@ -825,7 +825,7 @@ function planField(
 	catalogs: Array<{ name: string; value: string }>,
 	items: string | undefined,
 ): ResourceMapperField {
-	const hidden = unpublished.length > 0 ? ` 1C also has ${unpublished.join(', ')}.` : '';
+	const hidden = unpublished.length > 0 ? ` Not published yet: ${unpublished.join(', ')}.` : '';
 	const none = { name: `Do Not Show ${displayName}`, value: 'none' };
 	// The answer still needs the catalog, so the entry that shows nothing holds it.
 	const nothing = catalogs
@@ -840,7 +840,7 @@ function planField(
 		required: true,
 		options: [
 			...plans.map((plan) => ({ name: plan.title, value: JSON.stringify(plan) })),
-			...entries.map((entry) => ({ ...entry, description: HOW_TO_PUBLISH + hidden })),
+			...entries.map((entry) => ({ ...entry, description: NOTHING + hidden })),
 		],
 		...(taken ? { defaultValue: JSON.stringify(taken) } : {}),
 	});
@@ -869,7 +869,7 @@ const getProductSettings: Mapping = async function () {
 		}
 		fields.push(planField('prices', 'Prices', found.prices, catalogs, items));
 		if (priced.some((plan) => plan.type)) {
-			const name = priceTypes.length > 0 ? 'Price Type' : 'Price Type (Publish Its Catalog First)';
+			const name = priceTypes.length > 0 ? 'Price Type' : 'Price Type (Not Published)';
 			fields.push(
 				field('priceType', name, {
 					type: 'options',
@@ -880,7 +880,7 @@ const getProductSettings: Mapping = async function () {
 			);
 		}
 		if (priced.some((plan) => !plan.currency)) {
-			const name = currency ? 'Currency' : 'Currency (1C Does Not Say It)';
+			const name = currency ? 'Currency' : 'Currency (Not in 1C)';
 			fields.push(
 				field('currency', name, {
 					type: 'string',
