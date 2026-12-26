@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import type { TestContext } from 'node:test';
 import { test } from 'node:test';
-import type { IDataObject, INodeProperties, INodeTypeDescription } from 'n8n-workflow';
+import type {
+	IDataObject,
+	INodeParameters,
+	INodeProperties,
+	INodeTypeDescription,
+} from 'n8n-workflow';
 import { NodeHelpers, nodeNameToToolName } from 'n8n-workflow';
 import { createExecuteContext } from '../helpers/fake-context.cjs';
 import { oneCV2, oneCV3 } from '../helpers/one-c.cjs';
@@ -362,4 +367,46 @@ test("the test button of n8n's editor finds each tool under the name n8n gives i
 		}
 	}
 	assert.equal(tools, 6);
+});
+
+test('n8n marks the field of a filter or a sort rule that is empty', () => {
+	const { properties } = oneCV3.description;
+	const issues = (parameters: IDataObject) => {
+		const node = {
+			id: '1',
+			name: '1C',
+			type: 'oneC',
+			typeVersion: 3,
+			position: [0, 0] as [number, number],
+			parameters: {},
+		};
+		const given = NodeHelpers.getNodeParameters(
+			properties,
+			parameters as INodeParameters,
+			true,
+			false,
+			node,
+			oneCV3.description,
+		);
+		const found = NodeHelpers.getNodeParametersIssues(
+			properties,
+			{ ...node, parameters: given ?? {} },
+			oneCV3.description,
+		);
+		return Object.keys(found?.parameters ?? {});
+	};
+	const field = (value: string) => ({ __rl: true, mode: 'list', value });
+	const filled = (name: string) => ({
+		filters: { conditions: [{ field: field(name), operator: 'empty' }] },
+		sort: { rules: [{ field: field(name), direction: 'asc' }] },
+	});
+	for (const place of [
+		record('getMany', '', { object: field(CLIENTS) }),
+		rows('', { register: field(STOCK) }),
+	]) {
+		assert.deepEqual(issues({ ...place, ...filled('Description') }), []);
+		assert.deepEqual(issues({ ...place, ...filled('={{ $json.name }}') }), []);
+		assert.deepEqual(issues(place), []);
+		assert.deepEqual(issues({ ...place, ...filled('') }), ['field']);
+	}
 });
