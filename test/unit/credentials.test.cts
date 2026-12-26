@@ -4,7 +4,7 @@ import type { ICredentialDataDecryptedObject, IHttpRequestOptions } from 'n8n-wo
 import { injectDomainRestrictionFields } from 'n8n-workflow';
 import { OneCODataApi } from '../../credentials/OneCODataApi.credentials';
 import { unframe } from '../../nodes/shared/connector';
-import { isPrivateHost, normalizeCredentials } from '../../nodes/shared/credentials';
+import { isPrivateCaller, isPrivateHost, normalizeCredentials } from '../../nodes/shared/credentials';
 import { pressTest, testRequest } from '../helpers/credential-test.cjs';
 import { EMPTY_BASE, startMockOData, TRADE_BASE } from '../mock/odata-server.cjs';
 
@@ -88,6 +88,32 @@ test('an address is private only when nothing public can answer to it', () => {
 	for (const ip of ['', '203.0.113.7', '::ffff:203.0.113.7', '2a02:2f00::1', '10.0.0.1, 8.8.8.8']) {
 		assert.equal(isPrivateHost(ip), false, ip);
 	}
+});
+
+test('a caller over http is private only without any trace of a proxy', () => {
+	const from = (headers: object, ip = '192.168.1.20') =>
+		isPrivateCaller(ip, { host: '192.168.1.10:5678', ...headers });
+	assert.equal(from({ 'user-agent': '1C+Enterprise/8.3', accept: '*/*' }), true);
+	for (const host of ['localhost:5678', 'n8n', '[fd12::1]:5678', 'n8n.lan']) {
+		assert.equal(from({ host }), true, host);
+	}
+	// A proxy that adds no header still passes on the public name.
+	for (const host of ['n8n.example.md', 'n8n.example.md:80', '203.0.113.7', '', 'a b', undefined]) {
+		assert.equal(from({ host }), false, String(host));
+	}
+	for (const name of [
+		'forwarded',
+		'x-forwarded-for',
+		'x-forwarded-proto',
+		'via',
+		'x-real-ip',
+		'cf-connecting-ip',
+		'true-client-ip',
+		'x-client-ip',
+	]) {
+		assert.equal(from({ [name]: '10.0.0.1' }), false, name);
+	}
+	assert.equal(from({}, '203.0.113.7'), false);
 });
 
 test('through the connector the whole request travels inside one POST to its address', async () => {

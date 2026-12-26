@@ -20,9 +20,22 @@ export function isPrivateHost(host: string): boolean {
 	);
 }
 
-/** Plain http is safe only straight from the own network: behind a proxy nobody can be sure who called. */
-export function isPrivateCaller(ip: string, headers: object): boolean {
-	return isPrivateHost(ip) && !Object.keys(headers).some((name) => /^(?:x-)?forwarded/.test(name));
+// What a proxy adds to a request.
+const OF_A_PROXY =
+	/^(?:(?:x-)?forwarded|via$|(?:x-real|x-client|true-client|cf-connecting)-ip$)/;
+
+/**
+ * Plain http is safe only straight from the own network: behind a proxy nobody can be sure who called. One that adds no
+ * header still leaves the public name of n8n in Host.
+ */
+export function isPrivateCaller(ip: string, headers: { host?: string }): boolean {
+	const address = `http://${headers.host ?? ''}`;
+	return (
+		isPrivateHost(ip) &&
+		URL.canParse(address) &&
+		isPrivateHost(new URL(address).hostname) &&
+		!Object.keys(headers).some((name) => OF_A_PROXY.test(name))
+	);
 }
 
 export function isTimeZone(name: string): boolean {

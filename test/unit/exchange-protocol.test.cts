@@ -124,8 +124,8 @@ test('transportCheck refuses plain http from outside and through a proxy', () =>
 	for (const ip of ['203.0.113.7', '127.0.0.1', '127.8.9.10', '::1', '::ffff:127.0.0.1']) {
 		const own = ip === '203.0.113.7' ? refused : undefined;
 		assert.equal(transportCheck('https', ip, {}), undefined, ip);
-		assert.deepEqual(transportCheck('http', ip, {}), own, ip);
-		assert.deepEqual(transportCheck('http', ip, { forwarded: 'for=10.0.0.1' }), refused, ip);
+		assert.deepEqual(transportCheck('http', ip, { host: 'n8n:5678' }), own, ip);
+		assert.deepEqual(transportCheck('http', ip, { host: 'n8n:5678', via: '1.1 p' }), refused, ip);
 	}
 });
 

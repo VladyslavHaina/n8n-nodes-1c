@@ -21,7 +21,7 @@ import { isPrivateCaller } from '../shared/credentials';
 
 // The parts of n8n's Express request and response that the trigger uses; node:http may not be imported in a verified node.
 interface ConnectorRequest extends AsyncIterable<Buffer> {
-	headers: { authorization?: string; 'content-type'?: string };
+	headers: { authorization?: string; host?: string };
 	ip?: string;
 	protocol?: string;
 }
