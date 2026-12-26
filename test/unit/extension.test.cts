@@ -9,7 +9,8 @@ import {
 	TIMEOUT_VIRTUAL_MS,
 	TOOL_MAX_OUTPUT_CHARS,
 } from '../../nodes/shared/constants';
-import { extensionRequest } from '../../nodes/shared/extension';
+import { batchVersion, extensionRequest } from '../../nodes/shared/extension';
+import { odataRequest } from '../../nodes/shared/odata/client';
 import { MESSAGES, OneCError } from '../../nodes/shared/odata/errors';
 import { uuidFromKey } from '../../nodes/shared/uuid';
 import { createActionContext } from '../helpers/action-context.cjs';
@@ -1640,6 +1641,42 @@ test('a read-only credential refuses each write before 1C hears of it', T, async
 		await run(mock, parameters, { access });
 	}
 	assert.equal(mock.log.length, 4);
+});
+
+test('no write leaves the node with a read-only credential, also past the gate', T, async (t) => {
+	const mock = await start(t, { version: '1.2.0' });
+	const { ctx } = createActionContext({ credentials: credentials(mock, 'read') });
+	const readOnly = { code: 'READ_ONLY' };
+	for (const action of ['batch', 'command', 'publish', 'file', 'one that is added later']) {
+		await assert.rejects(extensionRequest(ctx.client, 'POST', action, { body: {} }), readOnly);
+	}
+	const path = `${ORDERS}(guid'${IDS.orderDraft}')`;
+	for (const [method, one] of [
+		['PATCH', path],
+		['DELETE', path],
+		['POST', ORDERS],
+		['POST', `${path}/Post`],
+	] as const) {
+		const request = { method, path: encodeURI(one), body: {}, kind: 'data' as const };
+		await assert.rejects(odataRequest(ctx.client, request), readOnly);
+	}
+	assert.equal(mock.log.length + mock.odata.log.length, 0);
+});
+
+test('a wrong password does not count as a 1C without the extension', T, async (t) => {
+	const mock = await start(t, { version: '1.2.0', safeMode: false });
+	const { ctx } = createActionContext({ credentials: credentials(mock) });
+	const { client } = ctx;
+	mock.set({ failNext: { status: 401 } });
+	assert.equal(await batchVersion(client), undefined);
+	// Asked again at once, and then remembered.
+	assert.deepEqual([await batchVersion(client), await batchVersion(client)], ['1.2.0', '1.2.0']);
+	assert.equal(mock.log.length, 2);
+	// Nor does an address where n8n itself answers, as that of a connector whose workflow is not published.
+	const connector = { ...client, creds: { ...client.creds, connectorKey: 'k', cacheKey: 'c' } };
+	assert.equal(await batchVersion(connector), undefined);
+	const back = { ...client, creds: { ...client.creds, cacheKey: 'c' } };
+	assert.equal(await batchVersion(back), '1.2.0');
 });
 
 // ---- As the tool of an AI agent ----

@@ -30,6 +30,9 @@ const CODES: Record<string, OneCErrorCode> = {
 	unknown_action: 'NOT_SUPPORTED',
 };
 
+/** The actions that only read, although their data goes in the body. Every other POST is a write. */
+const READING_POSTS = new Set(['events', 'print', 'query', 'report']);
+
 interface ExtensionCall {
 	query?: Array<[string, string]>;
 	/** Sent as JSON, or as it is when it is a file. */
@@ -51,6 +54,9 @@ export async function extensionCall(
 	action: string,
 	call: ExtensionCall = {},
 ): Promise<ExtensionAnswer> {
+	if (method === 'POST' && !READING_POSTS.has(action) && ctx.creds.access !== 'readWrite') {
+		throw oneCError('READ_ONLY');
+	}
 	try {
 		// A report or a big query answers only when it is ready.
 		const timeout = TIMEOUT_VIRTUAL_MS;
@@ -114,6 +120,8 @@ const NOT_NOW = new Set<OneCErrorCode>([
 	'UNREACHABLE',
 	'CANCELLED',
 ]);
+// Nor does a wrong password or key, or a connector whose workflow is not published.
+const SAYS_NOTHING = new Set<OneCErrorCode>([...NOT_NOW, 'AUTH_FAILED', 'NOT_PUBLISHED']);
 
 function known(ctx: ClientContext): Installed | undefined {
 	const kept = installed.get(ctx.creds.cacheKey);
@@ -126,7 +134,7 @@ async function askInfo(ctx: ClientContext): Promise<Installed> {
 		return found;
 	};
 	const info = await extensionRequest(ctx, 'GET', 'info').catch((error: unknown) => {
-		if (error instanceof OneCError && !NOT_NOW.has(error.code)) remember({});
+		if (error instanceof OneCError && !SAYS_NOTHING.has(error.code)) remember({});
 		throw error;
 	});
 	return remember({ version: String(info.version), safeMode: info.safeMode !== false });
@@ -188,6 +196,7 @@ const JOB_MISSES = 5;
 export async function reportCall(
 	ctx: ClientContext,
 	body: Record<string, unknown>,
+	again = false,
 ): Promise<ExtensionAnswer> {
 	if (ctx.toolMode) return await extensionCall(ctx, 'POST', 'report', { body });
 	const until = Date.now() + JOB_LIMIT_MS;
@@ -219,6 +228,10 @@ export async function reportCall(
 		return answer;
 	};
 	return await wait().catch(async (error: unknown) => {
+		// 1C forgets a finished report after half a minute, and every job when it is restarted.
+		if (error instanceof OneCError && error.code === 'NOT_FOUND' && !again) {
+			return await reportCall(ctx, body, true);
+		}
 		if (error instanceof OneCError && NOT_NOW.has(error.code)) {
 			// The signal of a cancelled run would stop this call too.
 			const fn = Object.create(ctx.fn, {

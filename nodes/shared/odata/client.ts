@@ -288,6 +288,7 @@ export async function odataRequest(ctx: ClientContext, req: ODataRequest): Promi
 	if (ACTION_SEGMENTS.has(name) && req.method !== 'POST') {
 		throw oneCError('INTERNAL', { message: 'A 1C action can only be called with POST.' });
 	}
+	if (req.method !== 'GET' && ctx.creds.access !== 'readWrite') throw oneCError('READ_ONLY');
 
 	const metadata = req.kind === 'metadata';
 	const query: Array<[string, string]> = [...(req.query ?? [])];

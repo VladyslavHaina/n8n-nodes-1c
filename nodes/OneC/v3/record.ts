@@ -55,7 +55,7 @@ const STATES: INodePropertyOptions[] = [
 	},
 ];
 
-const mapper = (operation: string, mode: 'add' | 'update' | 'upsert'): INodeProperties => ({
+const mapper = (operation: string): INodeProperties => ({
 	displayName: 'Fields',
 	name: 'columns',
 	type: 'resourceMapper',
@@ -66,9 +66,10 @@ const mapper = (operation: string, mode: 'add' | 'update' | 'upsert'): INodeProp
 		loadOptionsDependsOn: operation === 'create' ? [...OF_OBJECT, 'startFrom'] : OF_OBJECT,
 		resourceMapper: {
 			resourceMapperMethod: 'getRecordColumns',
-			mode,
+			// In mode update n8n offers no button to add a field.
+			mode: operation === 'createOrUpdate' ? 'upsert' : 'add',
 			fieldWords: { singular: 'field', plural: 'fields' },
-			addAllFields: mode !== 'update',
+			addAllFields: operation !== 'update',
 			multiKeyMatch: true,
 			matchingFieldsLabels: {
 				title: 'Fields to Match On',
@@ -224,9 +225,9 @@ export const recordProperties: INodeProperties[] = [
 			'The number this record has where it comes from, with the name of that place before it. A second run with the same ID returns the first record, so nothing is created twice.',
 		displayOptions: show(['create'], { startFrom: ['empty', 'copy'] }),
 	},
-	mapper('create', 'add'),
-	mapper('createOrUpdate', 'upsert'),
-	mapper('update', 'update'),
+	mapper('create'),
+	mapper('createOrUpdate'),
+	mapper('update'),
 	POST,
 	{
 		displayName: 'Records',

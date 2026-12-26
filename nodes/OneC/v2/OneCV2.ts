@@ -33,6 +33,29 @@ import { runItems } from '../execute';
 import { getRecordColumns, loadOptions } from '../loadOptions';
 
 const GATE: Gate = {
+	reads: new Set([
+		'record.get',
+		'record.getMany',
+		'record.search',
+		'register.getRecords',
+		'register.sliceLast',
+		'register.sliceFirst',
+		'register.balance',
+		'register.turnovers',
+		'register.balanceAndTurnovers',
+		'product.checkAvailability',
+		'query.run',
+		'report.getMany',
+		'report.describe',
+		'report.run',
+		'printForm.getMany',
+		'printForm.print',
+		'file.getMany',
+		'file.download',
+		'metadata.checkConnection',
+		'metadata.listEntitySets',
+		'metadata.describeEntitySet',
+	]),
 	writes: new Set([
 		'record.create',
 		'record.update',

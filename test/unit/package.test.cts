@@ -221,6 +221,56 @@ test('every operation of version 3 is known as a read or a write, and only a wri
 	assert.deepEqual(gated, [...WRITES_V3].sort());
 });
 
+test('an operation that a version does not offer never writes, whatever a workflow names it', async () => {
+	// All the writes that the actions know, some of them only for another version.
+	const record = ['create', 'createOrUpdate', 'update', 'setDeletionMark', 'post', 'unpost'];
+	const names = [
+		...[...record, 'changeState', 'start', 'complete', 'saveTogether'].map((one) => `record.${one}`),
+		'register.saveRow',
+		'register.deleteRow',
+		'file.upload',
+	];
+	for (const typeVersion of [1, 2, 3]) {
+		for (const key of names) {
+			const [resource, operation] = key.split('.');
+			const fn = createExecuteContext({
+				typeVersion,
+				continueOnFail: true,
+				parameters: {
+					resource,
+					operation,
+					entitySet: 'Task_Задача',
+					object: 'Task_Задача',
+					register: 'InformationRegister_КурсыВалют',
+					key: '8d04ce3c-1c4a-11e6-80c4-00155d0a0b00',
+				},
+				credentials: {
+					oneCODataApi: { baseUrl: 'http://127.0.0.1:9/trade', username: 'n8n', access: 'read' },
+				},
+			});
+			const node = typeVersion === 3 ? oneCV3 : oneCV2;
+			const [[{ json }]] = await node.execute.call(fn);
+			const label = `${typeVersion} ${key}: ${String(json.error)}`;
+			assert.ok([MESSAGES.READ_ONLY, 'Unknown operation.'].includes(String(json.error)), label);
+			assert.equal(fn.requests.length, 0, label);
+		}
+	}
+});
+
+test('the Fields form of Update opens empty and offers to add each field', () => {
+	const form = (operation: string) => {
+		const [found] = propertiesV3.filter(
+			(one) => one.name === 'columns' && shownFor(one, 'record', operation),
+		);
+		const { mode, addAllFields } = found.typeOptions?.resourceMapper ?? {};
+		return [mode, addAllFields];
+	};
+	// n8n 3.7 shows no Add Field in mode update.
+	assert.deepEqual(form('update'), ['add', false]);
+	assert.deepEqual(form('create'), ['add', true]);
+	assert.deepEqual(form('createOrUpdate'), ['upsert', true]);
+});
+
 /** What n8n shows of version 3 when it is a tool: the fields and, in a list, the choices. */
 function shownInTool(values: INodeParameters, list = propertiesV3): INodeProperties[] {
 	const description = { ...oneCV3.description, name: 'oneCTool' };

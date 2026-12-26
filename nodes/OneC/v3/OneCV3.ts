@@ -6,13 +6,12 @@ import type {
 	INodeTypeDescription,
 } from 'n8n-workflow';
 import { NodeConnectionTypes } from 'n8n-workflow';
-import { oneCError } from '../../shared/odata/errors';
 import { assertToolForm } from '../../shared/toolMode';
 import type { Gate } from '../execute';
 import { runItems } from '../execute';
 import { NOT_A_TOOL } from './common';
 import { listSearch, loadOptions, resourceMapping } from './lists';
-import { OPERATIONS, WRITES } from './operations';
+import { OPERATIONS, READS, WRITES } from './operations';
 import {
 	fileProperties,
 	productProperties,
@@ -22,7 +21,7 @@ import {
 } from './other';
 import { recordProperties } from './record';
 
-const GATE: Gate = { writes: WRITES, assertTool: assertToolForm };
+const GATE: Gate = { reads: READS, writes: WRITES, assertTool: assertToolForm };
 
 /** Version 3: a form for people who do not know 1C. It runs the actions of versions 1 and 2. */
 export class OneCV3 implements INodeType {
@@ -94,10 +93,10 @@ export class OneCV3 implements INodeType {
 	methods = { loadOptions, listSearch, resourceMapping };
 
 	async execute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
-		return await runItems(this, GATE, async (ctx, resource, operation) => {
-			const run = OPERATIONS[`${resource}.${operation}`];
-			if (run === undefined) throw oneCError('INVALID_INPUT', { message: 'Unknown operation.' });
-			return await run(ctx);
-		});
+		return await runItems(
+			this,
+			GATE,
+			async (ctx, resource, operation) => await OPERATIONS[`${resource}.${operation}`](ctx),
+		);
 	}
 }

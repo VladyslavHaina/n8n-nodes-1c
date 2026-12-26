@@ -1,5 +1,5 @@
 import type { IExecuteFunctions, INode, INodeExecutionData } from 'n8n-workflow';
-import { oneCError, toNodeError, toToolResult } from '../shared/odata/errors';
+import { invalid, oneCError, toNodeError, toToolResult } from '../shared/odata/errors';
 import { getModel, withFreshNames } from '../shared/odata/metadata';
 import { capToolOutput, isToolMode } from '../shared/toolMode';
 import type { ActionContext, ClientContext } from '../shared/types';
@@ -7,6 +7,7 @@ import { readCredentials } from './loadOptions';
 
 /** What a version of the node allows. An operation is named `${resource}.${operation}`. */
 export interface Gate {
+	reads: ReadonlySet<string>;
 	/** Operations that may change data in 1C; they need Access = Read and write (I4). */
 	writes: ReadonlySet<string>;
 	/** Refuses what an AI agent may not use or fill in. */
@@ -41,6 +42,8 @@ export async function runItems(
 			roots.set(creds.cacheKey, root);
 			const key = `${resource}.${operation}`;
 			if (toolMode) gate.assertTool(fn.getNode(), key);
+			// The actions know operations of other versions too, which this gate does not.
+			if (!gate.reads.has(key) && !gate.writes.has(key)) throw invalid('Unknown operation.');
 			if (gate.writes.has(key) && creds.access !== 'readWrite') throw oneCError('READ_ONLY');
 			const client: ClientContext = { fn: root, creds, toolMode };
 			const ctx: ActionContext = {
