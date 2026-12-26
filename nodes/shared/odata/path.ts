@@ -180,8 +180,6 @@ async function resolveRow(
 	const { operator: chosen, value } = row;
 	const compares = chosen === 'eq' || chosen === 'ne';
 	const missing = compares && [undefined, null, '', EMPTY_GUID].includes(value as string);
-	// A model that leaves a value out would get the records that have none.
-	if (missing && ctx.toolMode) throw invalid(`${name}: a value is required.`);
 	const operator = { empty: 'eq', notEmpty: 'ne' }[String(chosen)] ?? chosen;
 	const resolved: FilterRow = {
 		field: name,

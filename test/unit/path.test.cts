@@ -259,43 +259,37 @@ test('what OData cannot test is left to the query, or refused for a register', T
 	assert.ok(await plain.filter([`ExtDimension1.${ITEMS}.Description`, 'eq', 'x']));
 });
 
-test(
-	'an AI agent gets records by name, but no names, no objects and no missing values',
-	T,
-	async (t) => {
-		const { filter } = await setup(t, { toolMode: true });
-		assert.equal(
-			await filter(['Контрагент', 'eq', 'Alfa-Trade SRL']),
-			`(Контрагент_Key eq guid'${IDS.alfaTrade}')`,
-		);
-		const cases: Array<[Filter, string, RegExp]> = [
-			[
-				['Контрагент', 'eq', 'Alfa'],
-				'INVALID_INPUT',
-				/^Контрагент: 1C has no record in Catalog_Контрагенты for this value\.$/,
-			],
-			[['Контрагент', 'eq', { Code: '1' }], 'TOOL_REFUSED', /not an object/],
-			[['Контрагент', 'eq', '{"Code":"1"}'], 'TOOL_REFUSED', /not an object/],
-			[['Контрагент', 'eq', ''], 'INVALID_INPUT', /^Контрагент: a value is required\.$/],
-			[['Number', 'eq', undefined], 'INVALID_INPUT', /^Number: a value is required\.$/],
-		];
-		for (const [row, code, message] of cases) {
-			await assert.rejects(filter(row), fails(code, message));
-		}
-		// Is Empty is chosen in the node, so it is no value that the model left out.
-		assert.match(String(await filter(['Склад', 'empty'])), /^\(Склад_Key eq guid'0{8}-/);
-		const stock = await setup(t, { toolMode: true, set: STOCK, table: 'Balance' });
-		assert.equal(
-			await stock.filter(['Номенклатура.Артикул', 'notEmpty']),
-			"(like(Номенклатура/Артикул, '%[^ ]%'))",
-		);
-		assert.equal(
-			await stock.filter(['Номенклатура.Артикул', 'eq', 'A-1', true]),
-			"(Номенклатура/Артикул eq 'A-1')",
-		);
-		await assert.rejects(
-			stock.filter(['Номенклатура.Артикул', 'eq', 'A-1']),
-			fails('TOOL_REFUSED', /text values in a virtual-table condition/),
-		);
-	},
-);
+test('an AI agent gets records by name, but no names and no objects', T, async (t) => {
+	const { filter } = await setup(t, { toolMode: true });
+	assert.equal(
+		await filter(['Контрагент', 'eq', 'Alfa-Trade SRL']),
+		`(Контрагент_Key eq guid'${IDS.alfaTrade}')`,
+	);
+	const cases: Array<[Filter, string, RegExp]> = [
+		[
+			['Контрагент', 'eq', 'Alfa'],
+			'INVALID_INPUT',
+			/^Контрагент: 1C has no record in Catalog_Контрагенты for this value\.$/,
+		],
+		[['Контрагент', 'eq', { Code: '1' }], 'TOOL_REFUSED', /not an object/],
+		[['Контрагент', 'eq', '{"Code":"1"}'], 'TOOL_REFUSED', /not an object/],
+	];
+	for (const [row, code, message] of cases) {
+		await assert.rejects(filter(row), fails(code, message));
+	}
+	// Is Empty is chosen in the node, so it is no value that the model left out.
+	assert.match(String(await filter(['Склад', 'empty'])), /^\(Склад_Key eq guid'0{8}-/);
+	const stock = await setup(t, { toolMode: true, set: STOCK, table: 'Balance' });
+	assert.equal(
+		await stock.filter(['Номенклатура.Артикул', 'notEmpty']),
+		"(like(Номенклатура/Артикул, '%[^ ]%'))",
+	);
+	assert.equal(
+		await stock.filter(['Номенклатура.Артикул', 'eq', 'A-1', true]),
+		"(Номенклатура/Артикул eq 'A-1')",
+	);
+	await assert.rejects(
+		stock.filter(['Номенклатура.Артикул', 'eq', 'A-1']),
+		fails('TOOL_REFUSED', /text values in a virtual-table condition/),
+	);
+});

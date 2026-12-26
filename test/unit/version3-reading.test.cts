@@ -129,12 +129,17 @@ test('a filter whose value is empty stops, and names Is Empty', T, async (t) => 
 	] as Array<[string, string, unknown]>) {
 		await run(mock, record('getMany', ORDERS, filters(row)));
 	}
-	const agent = record('getMany', ORDERS, {
-		...filters(['Date', 'ge', '']),
-		options: { fields: ['Number'] },
-	});
-	const [answer] = await run(mock, agent, { tool: true });
-	assert.equal(answer.message, 'Date: a value is required.');
+	for (const [name, operator] of [
+		['Date', 'ge'],
+		['Контрагент', 'eq'],
+	]) {
+		const agent = record('getMany', ORDERS, {
+			...filters([name, operator, '']),
+			options: { fields: ['Number'] },
+		});
+		const [answer] = await run(mock, agent, { tool: true });
+		assert.equal(answer.message, `${name}: a value is required.`);
+	}
 });
 
 test('a day in the filters of a report is the whole day', T, async (t) => {
