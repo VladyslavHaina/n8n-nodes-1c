@@ -257,15 +257,24 @@
 		Результат.Статус = 501;
 		Результат.Код = "not_supported_here";
 		Результат.Текст = БезопасныйРежимВключен();
-	ИначеЕсли ЕстьСлова(Полностью, "конфликт блокировок,не удалось заблокировать,уже заблокирован,несоответствия версии,неуникальным значением ссылки,"
-		+ "lock conflict,already locked,lock record,lock the record,lock table,lock the table,version mismatch,nonunique reference,"
-		+ "conflictul blocărilor,conflict de blocare,blocat deja,blocarea înregistrării,blocarea tabelului,necompatibilitatea versiunii,non-unică a referinței,"
-		+ "deadlock,взаимоблокировка,lock request time out") Тогда
+	ИначеЕсли ЕстьСлова(Полностью, ФразыБлокировок()) Тогда
 		Результат.Статус = 409;
 		Результат.Код = "busy";
 		Результат.Текст = "Another user or job is using this data in 1C right now. Nothing was changed. Try again.";
 	КонецЕсли;
 	Возврат Результат;
+КонецФункции
+
+// Фразы платформы целиком: "клиент уже заблокирован" говорит и код конфигурации, когда отказывает по делу.
+Функция ФразыБлокировок()
+	Возврат "конфликт блокировок при выполнении транзакции,неустранимый конфликт блокировок,время ожидания предоставления блокировки,"
+		+ "ошибка блокировки объекта,не удалось заблокировать запись. действие,не удалось заблокировать таблицу,"
+		+ "несоответствия версии или отсутствия записи,записи с неуникальным значением ссылки,"
+		+ "lock conflict during the transaction,unresolved lock conflict,time for lock access,object lock error,cannot lock the record. the operation,"
+		+ "could not lock record. action,couldn't lock table,version mismatch or lack of,record version mismatch,with a nonunique reference value,"
+		+ "conflictul blocărilor la executarea,conflict de blocare fatal,al prezentării blocării,eroare de blocare obiect,"
+		+ "eșec la blocarea înregistrării. acțiunea,blocarea tabelului nu avut loc,necompatibilitatea versiunii sau,cu valoarea non-unică a referinței,"
+		+ "deadlock,взаимоблокировка,lock request time out";
 КонецФункции
 
 // Категория ошибки не зависит от языка сервера 1С, но относит к нарушению прав не все такие отказы: остальные - по словам.
