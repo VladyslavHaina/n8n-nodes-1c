@@ -2,6 +2,7 @@ import type { IDataObject } from 'n8n-workflow';
 import { version as NODE_VERSION } from '../../../package.json';
 import { extensionRequest } from '../../shared/extension';
 import { isRow, NOTHING_PUBLISHED, OneCError, oneCError } from '../../shared/odata/errors';
+import { isForm } from '../../shared/odata/links';
 import { nowLocal } from '../../shared/odata/literals';
 import {
 	compositeFields,
@@ -24,6 +25,8 @@ function fieldList(fields: EdmProperty[]) {
 /** The version of the 1C extension that this node was built with. */
 const EXTENSION_VERSION = '1.2.0';
 const CLOCK_TOLERANCE_MS = 5 * 60_000;
+const NO_CLOCK =
+	'The time zone could not be checked: make one test document and look at its time in 1C.';
 const CAPABILITY_NAMES: Record<string, string> = {
 	batch: 'Save Several Together',
 	commands: 'Commands',
@@ -63,7 +66,8 @@ async function checkConnection(ctx: ActionContext): Promise<IDataObject> {
 	let extension: Record<string, unknown>;
 	if (info instanceof OneCError) {
 		const reason = reasonOf(info);
-		problems.push(`Queries, reports, print forms, files and events do not work. ${reason}`);
+		const what = 'Queries, reports, print forms, files and events do not work.';
+		problems.push(`${what}${isForm(ctx) ? ` ${NO_CLOCK}` : ''} ${reason}`);
 		// Only a missing answer means that it is not there; without the role, for example, it is.
 		extension = { ...(info.code === 'CONFIGURATION' ? { installed: false } : {}), reason };
 	} else {
