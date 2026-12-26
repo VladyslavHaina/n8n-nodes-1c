@@ -96,7 +96,11 @@ test('an address is private only when nothing public can answer to it', () => {
 
 test('a caller over http is private only without any trace of a proxy', () => {
 	const from = (headers: object, ip = '192.168.1.20') =>
-		isPrivateCaller(ip, { host: '192.168.1.10:5678', ...headers });
+		isPrivateCaller(
+			ip,
+			{ host: '192.168.1.10:5678', ...headers },
+			'http://localhost:5678/webhook/x',
+		);
 	assert.equal(from({ 'user-agent': '1C+Enterprise/8.3', accept: '*/*' }), true);
 	for (const host of ['localhost:5678', 'n8n', '[fd12::1]:5678', 'n8n.lan']) {
 		assert.equal(from({ host }), true, host);
@@ -118,6 +122,19 @@ test('a caller over http is private only without any trace of a proxy', () => {
 		assert.equal(from({ [name]: '10.0.0.1' }), false, name);
 	}
 	assert.equal(from({}, '203.0.113.7'), false);
+	// nginx by default adds no header and puts its own target into Host: only the address of n8n tells.
+	const behind = (webhookUrl?: string) =>
+		isPrivateCaller('172.18.0.2', { host: 'n8n:5678' }, webhookUrl);
+	for (const url of [undefined, 'http://192.168.1.10:5678/webhook/x', 'http://n8n.lan/webhook/x']) {
+		assert.equal(behind(url), true, url);
+	}
+	for (const url of [
+		'https://n8n.example.md/webhook/x',
+		'http://n8n.example.md/webhook/x',
+		'https://192.168.1.10/webhook/x',
+	]) {
+		assert.equal(behind(url), false, url);
+	}
 });
 
 test('through the connector the whole request travels inside one POST to its address', async () => {

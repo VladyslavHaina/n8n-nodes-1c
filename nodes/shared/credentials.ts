@@ -23,19 +23,31 @@ export function isPrivateHost(host: string): boolean {
 // What a proxy adds to a request.
 const OF_A_PROXY = /^(?:(?:x-)?forwarded|via$|(?:x-real|x-client|true-client|cf-connecting)-ip$)/;
 
+const isPrivateHttp = (address: string) =>
+	URL.canParse(address) &&
+	new URL(address).protocol === 'http:' &&
+	isPrivateHost(new URL(address).hostname);
+
 /**
- * Plain http is safe only straight from the own network: behind a proxy nobody can be sure who called. One that adds no
- * header still leaves the public name of n8n in Host.
+ * Plain http is safe only straight from the own network: behind a proxy nobody can be sure who called. nginx by default
+ * adds no header and puts its own target into Host, so the address that n8n gives its webhooks must be private too.
  */
-export function isPrivateCaller(ip: string, headers: { host?: string }): boolean {
-	const address = `http://${headers.host ?? ''}`;
+export function isPrivateCaller(
+	ip: string,
+	headers: { host?: string },
+	webhookUrl: string | undefined,
+): boolean {
 	return (
 		isPrivateHost(ip) &&
-		URL.canParse(address) &&
-		isPrivateHost(new URL(address).hostname) &&
+		isPrivateHttp(`http://${headers.host ?? ''}`) &&
+		(webhookUrl === undefined || isPrivateHttp(webhookUrl)) &&
 		!Object.keys(headers).some((name) => OF_A_PROXY.test(name))
 	);
 }
+
+/** The address to use in place of plain http, when n8n knows it. */
+export const httpsAddress = (webhookUrl = '') =>
+	webhookUrl.startsWith('https:') ? webhookUrl : '';
 
 function isTimeZone(name: string): boolean {
 	try {

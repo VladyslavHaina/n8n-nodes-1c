@@ -182,6 +182,10 @@ const JOB_PAUSES_MS = [2000, 3000, 5000];
 const JOB_LIMIT_MS = 60 * 60_000;
 /** How many questions about a job may get no answer one after another. */
 const JOB_MISSES = 5;
+/** Each try to stop a job may reach another process of the web server. */
+const STOP_TRIES = 10;
+
+const isGone = (error: unknown) => error instanceof OneCError && error.code === 'NOT_FOUND';
 
 /**
  * Runs a report as a job of 1C and asks for its result, up to one hour; a cancelled run cancels the job. In tool mode one
@@ -190,9 +194,9 @@ const JOB_MISSES = 5;
 export async function reportCall(
 	ctx: ClientContext,
 	body: Record<string, unknown>,
-	again = false,
 ): Promise<ExtensionAnswer> {
-	if (ctx.toolMode) return await extensionCall(ctx, 'POST', 'report', { body });
+	const direct = async () => await extensionCall(ctx, 'POST', 'report', { body });
+	if (ctx.toolMode) return await direct();
 	const until = Date.now() + JOB_LIMIT_MS;
 	let answer = await extensionCall(ctx, 'POST', 'report', { body, query: [['wait', '1']] });
 	if (answer.status !== 202) return answer;
@@ -220,19 +224,24 @@ export async function reportCall(
 		}
 		return answer;
 	};
+	const stop = async () => {
+		// The signal of a cancelled run would stop this call too.
+		const fn = Object.create(ctx.fn, {
+			getExecutionCancelSignal: { value: () => undefined },
+		}) as ClientContext['fn'];
+		const cancel: ExtensionCall = { query: [...query, ['cancel', '1']] };
+		for (let tries = 0, gone = true; gone && tries < STOP_TRIES; tries++) {
+			gone = await extensionCall({ ...ctx, fn }, 'GET', 'result', cancel).then(() => false, isGone);
+		}
+	};
 	return await wait().catch(async (error: unknown) => {
-		// 1C forgets a finished report after half a minute, and every job when it is restarted.
-		if (error instanceof OneCError && error.code === 'NOT_FOUND' && !again) {
-			return await reportCall(ctx, body, true);
+		// In a file base only the web server process that started the job knows it, and 1C forgets every job when it is
+		// restarted. A second job would be lost in the same way.
+		if (isGone(error)) {
+			await stop();
+			return await direct();
 		}
-		if (error instanceof OneCError && NOT_NOW.has(error.code)) {
-			// The signal of a cancelled run would stop this call too.
-			const fn = Object.create(ctx.fn, {
-				getExecutionCancelSignal: { value: () => undefined },
-			}) as ClientContext['fn'];
-			const stop: ExtensionCall = { query: [...query, ['cancel', '1']] };
-			await extensionCall({ ...ctx, fn }, 'GET', 'result', stop).catch(() => undefined);
-		}
+		if (error instanceof OneCError && NOT_NOW.has(error.code)) await stop();
 		throw error;
 	});
 }

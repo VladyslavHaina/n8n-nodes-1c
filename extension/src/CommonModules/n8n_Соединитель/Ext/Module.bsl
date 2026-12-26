@@ -163,7 +163,9 @@
 	КонецЦикла;
 	Код = Результат.КодСостояния;
 	Если Код = 403 И Результат.Заголовки.Получить("x-1c-connector") = "https" Тогда
-		ВызватьИсключение НСтр("ru = 'n8n принимает адрес с http:// только внутри локальной сети и без прокси. Укажите адрес с https://.'; en = 'n8n accepts an http:// address only inside the local network and without a proxy. Use its https:// address.'; ro = 'n8n acceptă o adresă http:// numai în rețeaua locală și fără proxy. Folosiți adresa cu https://.'");
+		// Свой адрес с https:// n8n называет, если знает его.
+		ВызватьИсключение СтрШаблон(НСтр("ru = 'n8n принимает адрес с http:// только внутри локальной сети и без прокси. Укажите адрес с https://. %1'; en = 'n8n accepts an http:// address only inside the local network and without a proxy. Use its https:// address. %1'; ro = 'n8n acceptă o adresă http:// numai în rețeaua locală și fără proxy. Folosiți adresa cu https://. %1'"),
+			Распаковать(Результат.ПолучитьТелоКакДвоичныеДанные()).message);
 	ИначеЕсли Код = 403 Тогда
 		ВызватьИсключение НСтр("ru = 'n8n не принял ключ. Вставьте в узел 1C Connector ключ, созданный здесь.'; en = 'n8n did not accept the key. Paste the key created here into the 1C Connector node.'; ro = 'n8n nu a acceptat cheia. Introduceți în nodul 1C Connector cheia creată aici.'");
 	ИначеЕсли Код = 404 Тогда

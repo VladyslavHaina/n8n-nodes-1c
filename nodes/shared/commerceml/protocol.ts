@@ -15,7 +15,7 @@ import {
 	SESSION_IDLE_MS,
 	SUPPORTED_VERSIONS,
 } from '../constants';
-import { isPrivateCaller } from '../credentials';
+import { httpsAddress, isPrivateCaller } from '../credentials';
 import type { ExchangeConfig, ExchangeRequest, ExchangeResponse, ExchangeResult } from '../types';
 
 export type { ExchangeRequest, ExchangeResponse, ExchangeResult } from '../types';
@@ -80,11 +80,13 @@ export function transportCheck(
 	scheme: string,
 	ip: string,
 	headers: object,
+	webhookUrl?: string,
 ): ExchangeResponse | undefined {
-	if (scheme !== 'https' && !isPrivateCaller(ip, headers)) {
+	if (scheme !== 'https' && !isPrivateCaller(ip, headers, webhookUrl)) {
+		const address = httpsAddress(webhookUrl);
 		return text(
 			403,
-			'failure\nHTTPS is required (behind a TLS proxy, send X-Forwarded-Proto and set N8N_PROXY_HOPS)',
+			`failure\nHTTPS is required${address && `: use ${address}`} (behind a TLS proxy, send X-Forwarded-Proto and set N8N_PROXY_HOPS)`,
 		);
 	}
 	if (!isIpAddress(ip)) {

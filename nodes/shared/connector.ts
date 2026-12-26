@@ -144,6 +144,7 @@ export async function throughConnector(
 		id: randomUUID(),
 		timeout: Math.ceil((options.timeout ?? 60_000) / 1000),
 		maxBytes: options.maxResponseBodyBytes,
+		size: body.length,
 	};
 	const ask = async (more: Head, part?: Buffer) =>
 		await request({
@@ -168,7 +169,14 @@ function connectorCode(answer: unknown): unknown {
 
 /** n8n waits for it no more, so 1C must not run it either. */
 const isOver = ({ expires }: Call) => expires <= Date.now();
-const isPart = (head: Head) => Number(head.part ?? 1) < Number(head.parts ?? 1);
+const partOf = (head: Head) => Number(head.part ?? 1);
+const isPart = (head: Head) => partOf(head) < Number(head.parts ?? 1);
+const sizeOf = (parts: Buffer[]) => parts.reduce((sum, part) => sum + part.length, 0);
+
+/** Whether nothing got lost on the way of a body in parts, for example when another process took one of them. */
+const isWhole = (parts: Buffer[], head: Head) =>
+	parts.length === Number(head.parts ?? 1) &&
+	(head.size === undefined || sizeOf(parts) === head.size);
 
 async function hold(waiter: { wake?: () => void }, ms: number, gone: AbortSignal): Promise<void> {
 	const woken = new AbortController();
@@ -186,6 +194,8 @@ export class Connector {
 	private readonly polls: Poll[] = [];
 	private bytes = 0;
 	private seen = 0;
+	/** Until then 1C may be at work on a request that n8n gave up. */
+	private busyUntil = 0;
 	private base = '';
 
 	/** The 1C node asks: hands over a request, or asks again (`again`) for the answer to it. */
@@ -193,7 +203,7 @@ export class Connector {
 		const id = String(head.id ?? '');
 		let call = this.calls.get(id);
 		if (!call) {
-			if (!id || head.again) return problem(503, 'lost');
+			if (!id || head.again || partOf(head) > 1) return problem(503, 'lost');
 			call = this.add(id, head);
 			if (!call) return problem(503, 'full');
 		}
@@ -204,6 +214,10 @@ export class Connector {
 			}
 			this.keep(call.parts, head, body);
 			if (isPart(head)) return problem(202, 'part');
+			if (!isWhole(call.parts, head)) {
+				this.drop(id);
+				return problem(503, 'lost');
+			}
 		}
 		if (!call.takenBy && !this.queue.includes(call)) this.give(call);
 		const left = call.expires - Date.now();
@@ -215,9 +229,8 @@ export class Connector {
 			this.drop(id);
 			return call.answer;
 		}
-		const expired = isOver(call);
-		if (!expired && call.takenBy) return problem(202, 'wait');
-		if (!expired && this.online() && !gone.aborted) return problem(202, 'wait');
+		const over = isOver(call) || gone.aborted;
+		if (!over && (call.takenBy || this.online())) return problem(202, 'wait');
 		this.drop(id);
 		if (call.takenBy) return problem(503, 'unanswered');
 		if (this.online()) return problem(503, 'busy');
@@ -233,6 +246,7 @@ export class Connector {
 		if (!head.poll) return this.checked();
 		this.base = base;
 		this.seen = Date.now();
+		this.busyUntil = 0;
 		this.sweep();
 		this.accept(head, body);
 		const wait = Math.min(Number(head.wait) * 1000 || 0, HOLD_MS);
@@ -278,6 +292,7 @@ export class Connector {
 		return (
 			this.polls.length > 0 ||
 			Date.now() - this.seen < SEEN_MS ||
+			Date.now() < this.busyUntil ||
 			[...this.calls.values()].some((call) => call.takenBy && !call.answer && !isOver(call))
 		);
 	}
@@ -313,7 +328,7 @@ export class Connector {
 
 	private keep(parts: Buffer[], head: Head, part: Buffer): void {
 		// A part that comes again after a broken connection is already here.
-		if (Number(head.part ?? 1) !== parts.length + 1) return;
+		if (partOf(head) !== parts.length + 1) return;
 		parts.push(part);
 		this.bytes += part.length;
 	}
@@ -323,6 +338,7 @@ export class Connector {
 		if (!call) return;
 		this.calls.delete(id);
 		this.unqueue(call);
+		if (call.takenBy && !call.answer) this.busyUntil = Math.max(this.busyUntil, call.expires);
 		for (const part of [...call.parts, ...call.answerParts]) this.bytes -= part.length;
 	}
 
@@ -349,8 +365,7 @@ export class Connector {
 		const call = this.calls.get(String(head.id ?? ''));
 		if (!call?.takenBy || call.answer) return;
 		this.keep(call.answerParts, head, body);
-		const size = call.answerParts.reduce((sum, part) => sum + part.length, 0);
-		if (size > call.maxBytes || this.bytes > MAX_BYTES) {
+		if (sizeOf(call.answerParts) > call.maxBytes || this.bytes > MAX_BYTES) {
 			call.answer = problem(503, 'too-large');
 		} else if (head.error !== undefined) {
 			// With one of these words 1C refused before anything ran; without it nobody knows how far it came.
@@ -358,6 +373,8 @@ export class Connector {
 			call.answer = problem(503, code, String(head.error).slice(0, 300));
 		} else if (isPart(head)) {
 			return;
+		} else if (!isWhole(call.answerParts, head)) {
+			call.answer = problem(503, 'lost');
 		} else {
 			const status = Number(head.status);
 			call.answer = {

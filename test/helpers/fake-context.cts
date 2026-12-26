@@ -115,6 +115,8 @@ export interface WebhookContextOptions extends CommonContextOptions {
 	nodeType?: 'oneCExchangeTrigger' | 'oneCConnectorTrigger';
 	/** Default 'webhook'; 'manual' is the editor's test address. */
 	mode?: 'webhook' | 'manual';
+	/** The address that n8n gives the webhook of the node. */
+	webhookUrl?: string;
 }
 
 export type FakeExecuteContext = IExecuteFunctions & FakeRecords;
@@ -591,6 +593,7 @@ export function createWebhookContext(opts: WebhookContextOptions = {}): FakeWebh
 		getMode: () => opts.mode ?? 'webhook',
 		getRequestObject: () => opts.req,
 		getResponseObject: () => opts.res,
+		getNodeWebhookUrl: () => opts.webhookUrl,
 		getNodeParameter: (name: string, fallback?: unknown, options?: IGetNodeParameterOptions) =>
 			readParameter(base.parameters, name, fallback, options),
 	};

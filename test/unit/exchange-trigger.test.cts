@@ -74,6 +74,7 @@ interface SiteOptions {
 	credentials?: { user: string; password: string };
 	workflowId?: string;
 	nodeId?: string;
+	webhookUrl?: string;
 }
 
 // What Express 5 sets with 'trust proxy' = N8N_PROXY_HOPS (n8n sets it only above 0).
@@ -135,6 +136,7 @@ async function startSite(t: TestContext, opts: SiteOptions = {}) {
 			res,
 			credentials: { oneCExchangeApi: opts.credentials ?? LOGIN },
 			workflow: { id: workflowId, name: 'Exchange', active: true },
+			webhookUrl: opts.webhookUrl,
 		});
 		const node = ctx.getNode();
 		const fn = { ...ctx, getNode: () => ({ ...node, id: opts.nodeId ?? node.id }) };
@@ -432,6 +434,28 @@ test('plain http works only straight from the own network', TIMEOUT, async (t) =
 		assert.deepEqual(run.transcript, [{ step: 'checkauth', status: 403, body: HTTPS_REQUIRED }]);
 	}
 });
+
+test(
+	'plain http is refused when n8n itself is public, and the answer names its address',
+	TIMEOUT,
+	async (t) => {
+		// What nginx sends on by default: its own address as the caller and as Host, and no header of a proxy.
+		const ask = async (webhookUrl: string) => {
+			const site = await startSite(t, { peerAddress: '172.18.0.2', webhookUrl });
+			const run = await runCatalogExchange({ url: site.url, ...LOGIN, files: [] });
+			return run.transcript[0];
+		};
+		const address = 'https://n8n.example.md/webhook/hook-id/exchange';
+		assert.deepEqual(await ask(address), {
+			step: 'checkauth',
+			status: 403,
+			body: HTTPS_REQUIRED.replace('required', `required: use ${address}`),
+		});
+		const refused = { step: 'checkauth', status: 403, body: HTTPS_REQUIRED };
+		assert.deepEqual(await ask('http://n8n.example.md/webhook/hook-id/exchange'), refused);
+		assert.equal((await ask('http://localhost:5678/webhook/hook-id/exchange')).status, 200);
+	},
+);
 
 test('a client address that is not an IP is refused before the login', TIMEOUT, async (t) => {
 	// A proxy that passes the client's own X-Forwarded-For through lets the client choose req.ip.
