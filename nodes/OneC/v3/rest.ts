@@ -174,8 +174,11 @@ export const callHttpService: Operation = async (ctx) =>
 		binaryPropertyName: field(ctx, 'binaryPropertyName', 'data'),
 	});
 
-export const checkConnection: Operation = async (ctx) =>
-	await runOld(ctx, runMetadata, 'checkConnection', {});
+export const checkConnection: Operation = async (ctx) => {
+	const [{ json }] = await runOld(ctx, runMetadata, 'checkConnection', {});
+	const { problems, ...rest } = json;
+	return [{ json: { problems, ...rest } }];
+};
 
 export const getEventLog: Operation = async (ctx) => {
 	await requireExtension(ctx.client, '1.2.0');

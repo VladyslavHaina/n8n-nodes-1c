@@ -289,17 +289,17 @@ const SAME: Record<string, [IDataObject, IDataObject]> = {
 			file: `Catalog_ЗаказКлиентаПрисоединенныеФайлы/${SCAN_ID}`,
 		},
 	],
-	'metadata.checkConnection': [{}, system('checkConnection')],
 	'httpService.call': [
 		{ method: 'GET', path: 'n8n-polidataverse/v1/reports' },
 		system('callHttpService', { path: 'n8n-polidataverse/v1/reports' }),
 	],
 };
 
-/** Operations whose data stands in another place of version 3, each with a test of its own below. */
+/** Operations whose data stands in another place of version 3, each with a test of its own. */
 const ELSEWHERE = [
 	'file.getMany',
 	'file.upload',
+	'metadata.checkConnection',
 	'metadata.describeEntitySet',
 	'metadata.listEntitySets',
 	'printForm.getMany',
