@@ -94,8 +94,8 @@ test('the latest values never hold an older row that meets the filter', T, async
 	assert.equal(option(last(mock), 'Condition'), `(Валюта_Key eq guid'${IDS.usd}')`);
 	assert.equal(option(last(mock), '$filter'), '(Курс lt 18)');
 	// Nor do the earliest ones hold a later row.
-	const later = filters(['Period', 'ge', '2026-11-10']);
-	assert.deepEqual(await run(mock, rows(RATES, 'sliceFirst', later)), []);
+	const dear = filters(['Курс', 'gt', 17.9], ['Валюта', 'eq', 'USD']);
+	assert.deepEqual(await run(mock, rows(RATES, 'sliceFirst', dear)), []);
 	for (const typeVersion of [1, 2]) {
 		const conditions = { conditions: [{ field: 'Курс', operator: 'lt', value: 17.9 }] };
 		assert.deepEqual(
@@ -104,6 +104,50 @@ test('the latest values never hold an older row that meets the filter', T, async
 			String(typeVersion),
 		);
 	}
+});
+
+test('a condition on the date says of which day the latest and first values are', T, async (t) => {
+	const mock = await start(t);
+	const until: [string, string, unknown] = ['Period', 'le', '2026-11-15'];
+	const since: [string, string, unknown] = ['Period', 'ge', '2026-11-15'];
+	const cheap: [string, string, unknown] = ['Курс', 'lt', 18];
+	const names = ['Валюта_Name', 'Курс'];
+	const read = async (view: string, more: IDataObject) =>
+		await lines(mock, rows(RATES, view, more), names);
+	assert.deepEqual(await read('sliceLast', filters(until)), ['EUR 19.35', 'USD 17.8']);
+	assert.deepEqual(await read('sliceFirst', filters(since)), ['EUR 19.4', 'USD 17.95']);
+	assert.deepEqual(await read('sliceLast', filters(until, cheap)), ['USD 17.8']);
+	assert.equal(option(last(mock), 'Condition'), "(Period le datetime'2026-11-15T23:59:59')");
+	assert.equal(option(last(mock), '$filter'), '(Курс lt 18)');
+	for (const typeVersion of [1, 2]) {
+		for (const [view, [field, operator, value], count] of [
+			['sliceLast', until, 17.8],
+			['sliceFirst', since, 17.95],
+		] as const) {
+			const conditions = { conditions: [{ field, operator, value }] };
+			const found = await run(mock, old(view, RATES, { conditions }), { typeVersion });
+			assert.deepEqual(found.map(({ Курс }) => Курс).sort()[0], count, `${view} ${typeVersion}`);
+			assert.equal(found.length, 2);
+		}
+	}
+});
+
+test('Any Filter of the latest values is right or refused', T, async (t) => {
+	const mock = await start(t);
+	const any = { options: { combine: 'or' } };
+	const names = ['Валюта_Name', 'Курс'];
+	const dollar: [string, string, unknown] = ['Валюта', 'eq', 'USD'];
+	const dear: [string, string, unknown] = ['Курс', 'gt', 19];
+	const either = rows(RATES, 'sliceLast', { ...filters(dollar, dear), ...any });
+	assert.deepEqual(await lines(mock, either, names), ['EUR 19.4', 'USD 17.95']);
+	assert.equal(option(last(mock), 'Condition'), undefined);
+	const early: [string, string, unknown] = ['Period', 'le', '2026-11-15'];
+	const before = rows(RATES, 'sliceLast', { ...filters(dollar, early), ...any });
+	assert.deepEqual(await lines(mock, before, names), ['EUR 19.35', 'USD 17.95']);
+	const count = reads(mock).length;
+	const mixed = rows(RATES, 'sliceLast', { ...filters(early, dear), ...any });
+	await assert.rejects(run(mock, mixed), /Any Filter cannot be used with these filters/);
+	assert.equal(reads(mock).length, count);
 });
 
 test('a filter on the latest values goes together with a sort and a limit', T, async (t) => {
