@@ -371,6 +371,9 @@ function firstOf(list: unknown[]): string {
 	return `${list.slice(0, MAX_NAMED).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
 }
 
+const nothingIn = (label: string, rows: number[]) =>
+	`${label} got nothing in ${rows.length === 1 ? 'row' : 'rows'} ${firstOf(rows)}.`;
+
 const tableIn = ({ tables }: ObjectInfo, name: string) => tables.find((one) => one.name === name);
 const labelOf = (info: ObjectInfo, table: string) => tableIn(info, table)?.label ?? table;
 
@@ -388,7 +391,7 @@ function checkCells(info: ObjectInfo, form: FormData): string[] {
 		for (const [column, rows] of columns) {
 			const about = tableIn(info, name)?.fields.find((one) => one.name === column);
 			const label = `${labelOf(info, name)}.${about?.label ?? column}`;
-			const said = `${label} got nothing in ${rows.length === 1 ? 'row' : 'rows'} ${firstOf(rows)}.`;
+			const said = nothingIn(label, rows);
 			if (about !== undefined && NUMERIC_TYPES.has(about.type)) {
 				throw invalid(`${said} ${orZero(form)}`);
 			}
@@ -1117,7 +1120,7 @@ async function entryOf(
 		base = { set, key };
 		data = await checkRows(ctx, o, key, data, { place: `${place}: `, warnings });
 	}
-	refuseGaps(o.info, data, place);
+	refuseMissingNumbers(o.info, data);
 	const full = undated ? dated(ctx, o, data) : data;
 	item.data = await prepare(ctx, t, full, { key, base }, true, rules);
 	const post = record.post === undefined ? undefined : yes(record.post);
@@ -1133,16 +1136,14 @@ async function entryOf(
 }
 
 /** 1C would take 0 for a number that a row lacks. A column that no row has was left out on purpose. */
-function refuseGaps({ tables }: ObjectInfo, data: Row, place: string): void {
+function refuseMissingNumbers({ tables }: ObjectInfo, data: Row): void {
 	for (const { name, label, fields } of tables) {
 		const rows = rowsOf(data, name);
 		for (const { field: column, type, label: title } of fields) {
 			if (!NUMERIC_TYPES.has(type) || column === 'LineNumber') continue;
 			const empty = rows.flatMap((row, i) => (textOf(row[column]) === '' ? [i + 1] : []));
 			if (empty.length === 0 || !rows.some((row) => column in row)) continue;
-			throw invalid(
-				`${place}: ${label}.${title} got nothing in ${empty.length === 1 ? 'row' : 'rows'} ${firstOf(empty)}. Write 0 if it may be missing.`,
-			);
+			throw invalid(`${nothingIn(`${label}.${title}`, empty)} Write 0 if it may be missing.`);
 		}
 	}
 }
