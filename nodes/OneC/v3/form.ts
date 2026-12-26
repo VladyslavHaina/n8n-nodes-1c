@@ -1,46 +1,364 @@
-import type { INodeExecutionData } from 'n8n-workflow';
-import type { ObjectInfo } from '../../shared/describe';
+import type { IExecuteFunctions, INodeExecutionData } from 'n8n-workflow';
+import type { AddedField, ObjectInfo } from '../../shared/describe';
+import { invalid, isRow, parseJson } from '../../shared/odata/errors';
+import { fromLink } from '../../shared/odata/links';
+import { isGuid, nowLocal, periodArg, periodTime } from '../../shared/odata/literals';
+import { NAME_SUFFIX } from '../../shared/odata/names';
 import type { ActionContext, ActionRunner } from '../../shared/types';
 import type { Row } from '../actions/common';
+import { readRows, textOf } from '../actions/common';
 
 /** A field of the form: Options first, then the form itself. Unwraps n8n's picker. */
-export const field: (ctx: ActionContext, name: string, fallback?: unknown) => unknown = () => {
-	throw new Error('Not built yet');
-};
+export function field(ctx: ActionContext, name: string, fallback: unknown = ''): unknown {
+	const options = ctx.fn.getNodeParameter('options', ctx.itemIndex, {});
+	const own = isRow(options) ? options[name] : undefined;
+	return picked(own ?? ctx.fn.getNodeParameter(name, ctx.itemIndex, null) ?? fallback);
+}
 
-/** The chosen period as naive date-times of 1C. */
-export const periodOf: (ctx: ActionContext) => { start?: string; end?: string } = () => {
-	throw new Error('Not built yet');
-};
+export function picked(value: unknown): unknown {
+	return isRow(value) && '__rl' in value ? value.value : value;
+}
 
-/** The Fields form: those of the record, and its tables put together from their columns. */
-export const formData: (
-	ctx: ActionContext,
-	parameter: string,
-) => {
+/** The chosen period as naive date-times of 1C, the end to its last second. */
+export function periodOf(ctx: ActionContext): { start?: string; end?: string } {
+	const period = textOf(field(ctx, 'period'));
+	if (period === '') return {};
+	const bound = (name: 'start' | 'end', value: unknown) => {
+		const text = textOf(periodTime(value, ctx.timeZone));
+		return text === '' ? {} : { [name]: periodArg(text, name).slice("datetime'".length, -1) };
+	};
+	if (period === 'custom') {
+		const given: { start?: string; end?: string } = {
+			...bound('start', field(ctx, 'start')),
+			...bound('end', field(ctx, 'end')),
+		};
+		if (given.start && given.end && given.start > given.end) {
+			throw invalid('The period ends before it starts. Check Start and End.');
+		}
+		return given;
+	}
+	const [y, month, d] = nowLocal(ctx.timeZone).slice(0, 10).split('-').map(Number);
+	const m = month - 1;
+	const monday = d - ((new Date(Date.UTC(y, m, d)).getUTCDay() + 6) % 7);
+	const day = (inMonth: number, n: number) =>
+		new Date(Date.UTC(y, inMonth, n)).toISOString().slice(0, 10);
+	const days = new Map([
+		['today', [day(m, d), day(m, d)]],
+		['yesterday', [day(m, d - 1), day(m, d - 1)]],
+		['thisWeek', [day(m, monday), day(m, monday + 6)]],
+		['lastWeek', [day(m, monday - 7), day(m, monday - 1)]],
+		['thisMonth', [day(m, 1), day(m + 1, 0)]],
+		['lastMonth', [day(m - 1, 1), day(m, 0)]],
+		['thisYear', [day(0, 1), day(11, 31)]],
+	]);
+	const found = days.get(period);
+	if (found === undefined) {
+		throw invalid(`Period must be one of ${[...days.keys()].join(', ')} or custom.`);
+	}
+	return { ...bound('start', found[0]), ...bound('end', found[1]) };
+}
+
+const PATH = String.raw`(?:\$json|\$input|\$\((?:"[^"]*"|'[^']*')\))(?:\??\.[\p{L}_$][\p{L}\p{N}_$]*(?:\(\))?|(?:\?\.)?\[(?:\d+|"[^"]*"|'[^']*')\])*`;
+/** A list in an expression, up to the number in brackets after it, such as $json.items[0]. */
+const ROW_OF = new RegExp(String.raw`(${PATH})(?:\?\.)?\[\d+\]`, 'gu');
+/** An expression that is one dragged field and nothing else. */
+const DRAGGED = new RegExp(String.raw`^=\s*\{\{\s*${PATH}\s*\}\}\s*$`, 'u');
+
+/**
+ * The value of a table column for each row. A builder drags the field in from the first row of the input, and
+ * [0] then stands for every row. A list stays a list, and any other value is the same in each row.
+ */
+function columnValues(
+	fn: IExecuteFunctions,
+	raw: unknown,
+	evaluated: unknown,
+	item: number,
+	label: string,
+): unknown {
+	if (typeof raw !== 'string' || !raw.startsWith('=')) return evaluated;
+	const cells = eachRow(fn, raw, evaluated, item, label);
+	const whole = DRAGGED.test(raw)
+		? (Array.isArray(cells) ? cells : [cells]).find(isRow)
+		: undefined;
+	if (whole !== undefined) {
+		const inside = Object.keys(whole).find((key) => typeof whole[key] !== 'object');
+		throw invalid(
+			`${label} got a whole row. Drag the field inside the first row${inside ? `, such as ${inside}` : ''}.`,
+		);
+	}
+	return cells;
+}
+
+function eachRow(
+	fn: IExecuteFunctions,
+	raw: string,
+	evaluated: unknown,
+	item: number,
+	label: string,
+): unknown {
+	const lists = [...new Set([...raw.matchAll(ROW_OF)].map((match) => match[1]))];
+	if (lists.length === 0) return evaluated;
+	if (lists.length > 1) {
+		throw invalid(`${label} takes rows from two lists: ${lists.join(' and ')}. Use one of them.`);
+	}
+	const [list] = lists;
+	// A list inside a row: [0] can stand for the rows of either.
+	const outer = /^(.*?)(?:\?\.)?\[\d+\]/u.exec(list)?.[1];
+	if (outer !== undefined) {
+		throw invalid(
+			`${label} takes rows from two lists: ${outer} and ${list}. Use one of them: write .first() in place of [0] after the other.`,
+		);
+	}
+	// evaluateExpression puts the = in front itself. With a second one it answers a text such as "=2".
+	const length = fn.evaluateExpression(`{{ Array.isArray(${list}) ? ${list}.length : -1 }}`, item);
+	if (typeof length !== 'number' || length < 0) return evaluated;
+	// Only the builder's own expression is evaluated again, never input data.
+	return Array.from({ length }, (_, n) =>
+		fn.evaluateExpression(raw.slice(1).replace(ROW_OF, `$1[${n}]`), item),
+	);
+}
+
+/** The rows of Filters. `fixed` marks a value typed in the node; an expression may carry text from a model. */
+export function filterForm(ctx: ActionContext): Row[] {
+	const stored: unknown = ctx.fn.getNode().parameters.filters;
+	const raw: unknown[] = isRow(stored) && Array.isArray(stored.conditions) ? stored.conditions : [];
+	return readRows(ctx, 'filters', 'conditions', 'Filters').map((row, i) => {
+		const typed = raw[i];
+		const value = isRow(typed) ? typed.value : undefined;
+		const fixed = typeof value === 'string' && !value.startsWith('=');
+		return { ...row, field: picked(row.field), fixed };
+	});
+}
+
+/** A record for the extension, which finds it without OData: its key, or its number, code or name as given. */
+export function idFor(set: string, value: unknown, label: string): string {
+	const text = textOf(value);
+	if (text === '') throw invalid(`${label} is empty. Give a key, a number, a code or a name.`);
+	const link = fromLink(text);
+	if (link !== undefined && link.set !== set) {
+		throw invalid(`${label}: this is a record of ${link.set}, and ${set} is expected.`);
+	}
+	return link?.key ?? (isGuid(text) ? text.toLowerCase() : text);
+}
+
+const isEmpty = (value: unknown) => value === undefined || value === null || value === '';
+
+export interface FormData {
 	data: Row;
+	/** The fields to match on. */
 	match: string[];
 	sourceId?: unknown;
+	/** Values of contacts and of fields the firm has added, by their key. */
 	added: Record<string, unknown>;
+	/** How many rows each table got. */
 	rows: Record<string, number>;
-} = () => {
-	throw new Error('Not built yet');
-};
+}
 
-export const simplify: (row: Row, info: ObjectInfo) => Row = () => {
-	throw new Error('Not built yet');
-};
+/** The Fields form with More Fields (JSON), which wins: fields of the record, and tables put together from columns. */
+export function formData(ctx: ActionContext, parameter: string): FormData {
+	const { fn, itemIndex } = ctx;
+	const form: unknown = fn.getNodeParameter(parameter, itemIndex, {});
+	if (!isRow(form)) throw invalid('Fields must be filled in the form.');
+	const stored: unknown = fn.getNode().parameters[parameter];
+	const raw = isRow(stored) && isRow(stored.value) ? stored.value : {};
+	const schema = new Map(
+		(Array.isArray(form.schema) ? form.schema.filter(isRow) : []).map((entry) => [entry.id, entry]),
+	);
+	const automatic = form.mappingMode === 'autoMapInputData';
+	const values = automatic
+		? fromInput(fn.getInputData()[itemIndex].json, schema)
+		: isRow(form.value)
+			? form.value
+			: {};
+	const result: FormData = {
+		data: {},
+		match: Array.isArray(form.matchingColumns) ? form.matchingColumns.map(String) : [],
+		added: {},
+		rows: {},
+	};
+	const tables = new Map<string, Map<string, unknown>>();
+	for (const [name, value] of Object.entries(values)) {
+		// The editor keeps a value, such as No, also for a field that is not on the form.
+		if (!automatic && schema.get(name)?.removed === true) continue;
+		const [table, column] = name.split('.');
+		if (name.startsWith('added:')) {
+			if (!isEmpty(value)) result.added[name.slice('added:'.length)] = value;
+		} else if (name === 'sourceId') {
+			if (!isEmpty(value)) result.sourceId = value;
+		} else if (column === undefined) {
+			if (!isEmpty(value)) result.data[name] = value;
+		} else {
+			const label = labelOf(schema, name);
+			const cells = columnValues(fn, raw[name], value, itemIndex, label.join('.'));
+			const columns = tables.get(table) ?? new Map<string, unknown>();
+			tables.set(table, columns.set(column, cells));
+			// An expression that gives nothing is worth a word: the record gets no rows here.
+			if (isEmpty(cells) && String(raw[name]).startsWith('=')) result.rows[table] ??= 0;
+		}
+	}
+	for (const [table, columns] of tables) {
+		const lines = linesOf(table, columns, schema);
+		if (lines === undefined) continue;
+		result.data[table] = lines;
+		result.rows[table] = lines.length;
+	}
+	for (const [name, value] of Object.entries(moreFields(ctx))) {
+		const bare = name.replace(/_Key$/, '');
+		delete result.data[bare];
+		delete result.data[`${bare}_Key`];
+		result.data[name] = value;
+		if (Array.isArray(value)) result.rows[name] = value.length;
+	}
+	return result;
+}
+
+function moreFields(ctx: ActionContext): Row {
+	const given = field(ctx, 'data');
+	const data = typeof given === 'string' ? (given.trim() === '' ? {} : parseJson(given)) : given;
+	if (isRow(data)) return data;
+	throw invalid(
+		'More Fields (JSON) must be a JSON object, such as {"Description": "Chair"}. Check quotes and commas.',
+	);
+}
+
+/** What an input item has for the form; a table as a list of rows. */
+function fromInput(json: Row, schema: Map<unknown, Row>): Row {
+	const known = (name: string) => {
+		const bare = name.replace(/_Key$/, '');
+		return [name, bare, `${bare}_Key`].some((id) => schema.has(id));
+	};
+	const values: Row = {};
+	for (const [name, value] of Object.entries(json)) {
+		if (known(name)) values[name] = value;
+		else if (Array.isArray(value)) {
+			const rows = value.filter(isRow);
+			const columns = new Set(rows.flatMap((row) => Object.keys(row)));
+			for (const column of columns) {
+				const id = `${name}.${column}`;
+				if (known(id)) values[id] = rows.map((row) => row[column]);
+			}
+		}
+	}
+	if (Object.keys(values).length === 0) {
+		throw invalid('The input item has no field of this form, so there is nothing to write.');
+	}
+	return values;
+}
+
+/** The names of a table and its column as the form shows them. */
+function labelOf(schema: Map<unknown, Row>, id: string): string[] {
+	const title = textOf(schema.get(id)?.displayName).replace(/ \*$| \(name or code\)/g, '');
+	const parts = title.split(' › ');
+	return parts.length === 2 ? parts : id.split('.');
+}
+
+/** The rows of a table from its columns; undefined when no column has a value. */
+function linesOf(
+	table: string,
+	columns: Map<string, unknown>,
+	schema: Map<unknown, Row>,
+): Row[] | undefined {
+	const filled = [...columns].filter(([, cells]) => !isEmpty(cells));
+	if (filled.length === 0) return undefined;
+	const lists = filled.filter((entry): entry is [string, unknown[]] => Array.isArray(entry[1]));
+	const length = lists.length > 0 ? lists[0][1].length : 1;
+	const other = lists.find(([, cells]) => cells.length !== length);
+	if (other !== undefined) {
+		const [title, first] = labelOf(schema, `${table}.${lists[0][0]}`);
+		const [, second] = labelOf(schema, `${table}.${other[0]}`);
+		const has = (n: number) => `has ${n} ${n === 1 ? 'row' : 'rows'}`;
+		throw invalid(
+			`${title}: ${first} ${has(length)} and ${second} has ${other[1].length}. [0] stands for each row here; to use one value in every row write .first() in its place.`,
+		);
+	}
+	return Array.from({ length }, (_, n) =>
+		Object.fromEntries(
+			filled
+				.map(([column, cells]) => [column, Array.isArray(cells) ? cells[n] : cells])
+				.filter(([, cell]) => !isEmpty(cell)),
+		),
+	);
+}
+
+const NOISE = new Set(['DataVersion', 'LineNumber']);
+
+/** Without what says nothing: empty texts, dates and keys, and the kind beside a link. Zero and No stay. */
+function compact(row: Row): Row {
+	return Object.fromEntries(
+		Object.entries(row).filter(
+			([name, value]) =>
+				!isEmpty(value) &&
+				!NOISE.has(name) &&
+				!(name.endsWith('_Type') && name.slice(0, -'_Type'.length) in row),
+		),
+	);
+}
+
+/** Contacts and added fields as plain names and values, tables without the key of their record, no empty values. */
+export function simplify(row: Row, info: Pick<ObjectInfo, 'added'>): Row {
+	const result: Row = {};
+	for (const [name, value] of Object.entries(compact(row))) {
+		if (!Array.isArray(value)) {
+			result[name] = value;
+			continue;
+		}
+		const known = info.added.filter((entry) => entry.in === name);
+		if (known.length > 0) {
+			const place = known[0].contact ? 'Contacts' : 'AddedFields';
+			const values = addedValues(value.filter(isRow), known);
+			if (Object.keys(values).length > 0) result[place] = values;
+			continue;
+		}
+		result[name] = value.map((line: unknown) => {
+			if (!isRow(line)) return line;
+			const cells = compact(line);
+			delete cells.Ref_Key;
+			return cells;
+		});
+	}
+	return result;
+}
+
+function addedValues(rows: Row[], known: AddedField[]): Row {
+	const values: Row = {};
+	for (const row of rows) {
+		const { by, value: at } = known[0];
+		const key = row[`${by}_Key`];
+		const title = textOf(known.find((entry) => entry.key === key)?.title ?? row[by + NAME_SUFFIX]);
+		const value = typed(row, at);
+		if (isEmpty(value) || title === '') continue;
+		// A record can have two phones of one kind.
+		values[title] = title in values ? `${String(values[title])}, ${String(value)}` : value;
+	}
+	return values;
+}
+
+/** 1C gives a value of a field with several types as a text, with its type beside it. */
+function typed(row: Row, name: string): unknown {
+	const value = row[name];
+	const type = textOf(row[`${name}_Type`]);
+	if (type.startsWith('StandardODATA.')) return row[name + NAME_SUFFIX] ?? value;
+	if (type === 'Edm.Double' && !isEmpty(value)) return Number(value);
+	return type === 'Edm.Boolean' ? value === 'true' || value === true : value;
+}
 
 /**
  * Runs a runner of versions 1 and 2 with these parameters. `raw` holds the same as typed, for the checks that must
  * know an expression from a fixed value.
  */
-export const runOld: (
+export async function runOld(
 	ctx: ActionContext,
 	runner: ActionRunner,
 	operation: string,
 	values: Row,
-	raw?: Row,
-) => Promise<INodeExecutionData[]> = async () => {
-	throw new Error('Not built yet');
-};
+	raw: Row = values,
+): Promise<INodeExecutionData[]> {
+	const node = { ...ctx.fn.getNode(), parameters: raw };
+	const fn = Object.create(ctx.fn, {
+		getNodeParameter: {
+			value: (name: string, _item: number, fallback?: unknown) => values[name] ?? fallback,
+		},
+		getNode: { value: () => node },
+	}) as IExecuteFunctions;
+	return await runner({ ...ctx, fn }, operation);
+}
