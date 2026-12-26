@@ -380,7 +380,7 @@ test('a Source ID with a missing part never answers with another record', T, asy
 	await refuses(
 		upsert({ КодФискальный: '=MD{{ $json.n }}' }, 'КодФискальный'),
 		{},
-		'КодФискальный: {{ $json.n }} gave nothing, so the node cannot tell which record is meant. Check that the input has this value.',
+		'КодФискальный: {{ $json.n }} gave nothing, so the node cannot tell which record is meant. Check that the input has this value. If this part may be missing, write the whole text as one {{ }}.',
 	);
 	const records = `=[{"object":"${CLIENTS}","sourceId":"c-{{ $json["n"] }}","data":{"Description":"N","НаименованиеПолное":"{{ $json.name }}"}}]`;
 	const together = record('saveTogether', '', { records });
@@ -403,6 +403,39 @@ test('a Source ID with a missing part never answers with another record', T, asy
 	}
 	// What is no ID may be missing.
 	await run(mock, together, { n: 9 });
+});
+
+test('a value to match on with a missing part never finds another record', T, async (t) => {
+	const mock = await start(t);
+	const typed = (text: string) => [
+		record('createOrUpdate', CLIENTS, form({ Description: `=${text}` }, ['Description'])),
+		record('createOrUpdate', CLIENTS, form({}, ['Description'], `={ "Description": "${text}" }`)),
+		record('saveTogether', '', {
+			records: `=[{ "object": "${CLIENTS}", "match": ["Description"], "data": { "Description": "${text}" } }]`,
+		}),
+	];
+	// Without its other part the name is that of a client who is there.
+	const name = 'Alfa-Trade SRL';
+	for (const [text, part] of [
+		['{{ $json.name }} {{ $json.form }}', '{{ $json.form }}'],
+		['{{ $json["form"] }} {{ $json.name }}', '{{ $json["form"] }}'],
+	]) {
+		const message = `Description: ${part} gave nothing, so the node cannot tell which record is meant. Check that the input has this value. If this part may be missing, write the whole text as one {{ }}.`;
+		for (const parameters of typed(text)) {
+			for (const json of [{}, { form: '' }, { form: ' ' }, { form: null }, { form: '\u00a0' }]) {
+				await assert.rejects(run(mock, parameters, { name, ...json }), { message });
+			}
+		}
+	}
+	assert.equal(written(mock), 0);
+
+	const whole = "{{ [$json.name, $json.form].filter(Boolean).join(' ') }}";
+	for (const [i, parameters] of typed(whole).entries()) {
+		assert.equal((await run(mock, parameters, { name })).Ref_Key, IDS.alfaTrade);
+		const made = await run(mock, parameters, { name, form: `${i}` });
+		assert.notEqual(made.Ref_Key, IDS.alfaTrade);
+		assert.equal((await run(mock, parameters, { name, form: `${i}` })).Ref_Key, made.Ref_Key);
+	}
 });
 
 test('a Source ID on a record that somebody has deleted stops', T, async (t) => {

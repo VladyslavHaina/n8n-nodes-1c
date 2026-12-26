@@ -34,8 +34,8 @@ export const isExpression = (raw: unknown): raw is string =>
 const PARTS = /\{\{[^]*?\}\}/g;
 
 /**
- * An ID or a value to match on that is put together from expressions. A part that gives nothing makes it the same for
- * every record, and all but the first would be lost.
+ * An ID or a value to match on that is put together from expressions. A part of an ID that gives nothing makes it the
+ * same for every record, and all but the first would be lost. A value to match on would find, and change, another record.
  */
 export function refuseGap(ctx: ActionContext, raw: unknown, label: string, result: string): void {
 	if (!isExpression(raw)) return;
@@ -43,13 +43,30 @@ export function refuseGap(ctx: ActionContext, raw: unknown, label: string, resul
 		const value: unknown = ctx.fn.evaluateExpression(part, ctx.itemIndex);
 		if (textOf(value) !== '' && !Number.isNaN(value)) continue;
 		const shown = part.length > 200 ? `${part.slice(0, 200)}…` : part;
+		const wayOut =
+			result === UNCLEAR ? ' If this part may be missing, write the whole text as one {{ }}.' : '';
 		throw invalid(
-			`${label}: ${shown} gave nothing, so ${result}. Check that the input has this value.`,
+			`${label}: ${shown} gave nothing, so ${result}. Check that the input has this value.${wayOut}`,
 		);
 	}
 }
 
 export const SAME_ID = 'every record would get the same ID';
+const UNCLEAR = 'the node cannot tell which record is meant';
+
+/** A text in typed JSON: its name, and what is in the quotes. */
+const JSON_TEXT = /"([^"{}]+)"\s*:\s*"((?:\{\{[^]*?\}\}|\\.|[^"\\])*)"/g;
+
+/** The same for a Source ID, or for values to match on, that stand in typed JSON. */
+export function refuseGapsIn(ctx: ActionContext, typed: unknown, names: string[]): void {
+	if (!isExpression(typed)) return;
+	const wanted = new Set(names.map(bareOf));
+	for (const [, name, text] of typed.matchAll(JSON_TEXT)) {
+		if (!wanted.has(bareOf(name))) continue;
+		if (name === 'sourceId') refuseGap(ctx, `=${text}`, 'Source ID', SAME_ID);
+		else refuseGap(ctx, `=${text}`, name, UNCLEAR);
+	}
+}
 
 /** A parameter as it is typed in the node, with its expressions; those in Options go first. */
 export function typedField(ctx: ActionContext, name: string): unknown {
@@ -291,8 +308,7 @@ export function formData(ctx: ActionContext, parameter: string): FormData {
 		const [table, column] = name.split('.');
 		if (name === 'sourceId') refuseGap(ctx, raw[name], 'Source ID', SAME_ID);
 		else if (result.match.includes(name)) {
-			const unclear = 'the node cannot tell which record is meant';
-			refuseGap(ctx, raw[name], titleIn(schema, name) || name, unclear);
+			refuseGap(ctx, raw[name], titleIn(schema, name) || name, UNCLEAR);
 		}
 		if (name.startsWith('added:')) {
 			if (!isEmpty(value)) result.added[name.slice('added:'.length)] = value;
@@ -342,6 +358,7 @@ export function formData(ctx: ActionContext, parameter: string): FormData {
 			else if (!given.has(id)) result.missing.add(id);
 		}
 	}
+	refuseGapsIn(ctx, typedField(ctx, 'data'), result.match);
 	for (const [name, value] of Object.entries(moreFields(ctx))) {
 		const bare = bareOf(name);
 		delete result.data[bare];

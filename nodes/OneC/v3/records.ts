@@ -47,9 +47,9 @@ import {
 	filterForm,
 	formData,
 	idFor,
-	isExpression,
 	picked,
 	refuseGap,
+	refuseGapsIn,
 	runOld,
 	SAME_ID,
 	simplify,
@@ -947,15 +947,15 @@ const NEW_KEYS = ['basedOn', 'copyOf', 'contacts', 'added'];
 
 const isRegister = ({ object }: Row) => setKind(textOf(object)) === 'informationRegister';
 
-/** A Source ID in the text of Records, with the expressions inside it. */
-const SOURCE_ID = /"sourceId"\s*:\s*"((?:\{\{[^]*?\}\}|[^"])*)"/g;
-
 export const saveTogether: Operation = async (ctx) => {
 	const typed = typedField(ctx, 'records');
-	if (isExpression(typed)) {
-		for (const [, id] of typed.matchAll(SOURCE_ID)) refuseGap(ctx, `=${id}`, 'Source ID', SAME_ID);
-	}
+	refuseGapsIn(ctx, typed, ['sourceId']);
 	const records = readRecords(ctx);
+	refuseGapsIn(
+		ctx,
+		typed,
+		records.flatMap(({ match }) => (Array.isArray(match) ? match.map(String) : [])),
+	);
 	for (const [i, record] of records.entries()) {
 		const known = isRegister(record) ? ['object', 'data'] : [...ENTRY_KEYS, ...NEW_KEYS];
 		const other = Object.keys(record).find((name) => !known.includes(name));
