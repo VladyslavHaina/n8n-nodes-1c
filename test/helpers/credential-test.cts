@@ -1,5 +1,23 @@
-import type { ICredentialDataDecryptedObject, IHttpRequestOptions } from 'n8n-workflow';
+import type {
+	ICredentialDataDecryptedObject,
+	IHttpRequestOptions,
+	INode,
+	INodeParameters,
+	INodeTypes,
+} from 'n8n-workflow';
+import { Workflow } from 'n8n-workflow';
 import { OneCODataApi } from '../../credentials/OneCODataApi.credentials';
+
+/** n8n evaluates every key of a credential's test request, also the address. */
+export function testRequest(data: ICredentialDataDecryptedObject): IHttpRequestOptions {
+	const node = { name: 'Test', type: 'noOp', typeVersion: 1, parameters: {} } as unknown as INode;
+	const nodeTypes = { getByNameAndVersion: () => undefined } as unknown as INodeTypes;
+	const { expression } = new Workflow({ nodes: [node], connections: {}, active: false, nodeTypes });
+	const request = new OneCODataApi().test.request as unknown as INodeParameters;
+	return expression.getParameterValue(request, null, 0, 0, node.name, [], 'internal', {
+		$credentials: data,
+	}) as unknown as IHttpRequestOptions;
+}
 
 /**
  * Presses Test on the OData credential: sends n8n's test request and gives what n8n 2.48 then shows.
@@ -11,10 +29,11 @@ export async function pressTest(
 ): Promise<{ status: number; text: string; shown: string }> {
 	const credential = new OneCODataApi();
 	const { request, rules = [] } = credential.test;
-	const sent = { ...request, baseURL: String(data.baseUrl) } as IHttpRequestOptions;
-	const { baseURL, url, headers } = await credential.authenticate(data, sent);
-	const response = await fetch(`${baseURL}${url}`, {
-		headers: headers as Record<string, string>,
+	const sent = await credential.authenticate(data, testRequest(data));
+	const response = await fetch(`${sent.baseURL ?? ''}${sent.url}`, {
+		method: sent.method,
+		headers: sent.headers as Record<string, string>,
+		body: sent.body as Buffer<ArrayBuffer> | undefined,
 		redirect: request.disableFollowRedirect ? 'manual' : 'follow',
 	});
 	const { status } = response;

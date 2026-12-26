@@ -1302,7 +1302,8 @@ test('a bad publication address fails with its reason, not as an internal error'
 		new OneCTrigger().poll.call(context),
 		(err: unknown) =>
 			err instanceof NodeOperationError &&
-			err.message === 'The publication address must use https (http only for localhost)',
+			err.message ===
+				'The address must use https. Plain http works only inside your own network, such as http://192.168.1.10/trade or http://server/trade',
 	);
 	assert.equal(context.requests.length, 0);
 });

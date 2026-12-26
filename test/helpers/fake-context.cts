@@ -13,8 +13,10 @@ import type {
 	INode,
 	INodeExecutionData,
 	INodeParameters,
+	INodeTypes,
 	IPairedItemData,
 	IPollFunctions,
+	IRunExecutionData,
 	IWebhookFunctions,
 	JsonObject,
 	WorkflowExecuteMode,
@@ -23,15 +25,22 @@ import {
 	deepCopy,
 	fileTypeFromMimeType,
 	NodeApiError,
+	NodeConnectionTypes,
 	NodeOperationError,
 	OperationalError,
 	UserError,
+	Workflow,
 } from 'n8n-workflow';
 import { OneCODataApi } from '../../credentials/OneCODataApi.credentials';
 
 export const PACKAGE_NAME = '@polidataverse/n8n-nodes-1c';
 
-export type FakeNodeType = 'oneC' | 'oneCTool' | 'oneCTrigger' | 'oneCExchangeTrigger';
+export type FakeNodeType =
+	| 'oneC'
+	| 'oneCTool'
+	| 'oneCTrigger'
+	| 'oneCExchangeTrigger'
+	| 'oneCConnectorTrigger';
 
 export interface RecordedRequest {
 	method: string;
@@ -57,6 +66,8 @@ export interface FakeRecords {
 
 export interface CommonContextOptions {
 	nodeName?: string;
+	/** Default 1. */
+	typeVersion?: number;
 	/** What getNodeParameter returns (resolved values). */
 	parameters?: IDataObject;
 	/** node.parameters as stored in the workflow, e.g. raw "={{ $fromAI(...) }}" strings. Default: parameters. */
@@ -76,6 +87,8 @@ export interface ExecuteContextOptions extends CommonContextOptions {
 	itemCredentials?: ICredentialDataDecryptedObject[];
 	/** Default one empty item. */
 	items?: INodeExecutionData[];
+	/** What earlier nodes gave, for expressions such as $('Webhook').item. */
+	nodeOutputs?: Record<string, INodeExecutionData[]>;
 	continueOnFail?: boolean;
 	isToolExecution?: boolean;
 	/** What getExecutionCancelSignal returns; n8n's helper also puts it on every request. */
@@ -98,6 +111,10 @@ export interface WebhookContextOptions extends CommonContextOptions {
 	req?: object;
 	/** A real or fake Express response. */
 	res?: object;
+	/** Default 'oneCExchangeTrigger'. */
+	nodeType?: 'oneCExchangeTrigger' | 'oneCConnectorTrigger';
+	/** Default 'webhook'; 'manual' is the editor's test address. */
+	mode?: 'webhook' | 'manual';
 }
 
 export type FakeExecuteContext = IExecuteFunctions & FakeRecords;
@@ -400,7 +417,7 @@ function createBase(
 		id: 'node-1',
 		name: opts.nodeName ?? '1C',
 		type: `${PACKAGE_NAME}.${type}`,
-		typeVersion: 1,
+		typeVersion: opts.typeVersion ?? 1,
 		position: [0, 0],
 		parameters: deepCopy(rawParameters) as INodeParameters,
 	};
@@ -447,6 +464,44 @@ function createBase(
 	};
 }
 
+/** n8n's own expression engine over the input items. As in n8n, it puts the = in front of the text itself. */
+function evaluator(
+	node: INode,
+	items: INodeExecutionData[],
+	nodeOutputs: Record<string, INodeExecutionData[]>,
+) {
+	const earlier = Object.keys(nodeOutputs);
+	const workflow = new Workflow({
+		nodes: [node, ...earlier.map((name) => ({ ...node, id: name, name, parameters: {} }))],
+		connections: Object.fromEntries(
+			earlier.map((name) => [
+				name,
+				{ main: [[{ node: node.name, type: NodeConnectionTypes.Main, index: 0 }]] },
+			]),
+		),
+		active: false,
+		nodeTypes: {
+			getByNameAndVersion: () => ({ description: { properties: [] } }),
+		} as unknown as INodeTypes,
+	});
+	const runData = Object.fromEntries(
+		earlier.map((name) => [name, [{ data: { main: [nodeOutputs[name]] }, source: [] }]]),
+	);
+	const input = items.map((item, i) => ({ pairedItem: { item: i }, ...item }));
+	return (expression: string, itemIndex: number) =>
+		workflow.expression.getParameterValue(
+			`=${expression}`,
+			{ resultData: { runData } } as unknown as IRunExecutionData,
+			0,
+			itemIndex,
+			node.name,
+			input,
+			'manual',
+			{},
+			{ data: { main: [input] }, node, source: { main: [{ previousNode: earlier[0] ?? '' }] } },
+		);
+}
+
 export function createExecuteContext(opts: ExecuteContextOptions = {}): FakeExecuteContext {
 	const base = createBase(opts, opts.nodeType ?? 'oneC', opts.itemCredentials);
 	const items: INodeExecutionData[] = opts.items ?? [{ json: {} }];
@@ -465,6 +520,7 @@ export function createExecuteContext(opts: ExecuteContextOptions = {}): FakeExec
 				fallback,
 				options,
 			),
+		evaluateExpression: evaluator(base.common.getNode(), items, opts.nodeOutputs ?? {}),
 		getInputData: () => items,
 		continueOnFail: () => opts.continueOnFail ?? false,
 		isToolExecution: () => opts.isToolExecution ?? false,
@@ -529,9 +585,10 @@ export function createPollContext(opts: PollContextOptions = {}): FakePollContex
 }
 
 export function createWebhookContext(opts: WebhookContextOptions = {}): FakeWebhookContext {
-	const base = createBase(opts, 'oneCExchangeTrigger');
+	const base = createBase(opts, opts.nodeType ?? 'oneCExchangeTrigger');
 	const context = {
 		...base.common,
+		getMode: () => opts.mode ?? 'webhook',
 		getRequestObject: () => opts.req,
 		getResponseObject: () => opts.res,
 		getNodeParameter: (name: string, fallback?: unknown, options?: IGetNodeParameterOptions) =>

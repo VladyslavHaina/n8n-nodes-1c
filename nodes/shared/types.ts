@@ -17,6 +17,8 @@ export interface OneCCredentials {
 	/** The time zone of the 1C server; empty means the time zone of the workflow. */
 	timeZone: string;
 	cfAccess?: { id: string; secret: string };
+	/** Set when the address is that of a 1C Connector. */
+	connectorKey?: string;
 	cacheKey: string;
 }
 

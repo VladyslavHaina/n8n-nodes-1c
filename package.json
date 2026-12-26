@@ -41,12 +41,14 @@
 		"strict": true,
 		"credentials": [
 			"dist/credentials/OneCODataApi.credentials.js",
-			"dist/credentials/OneCExchangeApi.credentials.js"
+			"dist/credentials/OneCExchangeApi.credentials.js",
+			"dist/credentials/OneCConnectorApi.credentials.js"
 		],
 		"nodes": [
 			"dist/nodes/OneC/OneC.node.js",
 			"dist/nodes/OneCTrigger/OneCTrigger.node.js",
-			"dist/nodes/OneCExchangeTrigger/OneCExchangeTrigger.node.js"
+			"dist/nodes/OneCExchangeTrigger/OneCExchangeTrigger.node.js",
+			"dist/nodes/OneCConnectorTrigger/OneCConnectorTrigger.node.js"
 		]
 	},
 	"devDependencies": {

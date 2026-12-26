@@ -1,15 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type {
-	ICredentialDataDecryptedObject,
-	IHttpRequestOptions,
-	INode,
-	INodeTypes,
-} from 'n8n-workflow';
-import { injectDomainRestrictionFields, Workflow } from 'n8n-workflow';
+import type { ICredentialDataDecryptedObject, IHttpRequestOptions } from 'n8n-workflow';
+import { injectDomainRestrictionFields } from 'n8n-workflow';
 import { OneCODataApi } from '../../credentials/OneCODataApi.credentials';
 import { normalizeCredentials } from '../../nodes/shared/credentials';
-import { pressTest } from '../helpers/credential-test.cjs';
+import { pressTest, testRequest } from '../helpers/credential-test.cjs';
 import { EMPTY_BASE, startMockOData, TRADE_BASE } from '../mock/odata-server.cjs';
 
 const CYRILLIC_PATH = '/%D0%A2%D0%BE%D1%80%D0%B3%D0%BE%D0%B2%D0%BB%D1%8F';
@@ -44,7 +39,7 @@ test('normalizeCredentials builds the roots for /trade, a root publication and a
 	assert.equal(cyrillic.hsRoot, `https://1c.example.md${CYRILLIC_PATH}/hs/`);
 });
 
-test('normalizeCredentials refuses unsafe base URLs and allows http only on loopback', () => {
+test('normalizeCredentials refuses unsafe base URLs and allows http only inside the own network', () => {
 	for (const baseUrl of [
 		'1c.example.md/trade',
 		'https://user:pw@1c.example.md/trade',
@@ -53,7 +48,7 @@ test('normalizeCredentials refuses unsafe base URLs and allows http only on loop
 		'https://1c.example.md/trade?',
 		'https://1c.example.md/trade#',
 		'http://1c.example.md/trade',
-		'http://10.0.0.5/trade',
+		'http://134744072/trade',
 		'ftp://1c.example.md/trade',
 		'https://1c.example.md/trade/odata/standard.odata',
 		'https://1c.example.md/trade/OData/standard.odata/',
@@ -63,6 +58,8 @@ test('normalizeCredentials refuses unsafe base URLs and allows http only on loop
 	for (const baseUrl of [
 		'http://localhost:8080/trade',
 		'http://127.0.0.1/trade',
+		'http://10.0.0.5/trade',
+		'http://server/trade',
 		'http://127.10.0.1/trade',
 		'http://[::1]:8080/trade',
 	]) {
@@ -199,17 +196,7 @@ test('a publication named odata is accepted', async () => {
 	});
 });
 
-// Resolves a value with n8n's expression engine, with $credentials in scope as in a credential test.
-function resolveLikeN8n(value: string | undefined, credentials: ICredentialDataDecryptedObject) {
-	const node = { name: 'Test', type: 'noOp', typeVersion: 1, parameters: {} } as unknown as INode;
-	const nodeTypes = { getByNameAndVersion: () => undefined } as unknown as INodeTypes;
-	const workflow = new Workflow({ nodes: [node], connections: {}, active: false, nodeTypes });
-	const keys = { $credentials: credentials };
-	return workflow.expression.getParameterValue(value, null, 0, 0, node.name, [], 'internal', keys);
-}
-
 test('the credential test asks for the service document of the publication the nodes use', async () => {
-	const { request } = new OneCODataApi().test;
 	for (const baseUrl of [
 		'https://erp.example.md/trade',
 		'https://erp.example.md/trade ',
@@ -217,10 +204,7 @@ test('the credential test asks for the service document of the publication the n
 		'https://erp.example.md/trade/',
 	]) {
 		const credentials = creds({ baseUrl });
-		const options = await authenticate(credentials, {
-			...request,
-			baseURL: resolveLikeN8n(request.baseURL, credentials),
-		});
+		const options = await new OneCODataApi().authenticate(credentials, testRequest(credentials));
 		const sent = `${String(options.baseURL).replace(/\/+$/, '')}/${options.url.replace(/^\/+/, '')}`;
 		assert.equal(sent, `${normalizeCredentials(credentials).odataRoot}?$format=json`, baseUrl);
 	}

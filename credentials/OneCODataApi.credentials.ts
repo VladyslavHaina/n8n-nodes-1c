@@ -7,6 +7,7 @@ import type {
 	Icon,
 	INodeProperties,
 } from 'n8n-workflow';
+import { toConnector } from '../nodes/shared/connector';
 import { normalizeCredentials } from '../nodes/shared/credentials';
 import { MESSAGES, NOTHING_PUBLISHED, PASSWORD_EXPIRED } from '../nodes/shared/odata/errors';
 
@@ -31,6 +32,41 @@ export class OneCODataApi implements ICredentialType {
 
 	properties: INodeProperties[] = [
 		{
+			displayName: 'Connection',
+			name: 'connection',
+			type: 'options',
+			options: [
+				{ name: 'Direct', value: 'direct', description: 'The address of 1C opens from n8n' },
+				{
+					name: 'Through the 1C Connector',
+					value: 'connector',
+					description: '1C has no address that opens from n8n, so 1C calls n8n',
+				},
+			],
+			default: 'direct',
+		},
+		{
+			displayName: 'Connector URL',
+			name: 'baseUrl',
+			type: 'string',
+			required: true,
+			default: '',
+			placeholder: 'e.g. https://n8n.example.md/webhook/…/1c-connector',
+			description:
+				'The Production URL of the 1C:Enterprise Connector Trigger. Its workflow must be published.',
+			displayOptions: { show: { connection: ['connector'] } },
+		},
+		{
+			displayName: 'Connection Key',
+			name: 'connectorSecret',
+			type: 'string',
+			typeOptions: { password: true },
+			required: true,
+			default: '',
+			description: 'The key that 1C showed in Connection to n8n, the same as in the connector',
+			displayOptions: { show: { connection: ['connector'] } },
+		},
+		{
 			displayName: 'Publication URL',
 			name: 'baseUrl',
 			type: 'string',
@@ -38,7 +74,8 @@ export class OneCODataApi implements ICredentialType {
 			default: '',
 			placeholder: 'e.g. https://1c.example.md/trade',
 			description:
-				'Address of the 1C web publication, without /odata/standard.odata. Use https; http works only for localhost.',
+				'Address of the 1C web publication, without /odata/standard.odata. Use https; http works only inside your own network, and the password then travels unencrypted.',
+			displayOptions: { hide: { connection: ['connector'] } },
 		},
 		{
 			displayName: 'Username',
@@ -97,6 +134,7 @@ export class OneCODataApi implements ICredentialType {
 			type: 'string',
 			default: '',
 			description: 'Optional. The client ID of a Cloudflare Access service token.',
+			displayOptions: { hide: { connection: ['connector'] } },
 		},
 		{
 			displayName: 'Cloudflare Access Client Secret',
@@ -105,6 +143,7 @@ export class OneCODataApi implements ICredentialType {
 			typeOptions: { password: true },
 			default: '',
 			description: 'Optional. Sent only when both the client ID and the secret are set.',
+			displayOptions: { hide: { connection: ['connector'] } },
 		},
 	];
 
@@ -156,13 +195,16 @@ export class OneCODataApi implements ICredentialType {
 		}
 		const options: IHttpRequestOptions = { ...requestOptions, headers };
 		delete options.auth;
-		return options;
+		if (creds.connectorKey === undefined) return options;
+		const path = url.pathname.slice(creds.basePath.length) + url.search;
+		return toConnector(options, creds.origin + creds.basePath, path, creds.connectorKey);
 	};
 
 	test: ICredentialTestRequest = {
 		request: {
 			baseURL: '={{$credentials.baseUrl.trim()}}',
-			url: '/odata/standard.odata/?$format=json',
+			// Without a web server 1C has no OData, but then the extension answers.
+			url: '={{$credentials.connection === "connector" ? "/hs/n8n-polidataverse/v1/info" : "/odata/standard.odata/?$format=json"}}',
 			method: 'GET',
 			disableFollowRedirect: true,
 		},

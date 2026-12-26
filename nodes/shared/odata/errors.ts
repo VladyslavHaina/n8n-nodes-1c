@@ -1,5 +1,6 @@
 import type { INode, JsonObject } from 'n8n-workflow';
 import { ExpressionError, NodeApiError, NodeOperationError } from 'n8n-workflow';
+import { CONNECTOR_HEADER } from '../connector';
 import type { OneCErrorCode, RequestKind } from '../types';
 
 export const MESSAGES: Record<OneCErrorCode, string> = {
@@ -417,6 +418,62 @@ export function mapHttpError(
 		body: kind === 'hs' ? body : undefined,
 		retryable,
 	});
+}
+
+/** What the 1C Connector itself says; undefined when the answer is 1C's own. */
+export function mapConnectorError(
+	headers: Record<string, string>,
+	text: string,
+	kind: RequestKind,
+): OneCError | undefined {
+	const said = messageOf(asRecord(parseJson(text))?.message);
+	switch (headers[CONNECTOR_HEADER]) {
+		case 'answer':
+			return undefined;
+		case undefined:
+			return oneCError('NOT_PUBLISHED', {
+				message:
+					'No 1C Connector answers at this address. Activate its workflow and copy its Production URL into the credential.',
+			});
+		case 'key':
+			return oneCError('AUTH_FAILED', {
+				message: 'The 1C Connector refused the connection key. Copy it again from 1C.',
+			});
+		case 'offline':
+			return oneCError('UNREACHABLE', {
+				message: said
+					? `1C is not connected: it last called n8n at ${said}. The request did not reach 1C. Check the n8n settings in 1C.`
+					: '1C is not connected: it has not called n8n yet. The request did not reach 1C. Check the n8n settings in 1C.',
+			});
+		case 'failed':
+			return oneCError('UNREACHABLE', {
+				message: `1C is connected but could not run the request: ${said ?? 'no reason given'}`,
+			});
+		case 'unanswered':
+			return oneCError('TIMEOUT', {
+				message:
+					'1C took the request but did not answer in time. It is not known whether a change was saved: check in 1C before you try again.',
+				retryable: !isLongComputation(kind),
+			});
+		case 'lost':
+			return oneCError('UNAVAILABLE', {
+				message:
+					'n8n was restarted while 1C worked on the request. It is not known whether a change was saved: check in 1C before you try again.',
+				retryable: true,
+			});
+		case 'full':
+		case 'busy':
+			return oneCError('BUSY', {
+				message:
+					'1C is connected but busy with other requests, so this one did not reach it. Try again later.',
+			});
+		case 'too-large':
+			return oneCError('RESPONSE_TOO_LARGE');
+		default:
+			return oneCError('BAD_RESPONSE', {
+				message: `The 1C Connector refused the request (${headers[CONNECTOR_HEADER]}).`,
+			});
+	}
 }
 
 const RETRYABLE_UNREACHABLE = new Set([

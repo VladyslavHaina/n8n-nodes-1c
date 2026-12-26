@@ -320,7 +320,8 @@ test(
 				.map(({ json }) => String(json.Description ?? json.error))
 				.filter((text) => /^Only in|https/.test(text)),
 		);
-		const refused = 'The publication address must use https (http only for localhost)';
+		const refused =
+			'The address must use https. Plain http works only inside your own network, such as http://192.168.1.10/trade or http://server/trade';
 		assert.deepEqual(seen, [['Only in A'], ['Only in B'], ['Only in A'], [refused], ['Only in B']]);
 		for (const mock of [first, second]) {
 			const paths = mock.log.map((entry) => entry.path.split('/').pop());

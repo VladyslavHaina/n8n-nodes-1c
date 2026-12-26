@@ -248,6 +248,20 @@ test('getNodeParameter reads dotted paths, item values and locators, and throws 
 	assert.equal(ctx.isToolExecution(), false);
 });
 
+test('evaluateExpression is that of n8n: the input item, earlier nodes, and a second = is text', () => {
+	const fn = createExecuteContext({
+		items: [{ json: { lines: [{ sku: 'A' }, { sku: 'B' }] } }],
+		nodeOutputs: { Webhook: [{ json: { lines: [{ sku: 'X' }] } }] },
+	});
+	const cases: Array<[string, unknown]> = [
+		['{{ $json.lines[1].sku }}', 'B'],
+		['{{ $input.first().json.lines.length }}', 2],
+		["{{ $('Webhook').item.json.lines[0].sku }}", 'X'],
+		['={{ $json.lines.length }}', '=2'],
+	];
+	for (const [text, value] of cases) assert.equal(fn.evaluateExpression(text, 0), value, text);
+});
+
 test('the poll context keeps static data across polls and can freeze the clock', () => {
 	const staticData = {};
 	const first = createPollContext({ staticData, now: '2026-03-29T00:30:00Z', mode: 'manual' });

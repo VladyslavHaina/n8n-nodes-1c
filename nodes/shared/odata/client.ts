@@ -16,9 +16,11 @@ import {
 	TIMEOUT_VIRTUAL_MS,
 	TOOL_RETRY_MAX_ATTEMPTS,
 } from '../constants';
+import { throughConnector } from '../connector';
 import type { ClientContext, ODataRequest, ODataResponse, RequestKind } from '../types';
 import {
 	isHtmlPage,
+	mapConnectorError,
 	mapHttpError,
 	mapNetworkError,
 	OneCError,
@@ -188,7 +190,11 @@ async function attemptOnce(
 		: ctx.fn;
 	let raw: unknown;
 	try {
-		raw = await ctx.fn.helpers.httpRequestWithAuthentication.call(self, 'oneCODataApi', options);
+		const request = async (one: IHttpRequestOptions): Promise<unknown> =>
+			await ctx.fn.helpers.httpRequestWithAuthentication.call(self, 'oneCODataApi', one);
+		raw = await (ctx.creds.connectorKey === undefined
+			? request(options)
+			: throughConnector(request, options));
 	} catch (error) {
 		const timedOut = deadline?.aborted && !signal?.aborted;
 		return { error: timedOut ? oneCError('TIMEOUT') : mapNetworkError(error, kind) };
@@ -196,6 +202,11 @@ async function attemptOnce(
 		release(key);
 	}
 	const response = toRawResponse(raw);
+	if (ctx.creds.connectorKey !== undefined) {
+		const said = utf8.decode(response.body.subarray(0, 2000));
+		const error = mapConnectorError(response.headers, said, kind);
+		if (error) return { error };
+	}
 	if (response.status >= 200 && response.status < 300) return { response };
 	const text = utf8.decode(response.body);
 	return {
