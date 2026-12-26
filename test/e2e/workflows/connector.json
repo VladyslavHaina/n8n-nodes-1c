@@ -1,0 +1,19 @@
+{
+	"id": "e2e1cConnector01",
+	"name": "e2e 1C Connector",
+	"active": false,
+	"settings": { "executionOrder": "v1", "timezone": "Europe/Chisinau" },
+	"connections": {},
+	"nodes": [
+		{
+			"id": "0b5c1e0a-0010-4000-8000-000000000001",
+			"name": "1C Connector",
+			"type": "@polidataverse/n8n-nodes-1c.oneCConnectorTrigger",
+			"typeVersion": 2,
+			"position": [0, 0],
+			"webhookId": "__CONNECTOR_WEBHOOK_ID__",
+			"parameters": {},
+			"credentials": { "oneCConnectorApi": { "id": "e2eConnectorKey1", "name": "1C Connector" } }
+		}
+	]
+}
