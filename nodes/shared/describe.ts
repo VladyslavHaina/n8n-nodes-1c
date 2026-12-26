@@ -1,5 +1,5 @@
 import { extensionRequest } from './extension';
-import { OneCError } from './odata/errors';
+import { invalid, OneCError } from './odata/errors';
 import {
 	entityTypeOf,
 	navigationTargetSet,
@@ -105,6 +105,23 @@ interface Known {
 }
 
 const BINARY = new Set(['Edm.Binary', 'Edm.Stream']);
+
+/** Here 1C's library keeps contacts and added fields. */
+export const ADDED_TABLES = new Set([
+	'КонтактнаяИнформация',
+	'ДополнительныеРеквизиты',
+	'ContactInformation',
+	'AdditionalAttributes',
+]);
+
+/** An update replaces all rows of a table, and the library drops those that are not as it writes them. */
+export function refuseAddedTables(data: Record<string, unknown>, place = ''): void {
+	const table = Object.keys(data).find((name) => ADDED_TABLES.has(name));
+	if (table === undefined) return;
+	throw invalid(
+		`${place}${table}: this would delete the other contacts or added fields of the record. Use the Contact and Added fields of the form, or contacts and added in Save Several Together. They need the 1C extension.`,
+	);
+}
 
 const REMEMBER_MISSING_MS = 5 * 60_000;
 // No extension, an old one, or a user without its role.

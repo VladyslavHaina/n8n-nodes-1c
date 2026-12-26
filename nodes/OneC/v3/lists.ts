@@ -8,7 +8,7 @@ import type {
 } from 'n8n-workflow';
 import { MAX_OR_VALUES, MIN_SEARCH_LENGTH } from '../../shared/constants';
 import type { AddedField, FieldInfo, ListedObject, ObjectInfo } from '../../shared/describe';
-import { describeList, labelOf, objectInfo, titleOf } from '../../shared/describe';
+import { ADDED_TABLES, describeList, labelOf, objectInfo, titleOf } from '../../shared/describe';
 import { extensionRequest, requireExtension } from '../../shared/extension';
 import type { AccountPlan, Choice, PricePlan, StockPlan } from '../../shared/finder';
 import { findProducts, recordOptions } from '../../shared/finder';
@@ -627,15 +627,8 @@ export const loadOptions = {
 const FORM_FIELDS = 8;
 const FORM_COLUMNS = 4;
 const FILLED_BY_1C = new Set(['Number', 'Code']);
-// The library keeps contacts, added fields and translations here; people do not fill in these rows.
-const LIBRARY_TABLES = new Set([
-	'Представления',
-	'Presentations',
-	'КонтактнаяИнформация',
-	'ДополнительныеРеквизиты',
-	'ContactInformation',
-	'AdditionalAttributes',
-]);
+// Contacts and added fields have entries of their own, and 1C itself keeps the translations.
+const LIBRARY_TABLES = new Set([...ADDED_TABLES, 'Представления', 'Presentations']);
 
 /** n8n takes away a form whose list failed without a word, so what went wrong stands in its place. */
 async function mapped(
@@ -734,9 +727,9 @@ const getRecordColumns: Mapping = async function () {
 			entry: formField(one, { removed: !isOpen || !shown.has(one) }),
 			last: isLast(one),
 		}));
-		const isOwn = ({ name, off }: Table) => !off && !LIBRARY_TABLES.has(name);
-		const first = info.tables.find(isOwn);
-		const ofTables = info.tables.flatMap((table) => {
+		const tables = info.tables.filter(({ name }) => !LIBRARY_TABLES.has(name));
+		const first = tables.find(({ off }) => !off);
+		const ofTables = tables.flatMap((table) => {
 			const columns = table.fields.filter(
 				({ field: name }) => !['Ref_Key', 'LineNumber'].includes(name),
 			);
@@ -746,7 +739,7 @@ const getRecordColumns: Mapping = async function () {
 				entry: field(`${table.name}.${one.name}`, `${table.label} › ${formLabel(one)}`, {
 					removed: !open.has(one),
 				}),
-				last: !isOwn(table) || isLast(one),
+				last: table.off || isLast(one),
 			}));
 		});
 		const byTitle = [...ofHeader].sort((a, b) =>

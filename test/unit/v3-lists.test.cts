@@ -398,6 +398,27 @@ test('the form of a task leaves out what 1C itself links and sets', T, async (t)
 	assert.deepEqual(values(filter).sort(), ['BusinessProcess', 'Description', 'Executed']);
 });
 
+test(
+	'the form has no columns of the tables of contacts, added fields and translations',
+	T,
+	async (t) => {
+		const mock = await start(t);
+		const rows = 'Collection(StandardODATA.Document_ЗаказКлиента_Товары_RowType)';
+		const tables = ['ContactInformation', 'ДополнительныеРеквизиты', 'Представления', 'Товары'];
+		const catalog = Object.fromEntries(tables.map((table) => [table, rows]));
+		for (const operation of ['create', 'update', 'createOrUpdate']) {
+			mock.odata.set({ failNext: { status: 200, body: edmxWith('Catalog_Партнеры', catalog) } });
+			const { fields } = await form(mock, 'getRecordColumns', {
+				operation,
+				object: picked('Catalog_Партнеры'),
+			});
+			const shown = new Set(fields.map(({ id }) => id.split('.')[0]));
+			shown.delete('sourceId');
+			assert.deepEqual([...shown], ['Товары'], operation);
+		}
+	},
+);
+
 test('the form of a register row requires its keys', T, async (t) => {
 	const mock = await start(t);
 	const { fields } = await form(mock, 'getRowColumns', { register: picked(RATES) });

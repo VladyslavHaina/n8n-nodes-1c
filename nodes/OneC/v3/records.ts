@@ -1,7 +1,7 @@
 import type { IDataObject, INodeExecutionData } from 'n8n-workflow';
 import { MAX_LIMIT } from '../../shared/constants';
 import type { ObjectInfo } from '../../shared/describe';
-import { objectInfo } from '../../shared/describe';
+import { objectInfo, refuseAddedTables } from '../../shared/describe';
 import { batchVersion, requireExtension, saveBatch } from '../../shared/extension';
 import { invalid, isRow, OneCError, oneCError } from '../../shared/odata/errors';
 import { buildFilter, wholeDay } from '../../shared/odata/filter';
@@ -496,6 +496,7 @@ async function changeRecord(
 	values: Row,
 	expectedDataVersion = '',
 ): Promise<INodeExecutionData[]> {
+	refuseAddedTables(values.data as Row);
 	const how = { key, repost: true, oneStepOnly: true, expectedDataVersion };
 	return await withReason(ctx, set, key, runOld(ctx, runRecord, 'update', { ...values, ...how }));
 }
@@ -633,6 +634,7 @@ async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<
 		item.id = await recordKey(ctx, set, known, `${place}, record`);
 		item.mode = 'update';
 	}
+	if (item.mode === 'update') refuseAddedTables(data, `${place}, `);
 	// The extension itself dates a document, by the clock of 1C.
 	const undated = item.mode === 'create' && !filled && t.kind !== 'document';
 	item.data = await prepare(ctx, t, undated ? dated(ctx, o, data) : data, true, rules);
