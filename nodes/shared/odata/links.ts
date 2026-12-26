@@ -2,6 +2,7 @@ import {
 	MAX_LIMIT,
 	MAX_LITERAL_LENGTH,
 	MAX_OR_VALUES,
+	MAX_SEARCH_WORDS,
 	MIN_SEARCH_LENGTH,
 	TOOL_MAX_LITERAL_LENGTH,
 } from '../constants';
@@ -320,14 +321,11 @@ async function searchFields(
 	fields: Map<string, string>,
 	names: string[],
 ): Promise<string[]> {
-	const { search = [], fields: described = [] } =
-		(await describeObject(ctx.client, model, set)) ?? {};
-	// 1C cannot compare a text without a limit.
-	const unlimited = described.filter(({ length }) => length === 0).map(({ name }) => name);
+	const search = (await describeObject(ctx.client, model, set))?.search ?? [];
 	return search.filter(
 		(name) =>
 			fields.get(name) === 'Edm.String' &&
-			![...names, ...unlimited].includes(name) &&
+			!names.includes(name) &&
 			!(ctx.toolMode && isPrivate(name)),
 	);
 }
@@ -430,7 +428,7 @@ async function notOne(
 	);
 }
 
-/** Records with a word of the text in the name, or with a number that ends in it. */
+/** Records with all the words of the text, or else with any; of a number people often know only the end. */
 async function closest(
 	ctx: ActionContext,
 	set: string,
@@ -442,21 +440,27 @@ async function closest(
 		.replace(/[%_^[\]]/g, ' ')
 		.split(/\s+/)
 		.filter(Boolean);
-	// Short words, such as SRL or ООО, are in too many names.
-	const telling = words.filter((word) => word.length > 3);
-	const conditions = (telling.length > 0 ? telling : words).flatMap((word) =>
-		nameFields(fields).flatMap((name) => {
+	const test = (word: string): string[] => {
+		const patterns = nameFields(fields).flatMap((name) => {
 			if (fields.get(name) !== 'Edm.String') return [];
 			if (name === 'Number') return [`like(Number, ${stringLiteral(`%${word}`)})`];
 			if (word.length < MIN_SEARCH_LENGTH) return [];
 			const pattern = likePattern(word, { mode: 'contains', ignoreDiacritics: true });
 			return [`like(${name}, ${stringLiteral(pattern)})`];
-		}),
-	);
-	if (conditions.length === 0) return [];
-	const any = conditions.slice(0, MAX_OR_VALUES).join(' or ');
-	const query = lookup(fields, folder, any, [...SHOWN, 'DeletionMark'], true);
-	return await fetchRows(ctx.client, entityPath(set), query, MAX_NAMED);
+		});
+		return patterns.length > 0 ? [`(${patterns.join(' or ')})`] : [];
+	};
+	// Short words, such as SRL or ООО, are in too many names.
+	const telling = words.filter((word) => word.length > 3);
+	const all = words.flatMap(test).slice(0, MAX_SEARCH_WORDS).join(' and ');
+	const any = (telling.length > 0 ? telling : words).flatMap(test).slice(0, MAX_SEARCH_WORDS);
+	for (const condition of new Set([all, any.join(' or ')])) {
+		if (condition === '') return [];
+		const query = lookup(fields, folder, condition, [...SHOWN, 'DeletionMark'], true);
+		const rows = await fetchRows(ctx.client, entityPath(set), query, MAX_NAMED);
+		if (rows.length > 0) return rows;
+	}
+	return [];
 }
 
 interface Wanted {

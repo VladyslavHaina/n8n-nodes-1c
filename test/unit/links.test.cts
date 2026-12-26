@@ -558,8 +558,8 @@ test('a failed lookup is not remembered for the next item', T, async (t) => {
 	const { Ref_Key: key } = mock.addRow(CLIENTS, { Description: 'Client nou SRL' });
 	const [order] = await runRecord({ ...ctx, itemIndex: 1 }, 'create');
 	assert.equal(order.json.Контрагент_Key, key);
-	// One for the name and one for what comes close to it, then again one for the name.
-	assert.equal(lookups(mock).length, 3);
+	// One for the name and two for what comes close to it, then again one for the name.
+	assert.equal(lookups(mock).length, 4);
 });
 
 type Answer = { status: number; body?: unknown } | Error;
@@ -787,6 +787,8 @@ test('a record that is not clear says which ones come close', T, async (t) => {
 			/^Record: 1C has no record in Document_ЗаказКлиента for 2 by number\. .* Close to it: ЗК00-000002, 2026-11-21 \(00000902-/,
 		],
 		[ITEMS, 'Чайник электрический Tefal', /Close to it: Чайник .*, marked for deletion \(/],
+		// All the words are better than any of them.
+		[ITEMS, 'Смартфон A15', /Close to it: Смартфон Samsung Galaxy A15, code \d+ \([^;]*\)\.$/],
 		[CLIENTS, 'Zzzz', /give its key\.$/],
 		[
 			ORDERS,
