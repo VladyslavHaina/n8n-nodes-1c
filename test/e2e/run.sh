@@ -600,9 +600,9 @@ shop() { # shop <number> <name> <the rest of the customer as JSON> <file>
 shop 1 "Ion Popa" "" shop-1.json
 shop 1 "Ion Popa" "" shop-again.json
 shop 2 "Maria Rusu" ',"fiscal_code":""' shop-2.json
-shop 3 "Renamed by a stranger" ',"fiscal_code":" 1003600012345 "' shop-3.json
+shop 3 "Renamed by a stranger" ',"fiscal_code":"1003 600 012345"' shop-3.json
 shop 4 "Beta Test SRL" ',"fiscal_code":"1000000000001"' shop-4.json
-shop 5 "Beta Test SRL, again" ',"fiscal_code":"1000000000001 "' shop-5.json
+shop 5 "Beta Test SRL, again" ',"fiscal_code":"MD1000000000001"' shop-5.json
 shop 6 "Ana Rotaru" ',"fiscal_code":"order-1"' shop-6.json
 shop "" "Without a number" "" shop-none.json
 curl -s "$CTL/rows?set=$CLIENTS" -o "$RUN/shop-clients.json"
@@ -610,8 +610,8 @@ curl -s "$CTL/rows?set=$ORDERS" -o "$RUN/shop-orders.json"
 SHOP='const read = (name) => parse(fs.readFileSync(process.argv[1].replace("shop-orders", name), "utf8")); const old = read("shop-before"); const clients = read("shop-clients"); const added = clients.slice(old.length).map((c) => c.Description); const order = (n) => d.filter((o) => String(o.Комментарий).startsWith("Website order " + n + ",")); const buyer = (n) => clients.find((c) => c.Ref_Key === order(n)[0]?.Контрагент_Key)?.Description;'
 assert_js "the same order twice is one order, and the answer says so" "$RUN/shop-orders.json" "{ $SHOP const [a, b] = [read(\"shop-1\"), read(\"shop-again\")]; [order(1).length === 1 && a.key === b.key && a.repeated === false && b.repeated === true, [a, b]] }"
 assert_js "a buyer without a fiscal code is a new customer, not the one whose code is the word none" "$RUN/shop-orders.json" "{ $SHOP [buyer(1) === \"Ion Popa\" && buyer(2) === \"Maria Rusu\", [buyer(1), buyer(2)]] }"
-assert_js "a code with spaces around it finds its customer, whose name stays" "$RUN/shop-orders.json" "{ $SHOP [buyer(3) === \"Alfa-Trade SRL\" && /Renamed by a stranger/.test(order(3)[0].Комментарий), [buyer(3), order(3)[0]?.Комментарий]] }"
-assert_js "each new buyer is one customer, and nobody else has changed" "$RUN/shop-orders.json" "{ $SHOP [added.join() === \"Ion Popa,Maria Rusu,Beta Test SRL,Ana Rotaru\" && buyer(4) === buyer(5) && JSON.stringify(clients.slice(0, old.length)) === JSON.stringify(old), added] }"
+assert_js "a code typed with spaces finds its customer, whose name stays" "$RUN/shop-orders.json" "{ $SHOP [buyer(3) === \"Alfa-Trade SRL\" && /Renamed by a stranger/.test(order(3)[0].Комментарий), [buyer(3), order(3)[0]?.Комментарий]] }"
+assert_js "each new buyer is one customer, also with MD before the code, and nobody else has changed" "$RUN/shop-orders.json" "{ $SHOP [added.join() === \"Ion Popa,Maria Rusu,Beta Test SRL,Ana Rotaru\" && buyer(4) === buyer(5) && JSON.stringify(clients.slice(0, old.length)) === JSON.stringify(old), added] }"
 assert_js "a typed code like the number of an order is not the customer of that order" "$RUN/shop-orders.json" "{ $SHOP [buyer(1) === \"Ion Popa\" && buyer(6) === \"Ana Rotaru\", [buyer(1), buyer(6)]] }"
 assert_js "an order without a number stops, and 1C gets nothing" "$RUN/shop-orders.json" "{ $SHOP const answer = read(\"shop-none\"); [!answer.key && order(\"\").length === 0 && !added.includes(\"Without a number\"), answer] }"
 assert_js "every order has both rows with their sums, and the total" "$RUN/shop-orders.json" "{ $SHOP const all = [1, 2, 3, 4, 5, 6].map((n) => order(n)[0] || {}); [all.every((o) => o.СуммаДокумента === 14498 && o.Товары.map((r) => r.Сумма).join() === \"7998,6500\" && new Set(o.Товары.map((r) => r.Номенклатура_Key)).size === 2), all.map((o) => o.СуммаДокумента)] }"

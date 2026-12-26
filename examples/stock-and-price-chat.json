@@ -7,9 +7,9 @@
 			"typeVersion": 1,
 			"position": [-20, -240],
 			"parameters": {
-				"content": "## Stock and price for a chat\n1. Open the 1C node and choose your credential; Access: Read only is enough.\n2. **Found in This 1C** fills itself. Choose what is red, such as the price type.\n3. Press **Open chat** and type a product name, an article or a code, not a sentence.\n4. For a chat with customers turn on *Make Chat Publicly Available* in the first node, then publish the workflow.",
+				"content": "## Stock and price for a chat\n1. Open the 1C node and choose your credential; Access: Read only is enough.\n2. Close the node and open it again. If you see a round arrow beside **Found in This 1C**, press it: the lists are then those of your 1C. Choose what is red, such as the price type.\n3. Press **Open chat** and type a product name, an article or a code, not a sentence.\n4. For a chat with customers turn on *Make Chat Publicly Available* in the first node, then publish the workflow.",
 				"width": 640,
-				"height": 190
+				"height": 220
 			}
 		},
 		{
