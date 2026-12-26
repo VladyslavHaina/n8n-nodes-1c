@@ -72,8 +72,10 @@ function test(
 		return `${field} ${compare} ${add('text', String(value))}`;
 	}
 	if (type === 'Edm.DateTime') {
-		const date = normalizeDateTime(localTime(value, ctx.timeZone) as string);
-		return `${field} ${compare} ${add('date', date)}`;
+		const at = (one: unknown) =>
+			add('date', normalizeDateTime(localTime(one, ctx.timeZone) as string));
+		if (row.until === undefined) return `${field} ${compare} ${at(value)}`;
+		return `${operator === 'eq' ? '' : 'NOT '}(${field} BETWEEN ${at(value)} AND ${at(row.until)})`;
 	}
 	if (type === 'Edm.Boolean') {
 		const yes = booleanLiteral(value as boolean | string) === 'true';

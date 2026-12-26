@@ -765,7 +765,7 @@ test('a record is given by its key, a 1C link, number, code, name or fields', T,
 	assert.ok(
 		lookups(mock).some((entry) =>
 			param(entry, '$filter')?.includes(
-				"(Date ge datetime'2026-11-21T00:00:00') and (Date le datetime'2026-11-21T23:59:59')",
+				"(Date ge datetime'2026-11-21T00:00:00' and Date le datetime'2026-11-21T23:59:59')",
 			),
 		),
 	);

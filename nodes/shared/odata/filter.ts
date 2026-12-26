@@ -6,7 +6,14 @@ import {
 } from '../constants';
 import type { FilterRow, FilterTarget } from '../types';
 import { invalid, oneCError, PUBLISH_HINT } from './errors';
-import { assertCleanText, guidLiteral, literalFor, localTime, stringLiteral } from './literals';
+import {
+	assertCleanText,
+	guidLiteral,
+	literalFor,
+	localTime,
+	periodTime,
+	stringLiteral,
+} from './literals';
 import { setKind } from './metadata';
 import { assertName, likePattern, PATH_STYLE_HINT } from './url';
 
@@ -33,6 +40,19 @@ function resolveField(field: unknown, target: FilterTarget): string {
 	throw oneCError('NAME_NOT_FOUND', {
 		message: `The field ${field} in a filter or condition row is not in the 1C metadata of this object. ${PUBLISH_HINT}`,
 	});
+}
+
+/**
+ * A day without a time, also the first moment of a day such as {{ $today }}, means that whole day: documents have a
+ * time. Less Than and Greater Than or Equal are right as they are.
+ */
+export function wholeDay(row: FilterRow, timeZone: string): FilterRow {
+	if (row.type !== 'Edm.DateTime') return row;
+	const value = periodTime(row.value, timeZone);
+	if (typeof value !== 'string' || !/^\s*\d{4}-\d{2}-\d{2}\s*$/.test(value)) return { ...row, value };
+	const until = `${value.trim()}T23:59:59`;
+	if (row.operator === 'le' || row.operator === 'gt') return { ...row, value: until };
+	return { ...row, value, ...(row.operator === 'eq' || row.operator === 'ne' ? { until } : {}) };
 }
 
 function textOf(value: unknown): string {
@@ -116,15 +136,19 @@ function condition(row: FilterRow, target: FilterTarget, opts: FilterOptions): s
 	) {
 		throw invalid(`A value is required for ${field}.`);
 	}
-	const literal =
-		type === 'Edm.String'
-			? stringLiteral(textOf(row.value), maxLength)
-			: literalFor(
-					type,
-					type === 'Edm.DateTime' && opts.timeZone
-						? localTime(row.value, opts.timeZone)
-						: row.value,
-				);
+	if (type === 'Edm.String') {
+		return `${field} ${operator} ${stringLiteral(textOf(row.value), maxLength)}`;
+	}
+	const literal = literalFor(
+		type,
+		type === 'Edm.DateTime' && opts.timeZone ? localTime(row.value, opts.timeZone) : row.value,
+	);
+	if (row.until !== undefined) {
+		const until = literalFor(type, row.until);
+		return operator === 'eq'
+			? `${field} ge ${literal} and ${field} le ${until}`
+			: `${field} lt ${literal} or ${field} gt ${until}`;
+	}
 	return `${field} ${operator} ${literal}`;
 }
 

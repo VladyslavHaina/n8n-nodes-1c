@@ -137,6 +137,8 @@ export interface FilterRow {
 	/** Set by fieldPath only, never read from the form: the field as OData names it, and its type. */
 	path?: string;
 	type?: string;
+	/** Set by wholeDay only: the last moment of the day that Equals and Not Equals mean. */
+	until?: string;
 }
 
 export interface FilterTarget {

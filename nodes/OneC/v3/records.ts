@@ -4,7 +4,7 @@ import type { ObjectInfo } from '../../shared/describe';
 import { objectInfo } from '../../shared/describe';
 import { batchVersion, requireExtension, saveBatch } from '../../shared/extension';
 import { invalid, isRow, OneCError, oneCError } from '../../shared/odata/errors';
-import { buildFilter } from '../../shared/odata/filter';
+import { buildFilter, wholeDay } from '../../shared/odata/filter';
 import { recordKey } from '../../shared/odata/links';
 import { assertCleanText, isGuid, localTime, nowLocal } from '../../shared/odata/literals';
 import { entityTypeOf, setKind } from '../../shared/odata/metadata';
@@ -160,7 +160,8 @@ export function sortRows(rules: SortRule[]): Row[] {
 export const getMany: Operation = async (ctx) => {
 	const o = await chosen(ctx, objectOf(ctx));
 	const { set, model, types, info } = o;
-	const { rows, onTables } = await resolveFilters(ctx, model, set, types, filterForm(ctx));
+	const { rows: found, onTables } = await resolveFilters(ctx, model, set, types, filterForm(ctx));
+	const rows = found.map((row) => wholeDay(row, ctx.timeZone));
 	const rules = await sortForm(ctx, o);
 	if (rules.length === 0 && DATED.has(setKind(set))) {
 		const path = await fieldPath(ctx, model, set, types, 'Date', 'Date');
@@ -204,7 +205,7 @@ export const getMany: Operation = async (ctx) => {
 		);
 	}
 	const { max, returnAll, skip } = limitsOf(ctx);
-	const found = await keysByRows(ctx, model, set, rows, {
+	const matches = await keysByRows(ctx, model, set, rows, {
 		combine,
 		search: searchText === '' ? undefined : { text: searchText, fields: searchFields },
 		sort: rules,
@@ -213,11 +214,11 @@ export const getMany: Operation = async (ctx) => {
 		limit: returnAll ? MAX_LIMIT + 1 : max,
 		skip,
 	});
-	const read = { ...values, keys: found.keys, allowedOnly: found.partly === true };
+	const read = { ...values, keys: matches.keys, allowedOnly: matches.partly === true };
 	const items = show(await runOld(ctx, runRecord, 'getMany', read));
 	const last = items.slice(-1)[0] as INodeExecutionData | undefined;
-	if (ctx.toolMode && found.more && last !== undefined) last.json.truncated = true;
-	return found.partly && last !== undefined ? partly(items) : items;
+	if (ctx.toolMode && matches.more && last !== undefined) last.json.truncated = true;
+	return matches.partly && last !== undefined ? partly(items) : items;
 };
 
 /** The Source ID, as version 2 takes its Idempotency Key: both give a record the same key. */

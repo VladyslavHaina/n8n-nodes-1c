@@ -1,7 +1,7 @@
 import type { INodeExecutionData } from 'n8n-workflow';
 import { objectInfo } from '../../shared/describe';
 import { invalid } from '../../shared/odata/errors';
-import { buildFilter } from '../../shared/odata/filter';
+import { buildFilter, wholeDay } from '../../shared/odata/filter';
 import { nowLocal, stringLiteral } from '../../shared/odata/literals';
 import {
 	entityTypeOf,
@@ -103,7 +103,7 @@ export const getRows: Operation = async (ctx) => {
 	const values: Row = {
 		register,
 		...period,
-		resolvedFilters: rows,
+		resolvedFilters: rows.map((row) => wholeDay(row, ctx.timeZone)),
 		resolvedSort: sortRows(await sortForm(ctx, at)),
 		moreFilter: more.length > 0 ? more.join(' and ') : null,
 		accountCodes: total ? codes.join(',') : '',

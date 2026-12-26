@@ -7,10 +7,10 @@ import {
 	TOOL_MAX_LITERAL_LENGTH,
 } from '../constants';
 import { objectInfo } from '../describe';
-import type { ActionContext, FilterRow, ODataModel } from '../types';
+import type { ActionContext, ODataModel } from '../types';
 import { uuidFromKey } from '../uuid';
 import { invalid, isRow, OneCError, oneCError, parseJson } from './errors';
-import { buildFilter } from './filter';
+import { buildFilter, wholeDay } from './filter';
 import { EMPTY_GUID, isGuid, stringLiteral } from './literals';
 import { entityTypeOf, navigationTargetSet } from './metadata';
 import { fetchRows } from './paging';
@@ -350,17 +350,9 @@ async function byFields(
 		throw invalid(`${label}: only fields of the record itself can say which one is meant.`);
 	}
 	const { toolMode, timeZone } = ctx;
-	const filter = buildFilter(rows.flatMap(wholeDay), { fields }, 'and', { toolMode, timeZone });
+	const days = rows.map((row) => wholeDay(row, timeZone));
+	const filter = buildFilter(days, { fields }, 'and', { toolMode, timeZone });
 	return await matching(ctx, model, set, folder, filter as string);
-}
-
-/** A date without a time means that day: documents have a time. */
-function wholeDay(row: FilterRow): FilterRow[] {
-	if (row.type !== 'Edm.DateTime' || !/^\d{4}-\d{2}-\d{2}$/.test(String(row.value))) return [row];
-	return [
-		{ ...row, operator: 'ge' },
-		{ ...row, operator: 'le', value: `${String(row.value)}T23:59:59` },
-	];
 }
 
 function named(row: Row): string {

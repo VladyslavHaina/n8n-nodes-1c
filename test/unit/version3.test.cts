@@ -532,6 +532,84 @@ test('Get Many gives documents newest first, without marked ones and folders', T
 	assert.equal(unset.message, 'Choose a field in each filter.');
 });
 
+/** The day of an order as a builder types it, and as {{ $today }} gives it in the zone of the workflow. */
+const midnight = { toISO: () => '2026-11-21T00:00:00.000-05:00' } as unknown as string;
+const DAYS = ['2026-11-21', midnight, '2026-11-21T00:00:00.000-05:00'];
+const FROM = "datetime'2026-11-21T00:00:00'";
+const TO = "datetime'2026-11-21T23:59:59'";
+
+test('a day without a time is the whole day in Filters, for each operator', T, async (t) => {
+	const mock = await start(t);
+	const cases: Array<[string, string, string[]]> = [
+		['eq', `Date ge ${FROM} and Date le ${TO}`, ['2']],
+		['ne', `Date lt ${FROM} or Date gt ${TO}`, ['3', '1']],
+		['le', `Date le ${TO}`, ['2', '1']],
+		['gt', `Date gt ${TO}`, ['3']],
+		['lt', `Date lt ${FROM}`, ['1']],
+		['ge', `Date ge ${FROM}`, ['3', '2']],
+	];
+	for (const [operator, filter, expected] of cases) {
+		for (const day of DAYS) {
+			const more = { ...filters(['Date', operator, day]), options: { includeDeleted: true } };
+			const rows = await run(mock, record('getMany', ORDERS, more));
+			const label = `${operator} ${String(day)}`;
+			assert.equal(asked(mock).$filter, `((${filter}))`, label);
+			assert.deepEqual(
+				rows.map(({ Number: number }) => String(number).slice(-1)),
+				expected,
+				label,
+			);
+		}
+	}
+	// A moment stays a moment, also midnight when it is typed.
+	for (const moment of ['2026-11-21T00:00:00', '2026-11-21T14:30']) {
+		await run(mock, record('getMany', ORDERS, filters(['Date', 'le', moment])));
+		assert.match(String(asked(mock).$filter), new RegExp(`Date le datetime'${moment}`));
+	}
+	// Both conditions of a day stay together beside another one.
+	const any = { ...filters(['Date', 'eq', DAYS[0]], ['Number', 'eq', 'x']) };
+	await run(mock, record('getMany', ORDERS, { ...any, options: { combine: 'or' } }));
+	assert.ok(asked(mock).$filter.includes(`(Date ge ${FROM} and Date le ${TO}) or (Number eq 'x')`));
+	// Versions 1 and 2 mean midnight, as before.
+	const older = { conditions: [{ field: 'Date', operator: 'eq', value: '2026-11-21' }] };
+	const version2 = { resource: 'record', operation: 'getMany', entitySet: ORDERS, filters: older };
+	assert.deepEqual(await run(mock, version2, { version: 2 }), []);
+	assert.ok(asked(mock).$filter.startsWith(`((Date eq ${FROM}))`));
+});
+
+test('a day is whole in Get Rows and beside a condition on table rows too', T, async (t) => {
+	const mock = await start(t, { table: { columns: ['Ref_Key'], rows: [] } });
+	const rows = { ...filters(['Period', 'eq', midnight]), view: 'records' };
+	await run(mock, register('getRows', STOCK, rows));
+	assert.equal(asked(mock).$filter, `((Period ge ${FROM} and Period le ${TO}))`);
+	const day = { name: 'P1', type: 'date', value: '2026-11-21T00:00:00' };
+	const last = { ...day, value: '2026-11-21T23:59:59' };
+	for (const [operator, text, parameters] of [
+		['eq', '(T.Date BETWEEN &P1 AND &P2)', [day, { ...last, name: 'P2' }]],
+		['ne', 'NOT (T.Date BETWEEN &P1 AND &P2)', [day, { ...last, name: 'P2' }]],
+		['le', 'T.Date <= &P1', [last]],
+		['gt', 'T.Date > &P1', [last]],
+		['lt', 'T.Date < &P1', [day]],
+		['ge', 'T.Date >= &P1', [day]],
+	] as const) {
+		for (const value of DAYS) {
+			const more = filters(['Товары.Количество', 'gt', 0], ['Date', operator, value]);
+			await run(mock, record('getMany', ORDERS, more));
+			const query = bodyOf(calls(mock, 'query').slice(-1)[0]);
+			assert.ok(String(query.text).includes(`(${text} AND T.Ref IN`), String(query.text));
+			assert.deepEqual((query.parameters as unknown[]).slice(1), parameters);
+		}
+	}
+});
+
+test('Create or Update matches a date as it is, not by its day', T, async (t) => {
+	const mock = await start(t);
+	const more = fields({ Date: '2026-11-21', Комментарий: 'x' }, ['Date']);
+	await run(mock, record('createOrUpdate', ORDERS, more));
+	const [lookup] = mock.odata.log.filter(({ path }) => path.endsWith(`/${ORDERS}`));
+	assert.equal(Object.fromEntries(lookup.params).$filter, `(Date eq ${FROM})`);
+});
+
 test(
 	'a condition on table rows goes through one query, and the records come in its order',
 	T,
