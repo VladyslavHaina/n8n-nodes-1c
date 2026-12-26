@@ -34,29 +34,19 @@ export const isExpression = (raw: unknown): raw is string =>
 const PARTS = /\{\{[^]*?\}\}/g;
 
 /**
- * An ID or a value to match on that is put together from expressions. A part of an ID that gives nothing makes it the
- * same for every record, and all but the first would be lost. In a value to match on, such as a full name, a part may be
- * missing, but not all of them.
+ * An ID or a value to match on that is put together from expressions. A part that gives nothing makes it the same for
+ * every record, and all but the first would be lost.
  */
-export function refuseGap(
-	ctx: ActionContext,
-	raw: unknown,
-	label: string,
-	result: string,
-	needsAll = true,
-): void {
+export function refuseGap(ctx: ActionContext, raw: unknown, label: string, result: string): void {
 	if (!isExpression(raw)) return;
-	const parts = [...raw.matchAll(PARTS)].map(([part]) => part);
-	const empty = parts.filter((part) => {
+	for (const [part] of raw.matchAll(PARTS)) {
 		const value: unknown = ctx.fn.evaluateExpression(part, ctx.itemIndex);
-		return textOf(value) === '' || Number.isNaN(value);
-	});
-	if (empty.length === 0 || (!needsAll && empty.length < parts.length)) return;
-	const [part] = empty;
-	const shown = part.length > 200 ? `${part.slice(0, 200)}…` : part;
-	throw invalid(
-		`${label}: ${shown} gave nothing, so ${result}. Check that the input has this value.`,
-	);
+		if (textOf(value) !== '' && !Number.isNaN(value)) continue;
+		const shown = part.length > 200 ? `${part.slice(0, 200)}…` : part;
+		throw invalid(
+			`${label}: ${shown} gave nothing, so ${result}. Check that the input has this value.`,
+		);
+	}
 }
 
 export const SAME_ID = 'every record would get the same ID';
@@ -302,7 +292,7 @@ export function formData(ctx: ActionContext, parameter: string): FormData {
 		if (name === 'sourceId') refuseGap(ctx, raw[name], 'Source ID', SAME_ID);
 		else if (result.match.includes(name)) {
 			const unclear = 'the node cannot tell which record is meant';
-			refuseGap(ctx, raw[name], titleIn(schema, name) || name, unclear, false);
+			refuseGap(ctx, raw[name], titleIn(schema, name) || name, unclear);
 		}
 		if (name.startsWith('added:')) {
 			if (!isEmpty(value)) result.added[name.slice('added:'.length)] = value;
