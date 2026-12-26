@@ -17,7 +17,7 @@ import {
 	unframe,
 } from '../shared/connector';
 import type { Reply } from '../shared/connector';
-import { isPrivateHost } from '../shared/credentials';
+import { isPrivateCaller } from '../shared/credentials';
 
 // The parts of n8n's Express request and response that the trigger uses; node:http may not be imported in a verified node.
 interface ConnectorRequest extends AsyncIterable<Buffer> {
@@ -100,10 +100,11 @@ export class OneCConnectorTrigger implements INodeType {
 		const req = this.getRequestObject() as unknown as ConnectorRequest;
 		const res = this.getResponseObject() as unknown as ConnectorResponse;
 		// Express sets ip and protocol from X-Forwarded-* only when N8N_PROXY_HOPS trusts the proxy.
-		if (req.protocol !== 'https' && !isPrivateHost((req.ip ?? '').replace(/^::ffff:/i, ''))) {
+		if (req.protocol !== 'https' && !isPrivateCaller(req.ip ?? '', req.headers)) {
 			return send(res, problem(403, 'https'));
 		}
-		if (this.getMode() === 'manual') return send(res, problem(409, 'test-address'));
+		// Not 409, which tells 1C that another base is connected: for 1C this is no connector address.
+		if (this.getMode() === 'manual') return send(res, problem(404, 'test-address'));
 		const key = String((await this.getCredentials('oneCConnectorApi')).secret ?? '').trim();
 		if (key.length < MIN_KEY_LENGTH) return send(res, problem(503, 'short-key'));
 		const role = roleOf(req.headers.authorization, key);

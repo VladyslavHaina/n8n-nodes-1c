@@ -48,6 +48,7 @@ interface Poll {
 	wake: () => void;
 }
 
+const REFUSALS = ['no-web', 'user'];
 const EMPTY = Buffer.alloc(0);
 
 /** One JSON line, then the bytes as they are. 1C reads and writes this without Base64. */
@@ -191,8 +192,8 @@ export class Connector {
 		let call = this.calls.get(id);
 		if (!call) {
 			if (!id || head.again) return problem(503, 'lost');
-			if (this.calls.size >= MAX_CALLS) return problem(503, 'full');
 			call = this.add(id, head);
+			if (!call) return problem(503, 'full');
 		}
 		if (!head.again) {
 			if (this.bytes + body.length > MAX_BYTES) {
@@ -218,19 +219,22 @@ export class Connector {
 		this.drop(id);
 		if (call.takenBy) return problem(503, 'unanswered');
 		if (this.online()) return problem(503, 'busy');
-		return problem(503, 'offline', this.seen ? new Date(this.seen).toISOString() : '');
+		const seen = new Date(this.seen).toISOString().slice(0, 16).replace('T', ' ');
+		return problem(503, 'offline', this.seen > 0 ? `${seen} UTC` : '');
 	}
 
 	/** 1C calls: brings the answer to `id`, and is held for `wait` seconds until there is work. */
 	async '1c'(head: Head, body: Buffer, gone: AbortSignal): Promise<Reply> {
 		const base = String(head.base ?? '');
 		if (this.base !== base && this.online()) return problem(409, 'other-base');
+		// The form in 1C only asks whether the connection works. This is no loop, so it changes nothing.
+		if (!head.poll) return this.checked();
 		this.base = base;
 		this.seen = Date.now();
 		this.accept(head, body);
 		const wait = Math.min(Number(head.wait) * 1000 || 0, HOLD_MS);
 		if (wait <= 0) return problem(204, 'ok');
-		const loop = String(head.poll ?? randomUUID());
+		const loop = String(head.poll);
 		// A loop names the last request it received. One that went to it after that got lost on the way, so it may go out again.
 		for (const call of this.calls.values()) {
 			if (call.takenBy !== loop || call.answer || typeof head.last !== 'string') continue;
@@ -261,6 +265,13 @@ export class Connector {
 		return { ...problem(200, 'call'), body: message };
 	}
 
+	private checked(): Reply {
+		const reply = problem(204, 'ok');
+		const seconds = this.polls.length > 0 ? 0 : Math.round((Date.now() - this.seen) / 1000);
+		if (this.seen > 0) reply.headers['x-1c-seen'] = String(seconds);
+		return reply;
+	}
+
 	private online(): boolean {
 		return (
 			this.polls.length > 0 ||
@@ -271,7 +282,12 @@ export class Connector {
 		);
 	}
 
-	private add(id: string, head: Head): Call {
+	private add(id: string, head: Head): Call | undefined {
+		// Whatever became of the node that asked, its request leaves the memory.
+		for (const [old, { expires }] of this.calls) {
+			if (Date.now() > expires + HOLD_MS) this.drop(old);
+		}
+		if (this.calls.size >= MAX_CALLS) return undefined;
 		const timeout = Math.min(Number(head.timeout) || 60, MAX_TIMEOUT_S) * 1000;
 		const call: Call = {
 			head: {
@@ -288,8 +304,6 @@ export class Connector {
 			maxBytes: Number(head.maxBytes) || MAX_BYTES,
 		};
 		this.calls.set(id, call);
-		// Whatever became of the node that asked, its request leaves the memory.
-		void sleep(timeout + HOLD_MS).then(() => this.drop(id));
 		return call;
 	}
 
@@ -334,7 +348,9 @@ export class Connector {
 		if (size > call.maxBytes || this.bytes > MAX_BYTES) {
 			call.answer = problem(503, 'too-large');
 		} else if (head.error !== undefined) {
-			call.answer = problem(503, 'failed', String(head.error).slice(0, 300));
+			// With one of these words 1C refused before anything ran; without it nobody knows how far it came.
+			const code = REFUSALS.find((word) => word === head.code) ?? 'failed';
+			call.answer = problem(503, code, String(head.error).slice(0, 300));
 		} else if (isPart(head)) {
 			return;
 		} else {

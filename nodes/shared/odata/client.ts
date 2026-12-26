@@ -24,6 +24,7 @@ import {
 	mapConnectorError,
 	mapHttpError,
 	mapNetworkError,
+	MESSAGES,
 	OneCError,
 	oneCError,
 	parseJson,
@@ -207,6 +208,8 @@ async function attemptOnce(
 	if (ctx.creds.connectorKey !== undefined) {
 		const said = utf8.decode(response.body.subarray(0, 2000));
 		const error = mapConnectorError(response.headers, said, kind);
+		// How 1C is connected is for the person who set it up: an AI agent gets only the kind of the error.
+		if (error && ctx.toolMode) error.message = MESSAGES[error.code];
 		if (error) return { error };
 	}
 	if (response.status >= 200 && response.status < 300) return { response };

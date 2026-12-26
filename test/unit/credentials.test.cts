@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import type { ICredentialDataDecryptedObject, IHttpRequestOptions } from 'n8n-workflow';
 import { injectDomainRestrictionFields } from 'n8n-workflow';
 import { OneCODataApi } from '../../credentials/OneCODataApi.credentials';
-import { normalizeCredentials } from '../../nodes/shared/credentials';
+import { unframe } from '../../nodes/shared/connector';
+import { isPrivateHost, normalizeCredentials } from '../../nodes/shared/credentials';
 import { pressTest, testRequest } from '../helpers/credential-test.cjs';
 import { EMPTY_BASE, startMockOData, TRADE_BASE } from '../mock/odata-server.cjs';
 
@@ -65,6 +66,57 @@ test('normalizeCredentials refuses unsafe base URLs and allows http only inside 
 	]) {
 		assert.equal(normalizeCredentials(creds({ baseUrl })).basePath, '/trade', baseUrl);
 	}
+});
+
+test('an address is private only when nothing public can answer to it', () => {
+	const check = (hosts: string, expected: boolean) => {
+		for (const host of hosts.split(' ')) {
+			// As the credential sees it: what URL makes of the typed address.
+			assert.equal(isPrivateHost(new URL(`http://${host}/`).hostname), expected, host);
+		}
+	};
+	check('localhost 127.0.0.1 127.10.0.1 10.0.0.5 172.16.0.1 172.31.255.1 192.168.1.10', true);
+	check('169.254.1.1 1c srv-1c SERVER srv.lan 1c.local onec.internal [::1] [fd12:3456::1]', true);
+	check('[fe80::1] [fc00::1] 3232235777 0x0a.0.0.1 сервер', true);
+	check('md. 1c. 10.0.0.1.nip.io 192.168.1.1.example.com 1c.example.md 8.8.8.8 134744072', false);
+	check('0x08080808 172.15.0.1 172.32.0.1 192.169.0.1 11.0.0.1 128.0.0.1 local.md', false);
+	check('[2a02:2f00::1] [fe00::1] [fc::1] [fd::1] [::2] [::ffff:8.8.8.8]', false);
+	// A caller: the address of the connection, which URL never saw.
+	for (const ip of ['127.0.0.1', '::1', '::ffff:192.168.1.20', 'fe80::1%eth0', 'FD00::1']) {
+		assert.equal(isPrivateHost(ip), true, ip);
+	}
+	for (const ip of ['', '203.0.113.7', '::ffff:203.0.113.7', '2a02:2f00::1', '10.0.0.1, 8.8.8.8']) {
+		assert.equal(isPrivateHost(ip), false, ip);
+	}
+});
+
+test('through the connector the whole request travels inside one POST to its address', async () => {
+	const address = 'https://n8n.example.md/webhook/5f/1c-connector';
+	const secret = 'k'.repeat(64);
+	const credentials = creds({
+		connection: 'connector',
+		baseUrl: `${address}/`,
+		connectorSecret: ` ${secret} `,
+		cfAccessClientId: 'id.access',
+		cfAccessClientSecret: 'cf-secret',
+	});
+	const sent = await authenticate(credentials, {
+		url: `${address}/odata/standard.odata/Catalog_Items?$top=1`,
+		headers: { Accept: 'application/json' },
+	});
+	assert.deepEqual([sent.method, sent.url, sent.baseURL], ['POST', address, undefined]);
+	assert.deepEqual(Object.keys(sent.headers ?? {}), ['Authorization', 'Content-Type']);
+	assert.match(String(sent.headers?.Authorization), /^Bearer [0-9a-f]{64}$/);
+	const { method, path, headers } = unframe(sent.body as Buffer)?.head ?? {};
+	assert.deepEqual([method, path], ['GET', '/odata/standard.odata/Catalog_Items?$top=1']);
+	assert.deepEqual(headers, {
+		Accept: 'application/json',
+		Authorization: 'Basic bjhuOnNlY3JldA==',
+	});
+	assert.ok(!JSON.stringify([sent.headers, String(sent.body)]).includes(secret));
+	await assert.rejects(authenticate(credentials, { url: `${address}/ws/x` }), /only to the OData/);
+	const plain = creds({ connection: 'connector', baseUrl: 'http://n8n.example.md/webhook/5f' });
+	assert.throws(() => normalizeCredentials(plain), /must use https/);
 });
 
 test('a user name with a colon is refused: the sign-in would send its end as the password', async () => {
@@ -225,8 +277,9 @@ test('Test says what is wrong: no objects, no such user, no OData there, 1C clos
 	assert.match(await press('/shop'), /letter by letter.*turn on the standard OData interface/);
 	for (const [status, shown] of [
 		[402, /^The password of the 1C user has expired/],
-		[403, /closed for other users right now.*no right to OData/],
-		...[406, 500, 502, 503, 504].map((busy) => [busy, /^1C is busy, or it is being updated/]),
+		[403, /^Refused\..*1C is closed right now.*no right to OData/],
+		[503, /^1C did not answer\..*1C is busy, or it is being updated/],
+		...[406, 500, 502, 504].map((busy) => [busy, /^1C is busy, or it is being updated/]),
 	] as Array<[number, RegExp]>) {
 		mock.set({ failNext: { status } });
 		assert.match(await press(TRADE_BASE), shown, String(status));
