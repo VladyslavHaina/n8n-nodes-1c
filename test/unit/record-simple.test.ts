@@ -1037,6 +1037,29 @@ test(
 	},
 );
 
+test('an Update that another save overtakes is sent again, but not for ever', T, async (t) => {
+	for (const [times, patches] of [
+		[2, 3],
+		[9, 4],
+	]) {
+		const mock = await start(t, { ifMatch: 'enforce' });
+		const parameters = { entitySet: ITEMS, key: IDS.xiaomi, ...json({ Артикул: 'nou' }) };
+		const { ctx, fn } = context(mock, { parameters });
+		let sent = 0;
+		intercept(fn, (_n, method) => {
+			if (method === 'PATCH' && ++sent <= times) {
+				stored(mock, ITEMS, IDS.xiaomi).DataVersion = `AAAAAAAAA${sent}8=`;
+			}
+			return undefined;
+		});
+		const update = runRecord(ctx, 'update');
+		if (times < 4) await update;
+		else await assert.rejects(update, fails('CONFLICT'));
+		assert.equal(sent, patches);
+		assert.equal(stored(mock, ITEMS, IDS.xiaomi).Артикул === 'nou', times < 4);
+	}
+});
+
 test('an Update that met a posting says that the registers show the old data', T, async (t) => {
 	const mock = await start(t);
 	const said =
@@ -1067,40 +1090,47 @@ test('when 1C refuses to post again, the error says that the change is saved', T
 	assert.deepEqual([row.Posted, (row.Товары as IDataObject[])[0].Количество], [false, 100]);
 });
 
-test('a lock met by a later step does not say that nothing was saved', T, async (t) => {
-	const LOCK = { status: 500, body: said('-1', 'Конфликт блокировок при выполнении транзакции:') };
-	const HOLDS = 'Another user or job holds this record.';
-	// Step 7 is Post. 1C holds the change then, and a second run would leave the document unposted.
-	const mock = await start(t);
-	const last = await repost(mock, (n) => (n === 7 ? LOCK : undefined));
-	assert.equal(
-		last.message,
-		`${HOLDS} The document is saved in 1C but not posted. Post it yourself before you run this again.`,
-	);
-	// The change and the posting after it both fail.
-	const both = await repost(await start(t), (n) => (n >= 5 ? LOCK : undefined));
-	assert.equal(
-		both.message,
-		`${HOLDS} The document may now be unposted in 1C. Check it. Post it yourself before you run this again.`,
-	);
-	// The change alone: the document is as it was before.
-	const change = await repost(await start(t), (n) => (n === 5 ? LOCK : undefined));
-	assert.equal(change.message, `${HOLDS} Nothing was saved. Run it again.`);
-	assert.deepEqual(change.state, [true, '']);
+test(
+	'a lock met by a later step does not say that nothing was saved',
+	{ timeout: 90_000 },
+	async (t) => {
+		const LOCK = {
+			status: 500,
+			body: said('-1', 'Конфликт блокировок при выполнении транзакции:'),
+		};
+		const HOLDS = 'Another user or job holds this record.';
+		// Steps 7 to 10 are Post, sent four times. 1C holds the change then, and a second run would leave the document unposted.
+		const mock = await start(t);
+		const last = await repost(mock, (n) => (n >= 7 && n <= 10 ? LOCK : undefined));
+		assert.equal(
+			last.message,
+			`${HOLDS} The document is saved in 1C but not posted. Post it yourself before you run this again.`,
+		);
+		// The change and the posting after it both fail.
+		const both = await repost(await start(t), (n) => (n >= 5 ? LOCK : undefined));
+		assert.equal(
+			both.message,
+			`${HOLDS} The document may now be unposted in 1C. Check it. Post it yourself before you run this again.`,
+		);
+		// The change alone, also when it is sent again three times: the document is as it was before.
+		const change = await repost(await start(t), (n) => (n >= 5 && n <= 8 ? LOCK : undefined));
+		assert.equal(change.message, `${HOLDS} Nothing was saved. Run it again.`);
+		assert.deepEqual(change.state, [true, '']);
 
-	const parameters = {
-		entitySet: ORDERS,
-		idempotencyKey: 'locked',
-		...json({ Date: DATE }),
-		options: { postDocument: true },
-	};
-	const { ctx, fn } = context(mock, { parameters });
-	intercept(fn, (_n, _method, url) => (/\/Post\?/.test(url) ? LOCK : undefined));
-	await assert.rejects(runRecord(ctx, 'create'), {
-		// Here a second run posts the document that it finds.
-		message: `${HOLDS} Run it again. The document is saved in 1C but not posted.`,
-	});
-});
+		const parameters = {
+			entitySet: ORDERS,
+			idempotencyKey: 'locked',
+			...json({ Date: DATE }),
+			options: { postDocument: true },
+		};
+		const { ctx, fn } = context(mock, { parameters });
+		intercept(fn, (_n, _method, url) => (/\/Post\?/.test(url) ? LOCK : undefined));
+		await assert.rejects(runRecord(ctx, 'create'), {
+			// Here a second run posts the document that it finds.
+			message: `${HOLDS} Run it again. The document is saved in 1C but not posted.`,
+		});
+	},
+);
 
 test(
 	'when neither the change nor the posting after it works, the error says that it is unposted',

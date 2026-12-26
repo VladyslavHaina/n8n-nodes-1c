@@ -3,10 +3,13 @@
 ## 0.4.0
 
 Repairs after tests on the full 1C platform, with large bases, several users at once, broken connections and 1C servers
-that speak Russian, English and Romanian. Workflows keep working as they are. Comes with version 1.1.0 of the 1C extension.
+that speak Russian, English and Romanian. Workflows keep working as they are, except where this list
+names a change. Comes with version 1.1.0 of the 1C extension.
 
 **After the update of the extension from 1.0.0** every 1C user of n8n needs the role `n8n_Доступ`, also one with full
-rights. Load the new file over the old one; waiting events, Safe mode and the role stay.
+rights. If the configuration has a list Users, add the user to it before the update: for a user made in Designer, Save
+Several Together can no longer save some documents. Free a file base as for the installation, then load the new file over
+the old one; waiting events, Safe mode and the role stay.
 
 Reading:
 
@@ -33,13 +36,18 @@ Writing:
   for it. Without that, the node notices when somebody posted the document in between and posts it once more. An Update
   without Post Again that meets such a posting is now an error, not a silent difference between document and registers.
 - **Expected Data Version** is compared under a lock by the new extension, for catalog items and documents.
+- **A record that a colleague has open in 1C** is no longer overwritten by Post Again or Expected Data Version when they
+  go through the extension: they save nothing and say so. 0.3.0 saved over it.
 - **Save Several Together** locks a record before it reads it, fills 1C's default values in new records, and saves
-  drafts without required fields. When another user or job holds a record, it is sent again, up to three times.
+  drafts without required fields.
+- **Two changes at the same moment:** a save that 1C took back because of a lock or a deadlock is sent again, up to three
+  times, and so is an Update without Expected Data Version that another save overtook. Before, one of them failed.
 - **A field that also holds text** no longer stores a date or a list value as text without a word: give its kind in
   `_Type`.
 - **A lost answer** to a write of Record, Register or File says that it is not known whether 1C saved it, instead of
   asking you to check the address. Create also finds its record after a 502, 503 or 504.
-- **File > Upload** attaches the same file once with the new extension, also when it is sent twice.
+- **File > Upload** attaches the same file once with the new extension, also when it is sent twice. A file
+  that was deleted in 1C meanwhile is brought back.
 - **Started, Completed and Executed** of processes and tasks are refused in Data: writing them moved no process on.
 - **Links by code or name** are looked up in groups, with about five to ten times fewer requests. The error for a wrong
   field name lists the names that can be used, and the form shows the columns of a table.
@@ -49,12 +57,19 @@ Trigger:
 - **1C Extension:** one poll reads on until 1C has no more, up to 1,000 changes with their records or 5,000 without,
   instead of 100 and 500. Changes you did not choose no longer hold up the others. The trigger keeps its place when the
   address of the base changes, and a test run in the editor checks the extension.
-- **Missing changes are shown:** when 1C did not record every change (more than seven days without a poll, the extension
+- **Missing changes are shown:** when 1C did not record every change (more than eight days without a poll, the extension
   installed again, off or in Safe mode), one failed execution says so and starts the Error Workflow. Changes that 1C had
   stored are kept for 30 days and still handed over.
-- **After a restored 1C backup,** or another change of most records at once, Comparing Records and Document Dates no
-  longer report the records as changed; one failed execution says so.
+- **After a restored 1C backup** Comparing Records, and on a file base Document Dates, no longer report the records as
+  changed; one failed execution says so. In Comparing Records another change of most records at once looks the same.
 - **Comparing Records** reads all versions in one answer and refuses more than 20,000 records at once, with their number.
+
+Security:
+
+- **An AI agent** can no longer read fields and objects named after pay, staff, passwords, tokens or secrets.
+- **Raw Filter** refuses a text with unbalanced parentheses or quotes, which could switch off the other conditions.
+- **The Exchange Trigger** writes one warning to n8n's log when an address reaches ten wrong logins.
+- **A file name from 1C** loses slashes, control characters and leading dots.
 
 Set-up and errors:
 

@@ -1,6 +1,6 @@
 import { sleep } from 'n8n-workflow';
 import type { ClientContext, OneCErrorCode } from './types';
-import { TIMEOUT_VIRTUAL_MS } from './constants';
+import { LOCKED_DELAYS_MS, TIMEOUT_VIRTUAL_MS } from './constants';
 import { hsRequest } from './odata/client';
 import { isRow, LOCKED, LOCKED_MESSAGE, OneCError, oneCError, parseJson } from './odata/errors';
 import { isPrivate } from './toolMode';
@@ -74,9 +74,6 @@ export async function extensionRequest(
 	if (!isRow(json)) throw oneCError('BAD_RESPONSE');
 	return json;
 }
-
-// The pauses before a call that met the lock of another user is sent again.
-const LOCKED_DELAYS_MS = [300, 1000, 2000];
 
 /** Saves records in one 1C transaction. After "conflict" with "retry" 1C took all of it back, so it is sent again. */
 export async function saveBatch(

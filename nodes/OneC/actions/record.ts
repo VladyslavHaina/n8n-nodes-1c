@@ -1,4 +1,6 @@
 import type { IDataObject, INodeExecutionData } from 'n8n-workflow';
+import { sleep } from 'n8n-workflow';
+import { LOCKED_DELAYS_MS } from '../../shared/constants';
 import { batchVersion, extensionLost, saveBatch } from '../../shared/extension';
 import { odataRequest } from '../../shared/odata/client';
 import {
@@ -579,7 +581,7 @@ async function postSaved(ctx: ActionContext, t: Target, key: string): Promise<ID
 	return { Posted: posted.Posted, DataVersion: posted.DataVersion };
 }
 
-async function update(ctx: ActionContext): Promise<INodeExecutionData[]> {
+async function update(ctx: ActionContext, attempt = 0): Promise<INodeExecutionData[]> {
 	const key = readKey(ctx);
 	const expected = readText(ctx, 'expectedDataVersion', 'Expected Data Version').trim();
 	const t = await target(ctx);
@@ -594,9 +596,19 @@ async function update(ctx: ActionContext): Promise<INodeExecutionData[]> {
 				: 'The document is posted. Unpost it, update, then post again.',
 		});
 	}
-	const json =
+	const change = async () =>
 		(await updateAtOnce(ctx, t, key, data, again, expected)) ??
 		(await updateInSteps(ctx, t, key, data, again, current));
+	const json = await change().catch(async (error: unknown) => {
+		// Somebody saved the record between our read and our change. 1C took nothing, and nobody asked for a version.
+		const overtaken = error instanceof OneCError && error.httpStatus === 412;
+		if (!overtaken || again || expected !== '' || attempt === LOCKED_DELAYS_MS.length) {
+			throw error;
+		}
+		await sleep(LOCKED_DELAYS_MS[attempt] * (1 + Math.random()));
+		const [item] = await update(ctx, attempt + 1);
+		return item.json;
+	});
 	if (again && json.Posted === false) {
 		const warnings = Array.isArray(json._warnings) ? json._warnings : [];
 		json._warnings = [...warnings, 'The document was not posted before, so it was not posted now.'];

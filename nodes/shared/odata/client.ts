@@ -2,6 +2,7 @@ import type { IDataObject, IHttpRequestMethods, IHttpRequestOptions } from 'n8n-
 import { sleep } from 'n8n-workflow';
 import {
 	BUSY_FIRST_DELAY_MS,
+	LOCKED_DELAYS_MS,
 	HS_MAX_RESPONSE_BYTES,
 	MAX_BYTES_DATA,
 	MAX_BYTES_METADATA,
@@ -239,7 +240,8 @@ async function send(
 		signal && deadline ? AbortSignal.any([signal, deadline]) : (deadline ?? signal);
 	if (abortSignal) options.abortSignal = abortSignal;
 
-	// Only OData reads are repeated (I11); an HTTP service may change data even on GET.
+	// Only OData reads are repeated (I11), and writes that 1C took back because of a lock or a deadlock; an HTTP
+	// service may change data even on GET.
 	const attempts = ctx.toolMode ? TOOL_RETRY_MAX_ATTEMPTS : RETRY_MAX_ATTEMPTS;
 	const repeats = method === 'GET' && kind !== 'hs';
 	if (method !== 'GET') written.add(ctx);
@@ -248,8 +250,13 @@ async function send(
 		if ('response' in result) return result.response;
 		// 1C frees its only session within about 0.1 s, so a busy 1C gets one early repeat more.
 		const busy = result.error.code === 'BUSY' && (repeats || repeatBusy);
-		const delays = busy ? [BUSY_FIRST_DELAY_MS, ...RETRY_DELAYS_MS] : RETRY_DELAYS_MS;
-		const maxAttempts = busy ? attempts + 1 : repeats ? attempts : 1;
+		const locked = result.error.code === 'CONFLICT' && kind !== 'hs';
+		const delays = busy
+			? [BUSY_FIRST_DELAY_MS, ...RETRY_DELAYS_MS]
+			: locked
+				? LOCKED_DELAYS_MS
+				: RETRY_DELAYS_MS;
+		const maxAttempts = locked ? delays.length + 1 : busy ? attempts + 1 : repeats ? attempts : 1;
 		if (!result.error.retryable || attempt >= maxAttempts) throw result.error;
 		// Two requests that 1C refused at the same moment must not come back at the same moment.
 		const delay =

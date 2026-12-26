@@ -242,9 +242,13 @@ or later, in the Russian or international edition. A Basic licence allows no ext
    Publishing again from Designer rewrites the file.
 6. In n8n, run **Metadata > Check Connection** and go through `problems`.
 
-**Update it.** In the same list choose Load/Save > Load from file; Add refuses a second copy. Waiting events, Safe mode
-and the role stay. From 1.0.0 to 1.1.0 people can go on working. A version that changes the two tables needs the base
-free again. After the update from 1.0.0 give the role also to a user with full rights, or 1C refuses the extension.
+**Update it.** On a file base free the base first, as for the installation: everybody out, web server stopped. Otherwise
+1C answers "Ошибка исключительной блокировки информационной базы" and keeps the old version. A 1C server refuses it too
+while anybody works ("Ошибка разделенного доступа к базе данных"): stop the workflows and end the sessions. Then choose
+Load/Save > Load from file in the same list; Add refuses a second copy. Waiting events, Safe mode and the role stay.
+After the update from 1.0.0 give the role also to a user with full rights, or 1C refuses the extension. If the
+configuration has a list Users, the 1C user of n8n must be in it: Save Several Together now fills 1C's default values,
+and for a user made in Designer 1C then refuses some documents.
 
 **Remove it.** Switch off the workflows, clear **Active** for it in the list, free the base as for the installation, and
 delete it. The queue of events goes with it, and none of the firm's data. After a new installation Safe mode is on again.
@@ -267,8 +271,8 @@ it, all users must close 1C and open it again, or the administrator ends their s
 sessions only, and what is saved in an old one does not reach the trigger. 1C's event log then has a warning from `n8n`.
 
 **How the trigger by events works.** 1C writes each change to a queue in the same transaction as the change, so none
-is lost while the extension is on and its Safe mode off, and n8n fetches and confirms them. After seven days in which
-nobody asks for a queue, 1C stops writing to it. What is stored waits until the thirtieth day: a trigger that comes back
+is lost while the extension is on and its Safe mode off, and n8n fetches and confirms them. After eight days in which
+nobody asks for a queue, 1C stops writing to it, so let the trigger poll at least once a week. What is stored waits until the thirtieth day: a trigger that comes back
 gets it, and one failed execution says that the later changes are missing. After that the next poll of any trigger, or
 Metadata > Check Connection, deletes the queue. One base serves at most 100 triggers; a new one then takes the place of
 the one that has been silent longest, if that is more than a day. On the test base the queue added less than one
@@ -281,8 +285,11 @@ If other programs write to your base over COM, try it on a copy first.
 
 1. Run **Metadata > Check Connection** and read `problems`. Send the whole result to whoever helps you: it has the
    versions of the node, the extension and 1C.
-2. An error of the extension ends with a request number. Search 1C's event log for it: the full reason is there.
+2. An error of the extension ends with a request number. Search 1C's event log for it: that entry has 1C's full
+   reason, also for a missing right.
 3. "Another user or job holds this record. Nothing was saved. Run it again." is a passing lock, not a fault of your data.
+   The node has then already sent the change four times.
+   When an earlier step was saved, the message says what is in 1C now, and whether to post the document yourself.
 4. "It is not known whether 1C did this" means that the answer was lost. The message says whether a second run is safe.
 
 ## Security checklist
@@ -307,9 +314,10 @@ If other programs write to your base over COM, try it on a copy first.
   choose cost, margin or personal data. As a tool, the node refuses an object, field, register or filter whose name
   holds a common Russian, Romanian or English word for one: phone, e-mail, address, contact, passport, birth, fiscal
   code (in either word order, such as `КодФискальный`), tax number (`ИНН`, TIN), IDNP, bank account, IBAN, people
-  (`ФизическиеЛица`, Individuals, People), surname, patronymic, cost, purchase, margin, markup, supplier, vendor.
+  (`ФизическиеЛица`, Individuals, People), surname, patronymic, cost, purchase, margin, markup, supplier, vendor,
+  pay, salary, wage, employee, password, token, secret.
   Two words written as one, such as `Lastname` or `CODFISCAL`, are refused too. The check goes by name only, so a
-  field with another name passes. For such data, call a sub-workflow with a 1C node (Call n8n Workflow Tool): there
+  field with another name passes: give an agent its own 1C user with the fewest rights. For such data, call a sub-workflow with a 1C node (Call n8n Workflow Tool): there
   the node runs in normal mode, and you decide what the agent gets.
 - **A query as a tool:** the model can fill only the parameters. When the query has ПОДОБНО (LIKE), the node refuses
   `%`, `_` and `[` in a parameter given by an expression, because a lone `%` would match every row, and wants at least
@@ -346,6 +354,7 @@ If other programs write to your base over COM, try it on a copy first.
 - **File > Upload stores what it is given.** It refuses the file types that the 1C base forbids in its own settings,
   if that setting is on. Check files that come from customers before you attach them. With version 1.1.0 of the extension
   the same file (record, name and content) is attached once, and a second upload answers `result: "unchanged"`.
+  If somebody deleted the file in 1C meanwhile, the upload brings it back and answers `result: "created"`.
 - **Execution data keeps tool inputs and outputs.** For bots that read customer data, prune executions and turn off
   saving manual executions.
 - **The credential stays inside its publication.** It sends requests only to `/odata/standard.odata/` and `/hs/`
@@ -579,9 +588,10 @@ What only version 2 does:
   posted without posting it.
 - **If somebody posts the document while an Update runs,** 1C can save the change and keep the old register movements.
   The node then stops with an error that says so: unpost the document and post it again.
-- **A record that a colleague has open in 1C:** Update, Post and Unpost go through OData, which does not look at that
-  lock. The change is saved, and the colleague's own save then fails. Save Several Together respects the lock and saves
-  nothing, so use it, also for a single record, where people edit the same records.
+- **A record that a colleague has open in 1C:** a plain Update, Post and Unpost go through OData, which does not look at
+  that lock. The change is saved, and the colleague's own save then fails. Save Several Together respects the lock, and so
+  does Update with Post Again or Expected Data Version when it goes through the extension with Safe mode off: after a few
+  seconds they save nothing and say so. Use them where people edit the same records.
 - **Processes and tasks:** Started, Completed and Executed cannot be written. 1C would only change the field: the
   process would not start and the next user would get no task.
 - **When the answer to a write is lost** (a time-out, a broken connection, a 502, 503 or 504 of a proxy), the error says
@@ -728,7 +738,7 @@ deactivated; importing a 128 MiB file needs about 0.5 to 1 GB of RAM.
     on it, because a 1C user who can run code could put a false event into the queue. The trigger shows only records
     that its 1C user may read; of a deleted record it always gives the key, the time and who deleted it, also when the
     user could not have seen it.
-  - **When changes are missing, the workflow shows it.** After more than seven days without a poll, a new installation
+  - **When changes are missing, the workflow shows it.** After more than eight days without a poll, a new installation
     of the extension, or a time in which it was off or in Safe mode, one failed execution says so and starts the Error
     Workflow. It names the last good poll, so that you can check in 1C what changed since. The next poll goes on
     normally. If the extension was off only between two polls, the trigger cannot notice it.
@@ -739,10 +749,11 @@ deactivated; importing a 128 MiB file needs about 0.5 to 1 GB of RAM.
   next one the rest. Poll often enough that fewer than 100 records change in between: records that keep changing can
   otherwise hold up the others. An object with more than 20,000 records is refused at once, also in a test run.
 - **After a restored backup** 1C gives the records new versions. When more than 20 and more than half of the records that
-  Comparing Records or Document Dates knows change at once, the trigger does not report them as changed: it remembers the
-  new versions and adds one failed execution that says so. A mass change, such as a price import over the whole catalog
-  or a month-end re-posting, looks the same: read the records once with Get Many, or use the 1C extension. Up to 20
-  changed records are always reported.
+  Comparing Records knows change at once, it does not report them as changed: it remembers the new versions and adds one
+  failed execution that says so. A mass change, such as a price import over the whole catalog, looks the same there: read
+  the records once with Get Many, or use the 1C extension. Document Dates does this only when the versions went back, as
+  after a restore into a file base; many documents posted at once are reported. After a restore on a 1C server it was not
+  tested. Up to 20 changed records are always reported.
 
 The rest of this section is about **Document Dates**.
 
@@ -856,10 +867,10 @@ The rest of this section is about **Document Dates**.
 
 ## How it was tested
 
-- **Unit tests:** 936 tests with Node's test runner against a simulated 1C OData server, a mock of the extension and
+- **Unit tests:** 945 tests with Node's test runner against a simulated 1C OData server, a mock of the extension and
   a mock exchange server. The simulator was built from 1C's documentation, then corrected where the real 1C answered
   differently and the node depends on the answer. CI runs them on every push.
-- **A real 1C:** 169 tests run the nodes against 1C:Enterprise on Linux in Docker: file bases behind Apache 2.4. They use
+- **A real 1C:** 170 tests run the nodes against 1C:Enterprise on Linux in Docker: file bases behind Apache 2.4. They use
   the fake n8n context of the unit tests, not n8n itself. `trade` is a twin of the simulator's base with Russian names:
   catalogs with folders, documents that post, stock, prices, an accounting register, HTTP services, five users, one of
   them with record-level limits, and the extension with Safe mode on and off. `sales` is 1C's own English example "Sales
@@ -869,8 +880,9 @@ The rest of this section is about **Document Dates**.
 - **By hand on that full platform, for 0.4.0:** a base of 50,000 items and 106,000 documents, also while people
   change it; locks, races and lost answers; backup and restore; messages of the 1C server in Russian, English and
   Romanian; the extension in compatibility mode 8.3.11 and with automatic locks.
-- **A client/server base** on PostgreSQL was run with 0.3.0 and extension 1.0.0: reads, writes, locks, the trigger, and a
-  working process that dies during a call. The new locks of extension 1.1.0 were run on file bases only.
+- **A client/server base** on PostgreSQL: with 0.3.0 reads, writes, the trigger and a working process that dies during a
+  call; with 0.4.0 up to ten saves at once of the same and of different records, transactions in crossed order, the same
+  record created eight times at once, expected versions and the event queue, with managed and with automatic locks.
 - **The extension with 1C's Standard Subsystems Library** 3.1.12 (international edition, demo configuration): its print
   forms and reports as cells, rows, PDF and Excel, and attached files, were run by hand. The Russian edition and older
   versions were compared with their published source, not run.
