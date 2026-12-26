@@ -412,3 +412,18 @@ test('functionCall refuses bad names and arguments that are not literals', () =>
 		invalidInput,
 	);
 });
+
+test('functionCall leaves the slash of a dotted name as it is, because Apache refuses %2F', () => {
+	const literal = `(Номенклатура/Parent_Key eq guid'${GUID}')`;
+	const { path } = functionCall(
+		'AccumulationRegister_Stock',
+		'Balance',
+		[{ name: 'Condition', literal }],
+		'path',
+	);
+	assert.doesNotMatch(path, /%2F/i);
+	assert.equal(
+		decodeURIComponent(path),
+		`AccumulationRegister_Stock/Balance(Condition='${literal}')`,
+	);
+});
