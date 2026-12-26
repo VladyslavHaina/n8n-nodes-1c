@@ -525,7 +525,9 @@ async function checkRows(
 			delete result[name];
 			continue;
 		}
-		const example = JSON.stringify({ [name]: [{ [lost[0].name]: null }] });
+		const [{ name: first, type }] = lost;
+		const empty = NUMERIC_TYPES.has(type) ? 0 : null;
+		const example = JSON.stringify({ [name]: [{ [first]: empty }] });
 		const names = firstOf(lost.map((one) => one.label));
 		throw invalid(
 			`${has} the new rows would replace them all without ${names}. Nothing was saved. Fill in ${lost.length === 1 ? 'this column' : 'these columns'} too. For one that must be empty write 0 if it is a number, else null in JSON, such as ${example}.`,
@@ -1079,6 +1081,7 @@ async function entryOf(
 		base = { set, key };
 		data = await checkRows(ctx, o, key, data, { place: `${place}: `, warnings });
 	}
+	refuseGaps(o.info, data, place);
 	const full = undated ? dated(ctx, o, data) : data;
 	item.data = await prepare(ctx, t, full, { key, base }, true, rules);
 	const post = record.post === undefined ? undefined : yes(record.post);
@@ -1091,6 +1094,21 @@ async function entryOf(
 	};
 	if (Object.keys(added).length > 0) item.added = added;
 	return item;
+}
+
+/** 1C would take 0 for a number that a row lacks. A column that no row has was left out on purpose. */
+function refuseGaps({ tables }: ObjectInfo, data: Row, place: string): void {
+	for (const { name, label, fields } of tables) {
+		const rows = rowsOf(data, name);
+		for (const { field: column, type, label: title } of fields) {
+			if (!NUMERIC_TYPES.has(type) || column === 'LineNumber') continue;
+			const empty = rows.flatMap((row, i) => (textOf(row[column]) === '' ? [i + 1] : []));
+			if (empty.length === 0 || !rows.some((row) => column in row)) continue;
+			throw invalid(
+				`${place}: ${label}.${title} got nothing in ${empty.length === 1 ? 'row' : 'rows'} ${firstOf(empty)}. Write 0 if it may be missing.`,
+			);
+		}
+	}
 }
 
 /** Contacts and added fields by their keys in 1C; given by title or key. */

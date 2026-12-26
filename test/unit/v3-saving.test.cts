@@ -278,6 +278,35 @@ test('an update that leaves fewer rows says so', T, async (t) => {
 	assert.equal(await change({ Товары: [] }), undefined);
 });
 
+test('a number that one row lacks stops Save Several Together', T, async (t) => {
+	const mock = await start(t);
+	const good = { Номенклатура: 'TS-100', Количество: 1, Цена: 5, Сумма: 5 };
+	const { Цена: _price, ...bare } = good;
+	const list = (id: IDataObject, ...rows: IDataObject[]) =>
+		together([
+			{ object: CLIENTS, sourceId: 'c', data: { Description: 'N' } },
+			{ object: ORDERS, ...id, data: { Товары: rows } },
+		]);
+	const nothing = (where: string) => ({
+		message: `Record 2: Товары.Цена got nothing in ${where}. Write 0 if it may be missing.`,
+	});
+	const before = writes(mock);
+	for (const id of [{ sourceId: 'o' }, { record: IDS.orderPosted }]) {
+		await assert.rejects(run(mock, list(id, good, bare)), nothing('row 2'));
+		await assert.rejects(run(mock, list(id, { ...good, Цена: null })), nothing('row 1'));
+		const empty = { ...good, Цена: ' ' };
+		await assert.rejects(run(mock, list(id, empty, good, bare)), nothing('rows 1, 3'));
+	}
+	assert.equal(writes(mock), before);
+	// A column that no row has is left out on purpose, 0 is a value, and a text may be missing.
+	await run(mock, list({ sourceId: 'a' }, bare, bare));
+	await run(mock, list({ sourceId: 'b' }, good, { ...bare, Цена: 0 }));
+	await run(
+		mock,
+		list({ sourceId: 'd' }, { ...good, LineNumber: 1 }, { ...good, Номенклатура: null }),
+	);
+});
+
 // ---- Errors ----
 
 test('an error about a value says where it stands and what it is', T, async (t) => {
