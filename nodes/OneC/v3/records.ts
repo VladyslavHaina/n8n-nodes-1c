@@ -45,6 +45,7 @@ import {
 	filterForm,
 	formData,
 	idFor,
+	isExpression,
 	picked,
 	refuseGap,
 	runOld,
@@ -819,7 +820,7 @@ const SOURCE_ID = /"sourceId"\s*:\s*"((?:\{\{[^]*?\}\}|[^"])*)"/g;
 
 export const saveTogether: Operation = async (ctx) => {
 	const typed = typedField(ctx, 'records');
-	if (typeof typed === 'string' && typed.startsWith('=')) {
+	if (isExpression(typed)) {
 		for (const [, id] of typed.matchAll(SOURCE_ID)) refuseGap(ctx, `=${id}`, 'Source ID', SAME_ID);
 	}
 	const records = readRecords(ctx);

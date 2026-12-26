@@ -83,10 +83,7 @@ export async function fieldPath(
 			continue;
 		}
 		const link = step.replace(/_Key$/, '');
-		// A total has one Currency, and the rows of its register a CurrencyDr and a CurrencyCr.
-		const to =
-			navigationTargetSet(model, at, link) ??
-			navigationTargetSet(model, at, `${link.replace(/Balanced$/, '')}Dr`);
+		const to = navigationTargetSet(model, at, link);
 		const field = [step, `${link}_Key`, link].find((one) => fields.has(one));
 		if (field === undefined) {
 			throw oneCError('NAME_NOT_FOUND', {

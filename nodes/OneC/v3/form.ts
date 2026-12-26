@@ -27,6 +27,9 @@ export function picked(value: unknown): unknown {
 	return isRow(value) && '__rl' in value ? value.value : value;
 }
 
+export const isExpression = (raw: unknown): raw is string =>
+	typeof raw === 'string' && raw.startsWith('=');
+
 const PARTS = /\{\{[^]*?\}\}/g;
 
 /**
@@ -34,7 +37,7 @@ const PARTS = /\{\{[^]*?\}\}/g;
  * every record, and all but the first would be lost.
  */
 export function refuseGap(ctx: ActionContext, raw: unknown, label: string, result: string): void {
-	if (typeof raw !== 'string' || !raw.startsWith('=')) return;
+	if (!isExpression(raw)) return;
 	for (const [part] of raw.matchAll(PARTS)) {
 		const value: unknown = ctx.fn.evaluateExpression(part, ctx.itemIndex);
 		if (textOf(value) !== '' && !Number.isNaN(value)) continue;
@@ -143,9 +146,6 @@ function columnValues(
 	}
 	return column;
 }
-
-const isExpression = (raw: unknown): raw is string =>
-	typeof raw === 'string' && raw.startsWith('=');
 
 function eachRow(
 	fn: IExecuteFunctions,
