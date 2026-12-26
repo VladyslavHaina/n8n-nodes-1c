@@ -319,7 +319,8 @@ test('every operation of versions 1 and 2 is in the list of what version 3 does'
 	assert.deepEqual(all.sort(), [...Object.keys(SAME), ...ELSEWHERE].sort());
 });
 
-const CHANGING = /"(?:DataVersion|time)":"[^"]*",?/g;
+// The clock stands in a sentence of Check Connection too.
+const CHANGING = /"(?:DataVersion|time)":"[^"]*",?|it is [\dT:-]+/g;
 
 for (const [name, [before, now]] of Object.entries(SAME)) {
 	test(`${name} gives the same data in version 3`, T, async (t) => {
