@@ -23,14 +23,16 @@ New in the node, version 3:
   fields that your firm has added are in it too.
 - **Create or Update** finds a record by the fields you choose, and two runs at the same moment make one record.
   **Create** can start from another record, as Create Based On in 1C, or from a copy. **Change State** posts, unposts,
-  marks, starts a process or completes a task. **Update** changes a posted document and posts it again in one step, and
-  stops when the new rows of a table would lose the items of the old ones.
-- **Product: Get Many** finds by itself where your 1C keeps stock, prices, price types and companies, and asks where
-  two answers fit. It can return the whole price list.
+  marks, starts a process or completes a task. **Update** changes a posted document and posts it again in one step.
+- **What the input lacks stops the save,** and the error names it: a Source ID with a part that gives nothing, a field
+  that 1C requires, a number in a row, a new document without rows, a column that the rows in 1C have and the new ones
+  do not. An empty list never deletes rows. A Source ID of a record that is marked for deletion stops too.
+- **Product: Get Many** finds by itself where your 1C keeps stock, prices, price types and companies, and asks where two
+  answers fit. It can return the whole price list.
 - **Register: Get Rows** reads balances, turnovers, latest values, rows and accounting entries with one form and one
   period.
-- **Print** in another language and with signature and stamp. **Reports** with settings saved in 1C, also reports that
-  a partner added.
+- **Print** in another language and with signature and stamp. **Reports** with settings saved in 1C, also reports that a
+  partner added.
 - **System:** publish objects for OData without a programmer, run a partner's command, read the event log, describe any
   object.
 - **An AI agent** sees only the six operations it may use, and fills only the record, the search text, the limit, the
@@ -43,23 +45,40 @@ New around it:
 - **1C without a public address:** the new 1C:Enterprise Connector Trigger lets 1C call n8n. The credential has a new
   field Connection; existing credentials stay Direct.
 - **1C:Enterprise Trigger, version 2:** choose the objects and what starts the workflow. It uses the extension where it
-  is installed, else the dates of documents, else it compares records. An order that is created and posted at once
-  gives one item with `_events: ["created", "posted"]`; version 1 gives two.
+  is installed, else the dates of documents, else it compares records. An order that is created and posted at once gives
+  one item with `_events: ["created", "posted"]`; version 1 gives two.
 - **Five ready workflows** in `examples/`: a website order with its customer, stock and price for a chat, an invoice as
   PDF, a message on a new order, a daily sales report.
 
-What changes for the workflows you have, without any change of their fields:
+**What gave wrong data in 0.4.0, without a word.** It is corrected in all versions of the node. Look at the workflows
+that use it:
+
+- **Get Latest Values and Get First Values** with a condition on a price, a rate, a currency or another field that is no
+  dimension of the register returned an older row that met the condition as the latest one. Now 1C finds the latest rows
+  first. Check Availability had the same fault where the price type is no dimension.
+- **Dimensions on an accounting register** did not group: the totals stayed split by every analytic. Now each row has
+  the account, the chosen dimensions and the amounts, and no analytics that were not chosen. With chosen fields it also
+  has `Account_Key`.
+- **Contains and Starts With** dropped `[`, `]`, `^`, double spaces, spaces at the ends and non-breaking spaces from the
+  text, and so found other records or none. Now every sign counts, and a line break is refused.
+- **Rows of a table** could come in another order than in the document, on a 1C server. Now they come by their line number,
+  also from the trigger, and the false warnings "1C stored a different value" that this caused are gone.
+- **Numbers with more than 15 digits** from Run Query and reports were rounded without a word. With extension 1.2.0 they
+  come as text.
+- **A contract, a bank account or a characteristic by name or code** is looked for first at the owner in the same data
+  or in the record, such as the client of the order. If only another client, firm or item has it, version 2 stops.
+  Before, it saved the document with the contract of another client.
+- **Numbers and dates as text** are taken by extension 1.2.0 only as 12.5 and 2026-01-02, with spaces or line breaks
+  around them. `5,5`, `1 200`, `30 zile` and `2026-1-2T10:00:00` are now refused in the settings and filters of a
+  report, in query parameters and in added fields. Before, 1C cut the numbers to 5, 1 and 30 without a word.
+
+What else changes for the workflows you have, without any change of their fields:
 
 - **Reports run as jobs of 1C** with extension 1.2.0, so a slow one no longer stops after three minutes. In a file base
   behind a web server with several processes three minutes stay the limit.
-- **A contract, a bank account or a characteristic by name or code** is taken only from the owner in the same data or in
-  the record, such as the client of the order. If only another owner has it, version 2 stops. Before, it saved the
-  document with the contract of another client.
-- **Numbers and dates as text** are taken by extension 1.2.0 only as 12.5 and 2026-01-02. `5,5`, `1 200`, `30 zile` and
-  `2026-1-2T10:00:00` are now refused in the settings and filters of a report, in query parameters and in added fields.
-  Before, 1C cut the numbers to 5, 1 and 30 without a word.
-- **Calculated numbers** are rounded to 15 significant digits, so 10.1 + 20.2 is 30.3, also in filters. The refusal
-  "cannot store … without changing it" and the false warning "1C stored a different value" are gone for them.
+- **Calculated numbers** lose the noise of the calculation, so 10.1 + 20.2 is 30.3, also in filters. The refusal "cannot
+  store … without changing it" and the false warning "1C stored a different value" are gone for them. A long number,
+  such as 123456789012.34567, goes to 1C as it is, and `_warnings` says so when 1C itself rounds it.
 - **The period of a report** with extension 1.2.0 also works where the report has a begin and an end date of its own, so
   such a report can give other rows than before. A report that takes no period says so.
 - **`null` in JSON data** empties a text, a number or a yes/no field. Before, it was an error.
@@ -70,16 +89,17 @@ What changes for the workflows you have, without any change of their fields:
   Equals.
 - **Call HTTP Service** with POST, PUT, PATCH or DELETE that gets no answer now says "It is not known whether 1C did
   this. Check in 1C before you run it again."
-- **Other texts,** for workflows that compare them: "Unknown operation." for an operation that the version does not have;
-  "Key is empty." in place of "No OData service at this address"; "1C shows no objects yet" for an OData without objects.
-  A refused posting says when an earlier run had saved the document, and that the data of this run was not used. A record
-  that is not found comes with an example of naming it by a field. New texts also for posting and marking through Data,
-  for unknown field names, and for links whose objects are not published.
+- **Other texts,** for workflows that compare them: "Unknown operation." for an operation that the version does not
+  have; "Key is empty." in place of "No OData service at this address"; "1C shows no objects yet" for an OData without
+  objects. A refused posting says when an earlier run had saved the document, and that the data of this run was not
+  used. A record that is not found comes with an example of naming it by a field. New texts also for posting and marking
+  through Data, for unknown field names, for links whose objects are not published, for a link of several kinds, for an
+  upload to an object that keeps no files, and for an address without https.
 - **Check Connection** has the new key `connection`. When only the extension answers, it no longer fails: `problems`
-  says why OData does not work.
+  says why OData does not work. With an extension older than 1.2.0 `problems` asks for the update.
 - **Plain http works inside your own network,** such as `http://192.168.1.10/trade` or `http://server/trade`. The
-  password then travels unencrypted. Outside addresses still need https. The Exchange Trigger accepts http straight
-  from the own network too, but not through a proxy, under a public name, or when `WEBHOOK_URL` is public or https.
+  password then travels unencrypted. Outside addresses still need https. The Exchange Trigger accepts http straight from
+  the own network too, but not through a proxy, under a public name, or when `WEBHOOK_URL` is public or https.
 - **The Test button** of the credential says more about 403, 404 and 503.
 - **Every write needs Access: Read and write,** now checked once more just before anything is sent.
 
@@ -91,9 +111,10 @@ New in the extension 1.2.0:
 - Publishing objects for OData, with a preview; nothing is ever removed. Partners' reports and commands, the event log
   with the newest entry first, languages, signature and stamp of print forms. A record may be given by its number, code
   or name.
-- Connection to n8n, a form for administrators. An administrator needs the role Access to the n8n service to open it.
-- Limits of its own: 200 records in one save, 100 in one print, 200 for a command, 100 MB for a file, 1,000 lines of
-  the event log, 10,000 events in one poll, 5,000 objects in one trigger.
+- Connection to n8n, a form for administrators. An administrator needs the role Access to the n8n service to open it. 1C
+  proves that the address it is given opens this very base, and not a copy.
+- Limits of its own: 200 records in one save, 100 in one print, 200 for a command, 100 MB for a file, 1,000 lines of the
+  event log, 10,000 events in one poll, 5,000 objects in one trigger.
 
 ## 0.4.0
 
