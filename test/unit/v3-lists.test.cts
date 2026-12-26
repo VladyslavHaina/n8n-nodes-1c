@@ -454,7 +454,7 @@ test('the form of a register row requires its keys', T, async (t) => {
 	assert.deepEqual(stock, {
 		fields: [],
 		emptyFieldsNotice:
-			'This register gets its rows from documents, so it cannot be written to.',
+			'This register gets its rows from documents, so it cannot be written to. Create the document that fills it.',
 	});
 });
 

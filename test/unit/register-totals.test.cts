@@ -230,6 +230,26 @@ test('a price type that is no dimension is looked for among the latest prices', 
 	assert.equal(option(asked, '$filter'), `((Валюта_Key eq guid'${IDS.eur}'))`);
 });
 
+test('a condition on a total stops before 1C is asked', T, async (t) => {
+	const mock = await start(t);
+	const refused = (name: string) => ({
+		message: `${name} is a total and cannot be filtered in 1C. Read the rows and put a Filter node after this one.`,
+	});
+	const count = () => reads(mock).length;
+	const debts = rows(LEDGER, 'balance', filters(['СуммаBalance', 'gt', 1000]));
+	await assert.rejects(run(mock, debts), refused('СуммаBalance'));
+	const stock = rows(STOCK, 'balance', filters(['ВНаличииBalance', 'gt', 1]));
+	await assert.rejects(run(mock, stock), refused('ВНаличииBalance'));
+	for (const typeVersion of [1, 2]) {
+		const conditions = { conditions: [{ field: 'ВНаличииBalance', operator: 'gt', value: 1 }] };
+		const given = old('balance', STOCK, { conditions });
+		await assert.rejects(run(mock, given, { typeVersion }), refused('ВНаличииBalance'));
+	}
+	assert.equal(count(), 0);
+	const byGoods = rows(STOCK, 'balance', filters(['Номенклатура', 'eq', IDS.samsung]));
+	assert.ok((await run(mock, byGoods)).length > 0);
+});
+
 test('totals of an accounting register are grouped by 1C, with the account', T, async (t) => {
 	const mock = await start(t);
 	const period = { period: 'custom', start: '2026-01-01', end: '2026-12-31' };

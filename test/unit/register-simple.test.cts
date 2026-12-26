@@ -1029,7 +1029,7 @@ test('a register that documents write to is not written directly', T, async (t) 
 		for (const operation of ['saveRow', 'deleteRow']) {
 			await assert.rejects(run(operation), {
 				code: 'INVALID_INPUT',
-				message: `${register} gets its rows from documents. Only an information register without a recorder can be written directly.`,
+				message: `${register} gets its rows from documents. Only an information register without a recorder can be written directly. Create the document that fills it.`,
 			});
 		}
 		assert.equal(dataRequests(mock).length, 0);

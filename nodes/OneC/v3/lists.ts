@@ -841,7 +841,7 @@ async function rowFields(
 		if (!isWritable(model, register) || !info.update) {
 			const reason = isWritable(model, register)
 				? 'The 1C user may not write to this register.'
-				: 'This register gets its rows from documents, so it cannot be written to.';
+				: 'This register gets its rows from documents, so it cannot be written to. Create the document that fills it.';
 			return { fields: [], emptyFieldsNotice: reason };
 		}
 		const { keys } = entityTypeOf(model, register);

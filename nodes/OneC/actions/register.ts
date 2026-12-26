@@ -349,7 +349,7 @@ export async function rowValues(
 	const types = typesOf(type.properties);
 	if (!isWritable(model, register)) {
 		throw invalid(
-			`${register} gets its rows from documents. Only an information register without a recorder can be written directly.`,
+			`${register} gets its rows from documents. Only an information register without a recorder can be written directly. Create the document that fills it.`,
 		);
 	}
 	const row: Row = {};
@@ -649,6 +649,13 @@ function groupingOf(
 		!OWN_FIELDS.has(field) &&
 		!available.includes(field);
 	const all = [...types.keys()].filter(isAmount);
+	const filtered = filterRows(ctx, 'conditions', 'Conditions').map(fieldOf);
+	const total = filtered.find((name) => all.includes(name));
+	if (total !== undefined) {
+		throw invalid(
+			`${total} is a total and cannot be filtered in 1C. Read the rows and put a Filter node after this one.`,
+		);
+	}
 	const accounting = setKind(register) === 'accountingRegister';
 	const fields = chosen.map((name) => linkOfName(name, types) ?? firstStep(name));
 	// In version 3 the chosen fields say what the totals are for, or a product would come once for each warehouse.

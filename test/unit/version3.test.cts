@@ -740,11 +740,15 @@ test('All Rows are limited by the period, and account codes stand on either side
 	const other = register('getRows', STOCK, { view: 'records', ...codes });
 	assert.match((await failure(mock, other)).message, /only for accounting registers/);
 	// 1C takes a condition on the account of a total only in its own place.
-	const onAccount = { ...filters(['Account', 'eq', '216'], ['СуммаBalance', 'gt', 0]) };
-	await run(mock, register('getRows', ACCOUNTS, onAccount)).catch(() => undefined);
+	const onAccount = filters(
+		['Account', 'eq', '216'],
+		['BalancedAccount', 'ne', IDS.accounts['217']],
+	);
+	const turnovers = register('getRows', ACCOUNTS, { view: 'turnovers', ...onAccount });
+	await run(mock, turnovers).catch(() => undefined);
 	const query = asked(mock);
 	assert.equal(query.AccountCondition, `(Account_Key eq guid'${IDS.accounts['216']}')`);
-	assert.equal(query.Condition, '(СуммаBalance gt 0)');
+	assert.equal(query.Condition, `(BalancedAccount_Key ne guid'${IDS.accounts['217']}')`);
 });
 
 test(
