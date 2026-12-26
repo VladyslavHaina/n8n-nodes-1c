@@ -15,11 +15,11 @@ const CLIENT = 'Catalog_Контрагенты';
 const ITEMS = 'Catalog_Номенклатура';
 const RATES = 'InformationRegister_КурсыВалют';
 
-async function setup(t: TestContext, settings: ExtensionSettings = {}) {
+async function setup(t: TestContext, settings: ExtensionSettings = {}, toolMode = false) {
 	const mock = await startMockExtension({ version: '1.2.0', safeMode: false, ...settings });
 	t.after(() => mock.close());
 	const oneCODataApi = { baseUrl: `${mock.url}${TRADE_BASE}`, username: 'n8n', password: 'secret' };
-	const { ctx } = createActionContext({ credentials: { oneCODataApi } });
+	const { ctx } = createActionContext({ credentials: { oneCODataApi }, toolMode });
 	const info = async (set: string) => await objectInfo(ctx.client, await ctx.model(), set);
 	const asked = () => mock.log.filter(({ action }) => action === 'describe').length;
 	return { mock, ctx, client: ctx.client, info, asked };
@@ -80,7 +80,13 @@ test(
 			[kind.values?.map(({ value }) => value), kind.kinds],
 			[['Товар', 'Услуга', 'Работа'], undefined],
 		);
-		assert.equal((await info(CLIENT)).added.length, 2);
+		const about = await info(CLIENT);
+		assert.deepEqual(
+			[about.added.length, about.search],
+			[2, ['Description', 'Code', 'КодФискальный']],
+		);
+		const agent = await setup(t, {}, true);
+		assert.deepEqual((await agent.info(CLIENT)).search, ['Description', 'Code']);
 	},
 );
 

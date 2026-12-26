@@ -8,6 +8,7 @@ import {
 	setKind,
 	tabularSections,
 } from './odata/metadata';
+import { isPrivate } from './toolMode';
 import type { ClientContext, EdmProperty, ODataModel, OneCErrorCode } from './types';
 
 // What the extension's action describe sends.
@@ -76,7 +77,7 @@ export interface FieldInfo {
 	mixed: boolean;
 	values?: Array<{ value: string; title: string }>;
 	required: boolean;
-	/** Switched off in 1C, or not described: last in the lists. */
+	/** Switched off in 1C, or not described by the extension: last in the lists. */
 	off: boolean;
 	length?: number;
 	role?: string;
@@ -88,6 +89,7 @@ export interface ObjectInfo {
 	title: string;
 	fields: FieldInfo[];
 	tables: Array<{ name: string; label: string; off: boolean; fields: FieldInfo[] }>;
+	/** The fields to search by. For an AI agent without those that hold personal data. */
 	search: string[];
 	basedOn: string[];
 	added: AddedField[];
@@ -214,7 +216,12 @@ export async function objectInfo(
 	const kind = setKind(set);
 	const ownRows = kind === 'informationRegister' && rows === set;
 	const fields = fieldInfos(model, rows, properties, about?.fields);
-	const texts = new Set(fields.filter(({ type }) => type === 'Edm.String').map(({ name }) => name));
+	// An AI agent must not learn whose phone or fiscal code it is by searching for it.
+	const texts = new Set(
+		fields
+			.filter(({ name, type }) => type === 'Edm.String' && !(ctx.toolMode && isPrivate(name)))
+			.map(({ name }) => name),
+	);
 	const search = about?.search?.filter((name) => texts.has(name)) ?? [];
 	return {
 		set,

@@ -6,8 +6,7 @@ import {
 	MIN_SEARCH_LENGTH,
 	TOOL_MAX_LITERAL_LENGTH,
 } from '../constants';
-import { describeObject } from '../describe';
-import { isPrivate } from '../toolMode';
+import { objectInfo } from '../describe';
 import type { ActionContext, FilterRow, ODataModel } from '../types';
 import { uuidFromKey } from '../uuid';
 import { invalid, isRow, OneCError, oneCError, parseJson } from './errors';
@@ -310,24 +309,9 @@ async function byText(
 	const names = nameFields(fields);
 	const rows = await ask(names);
 	if (rows.length > 0) return rows;
-	return await ask(await searchFields(ctx, model, set, fields, names));
-}
-
-/** What else 1C itself searches this object by, such as the article of a product. */
-async function searchFields(
-	ctx: ActionContext,
-	model: ODataModel,
-	set: string,
-	fields: Map<string, string>,
-	names: string[],
-): Promise<string[]> {
-	const search = (await describeObject(ctx.client, model, set))?.search ?? [];
-	return search.filter(
-		(name) =>
-			fields.get(name) === 'Edm.String' &&
-			!names.includes(name) &&
-			!(ctx.toolMode && isPrivate(name)),
-	);
+	// What else 1C itself searches this object by, such as the article of a product.
+	const { search } = await objectInfo(ctx.client, model, set);
+	return await ask(search.filter((name) => !names.includes(name)));
 }
 
 // The errors of resolveFilters that begin with the name of the field.
