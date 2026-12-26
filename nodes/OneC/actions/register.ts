@@ -88,6 +88,8 @@ const ACCOUNT_CODE = /^[\p{L}\p{N}.]{1,20}$/u;
 
 const accountCache = new WeakMap<object, Map<string, string[]>>();
 
+const isForm = (ctx: ActionContext) => ctx.fn.getNode().typeVersion >= 3;
+
 const STYLE_NAMES: Record<OneCCredentials['virtualTableParameters'], string> = {
 	query: 'Query string',
 	path: 'Path',
@@ -493,16 +495,13 @@ export const runRegister: ActionRunner = async (ctx, operation) => {
 	if (codes.length > 0) table.accepts('AccountCondition', 'Account Codes');
 	const { max, returnAll } = limitsOf(ctx);
 
-	const select = tableSelect(ctx, types, fields, dimensions, totals);
+	const select = tableSelect(ctx, name, types, fields, dimensions, totals);
 	const always: Array<[string, string]> = onlyAllowed(ctx) ? [['allowedOnly', 'true']] : [];
 	const sort = param(ctx, 'resolvedSort', null) as Row[] | null;
 	if (sort?.length) always.push(['$orderby', orderOf(ctx, types, [])]);
 	else if (name === ENTRIES) always.push(['$orderby', ENTRY_ORDER]);
-	// A 1C that refuses to choose fields and rows here is asked for the whole table, which is then cut.
-	const read = namesIfPossible(true, async (chosen) => {
-		const query = [...always];
-		if (chosen) query.push(['$top', String(max + 1)]);
-		if (chosen && select !== undefined) query.push(['$select', select]);
+	const readTable = async (chosen: Array<[string, string]>) => {
+		const query = [...always, ...chosen];
 		const call = async (more: TableArg[]) =>
 			await table.call(ctx, [...args, ...more, ...conditionArgs], query);
 		const accountArg = (literal: string | undefined): TableArg[] =>
@@ -521,6 +520,18 @@ export const runRegister: ActionRunner = async (ctx, operation) => {
 			found.push(...(await call(accountArg(account ? andAll([literal, account]) : literal))));
 		}
 		return found;
+	};
+	const top: [string, string] = ['$top', String(max + 1)];
+	const named = select === undefined ? [] : [['$select', select] as [string, string]];
+	// A 1C that refuses to choose rows here is asked for the whole table, which is then cut. $top gives the rows of a
+	// table in another order, so version 2 keeps asking for the whole one when it is only the names that 1C refuses.
+	const read = namesIfPossible(true, async (chosen) => {
+		if (!chosen) return await readTable([]);
+		if (!isForm(ctx)) return await readTable([top, ...named]);
+		return await namesIfPossible(
+			named.length > 0,
+			async (names) => await readTable(names ? [top, ...named] : [top]),
+		);
 	});
 	const rows = await orSayPartly(ctx, read);
 	if (!totals) checkPeriod(ctx, name, args, rows);
@@ -549,6 +560,7 @@ export const runRegister: ActionRunner = async (ctx, operation) => {
 /** The $select of a virtual table; undefined when all its fields are wanted, without the names of links. */
 function tableSelect(
 	ctx: ActionContext,
+	table: string,
 	types: Map<string, string>,
 	fields: string[],
 	dimensions: string[],
@@ -566,13 +578,15 @@ function tableSelect(
 	const chosen = new Set(
 		[...fields, ...dimensions].map((field) => field.replace(/_(?:Key|Type|Name)$/, '')),
 	);
+	const all = chosen.size === 0;
+	// On turnovers 1C fails when asked for all names at once. Version 2 gives them without names.
+	if (all && !(isForm(ctx) && table.endsWith('Turnovers'))) return `*,${ALL_NAMES}`;
 	const links = linksOf(types).filter(
 		(link) =>
-			chosen.has(link) &&
+			(all || chosen.has(link)) &&
 			!OWN_FIELDS.has(link) &&
 			(dimensions.length === 0 || dimensions.includes(link)),
 	);
-	if (chosen.size === 0) return `*,${ALL_NAMES}`;
 	return links.length > 0 ? ['*', ...links.map(nameField)].join(',') : undefined;
 }
 
