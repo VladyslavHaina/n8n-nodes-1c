@@ -44,6 +44,8 @@ export interface ExtensionSettings {
 	notAdmin?: boolean;
 	/** How many times GET result says that the report is not ready yet, after POST report?wait=1. Default: no job. */
 	jobAnswers?: number;
+	/** GET result always reaches another process of the web server than the one that knows the job. */
+	jobsElsewhere?: boolean;
 	/** Answers the next request with this, text and buffers as they are and objects as JSON. */
 	failNext?: {
 		status: number;
@@ -471,7 +473,8 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 
 	function result(id: string, cancel: boolean): Answer {
 		const job =
-			jobs.get(id) ?? refuse(404, 'not_found', '1C no longer has this job. Run the report again.');
+			(settings.jobsElsewhere ? undefined : jobs.get(id)) ??
+			refuse(404, 'not_found', '1C no longer has this job. Run the report again.');
 		if (cancel) {
 			jobs.delete(id);
 			return json({ cancelled: true });

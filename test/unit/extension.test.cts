@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type { TestContext } from 'node:test';
 import { test } from 'node:test';
 import type { IDataObject, IHttpRequestOptions, INodeExecutionData } from 'n8n-workflow';
-import { NodeApiError, NodeOperationError } from 'n8n-workflow';
+import { NodeApiError, NodeOperationError, sleep } from 'n8n-workflow';
 import {
 	MAX_BYTES_TOOL,
 	TIMEOUT_TOOL_MS,
@@ -468,6 +468,35 @@ test(
 		assert.deepEqual(filters, [{ field: 'Склад', operator: 'eq', value: '2026-12-25T01:30:00' }]);
 	},
 );
+
+test('a report whose job another web server process has is made directly', T, async (t) => {
+	const table = { columns: ['N'], rows: [[1]] };
+	const mock = await start(t, {
+		version: '1.2.0',
+		jobAnswers: 1,
+		jobsElsewhere: true,
+		table,
+	});
+	assert.deepEqual(await run(mock, report()), [{ N: 1 }]);
+	const reports = mock.log.filter(({ action }) => action === 'report');
+	assert.deepEqual(
+		reports.map(({ query: { wait } }) => wait),
+		['1', undefined],
+	);
+	const stops = mock.log.filter(({ query: { cancel } }) => cancel === '1');
+	assert.ok(stops.length > 1, 'one of the tries may reach the process that knows the job');
+	// When the first one does, the others are left out.
+	mock.log.length = 0;
+	mock.set({ jobAnswers: 9, jobsElsewhere: false });
+	const running = run(mock, report());
+	await sleep(1000);
+	mock.refuseNext(404, 'not_found', '1C no longer has this job. Run the report again.');
+	assert.deepEqual(await running, [{ N: 1 }]);
+	assert.deepEqual(
+		mock.log.map(({ action, query: { cancel } }) => cancel ?? action),
+		['report', 'result', '1', 'report'],
+	);
+});
 
 test('a report as cells has the column letters of Excel, without empty cells', T, async (t) => {
 	const wide = Array.from({ length: 703 }, (_, i) =>
