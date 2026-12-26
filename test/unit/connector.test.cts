@@ -256,6 +256,7 @@ interface SiteOptions {
 	ip?: string;
 	protocol?: string;
 	mode?: 'webhook' | 'manual';
+	webhookUrl?: string;
 }
 
 let sites = 0;
@@ -275,6 +276,7 @@ async function startSite(t: TestContext, opts: SiteOptions = {}) {
 			mode: opts.mode,
 			credentials: { oneCConnectorApi: { secret: opts.key ?? KEY } },
 			workflow: { id, name: 'Connector', active: true },
+			webhookUrl: opts.webhookUrl,
 		});
 		results.push(await trigger.webhook.call(fn));
 		logs.push(...fn.logs);
@@ -349,6 +351,23 @@ test('the webhook refuses http from outside or behind a proxy, a short key and a
 		'message',
 	]);
 	assert.deepEqual(await refused({}, {}, Buffer.alloc(3_000_000, 65)), [413, 'message-too-large']);
+});
+
+test('http is refused when n8n itself is public, and both sides hear its address', async (t) => {
+	const webhookUrl = 'https://n8n.example.md/webhook/x/1c-connector';
+	const { url } = await startSite(t, { ip: '172.18.0.2', webhookUrl });
+	const answer = await post(url, frame({ poll: 'p', wait: 0 }));
+	assert.deepEqual([answer.status, answer.word], [403, 'https']);
+	assert.equal(JSON.parse(answer.body.toString()).message, webhookUrl);
+	const { code, message } = await failure(hsRequest(node(url), { method: 'GET', path: 'x' }));
+	assert.equal(code, 'AUTH_FAILED');
+	assert.equal(
+		message,
+		`The 1C Connector accepts plain http only inside your own network. Use its https address: ${webhookUrl}`,
+	);
+	const noHttps = await startSite(t, { webhookUrl: 'http://n8n.example.md/webhook/x' });
+	const unknown = await failure(hsRequest(node(noHttps.url), { method: 'GET', path: 'x' }));
+	assert.match(unknown.message, /Use its https address\.$/);
 });
 
 test('the key of 1C cannot hand over a request', async (t) => {

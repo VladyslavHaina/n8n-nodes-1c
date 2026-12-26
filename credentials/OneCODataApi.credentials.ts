@@ -240,7 +240,7 @@ export class OneCODataApi implements ICredentialType {
 				properties: {
 					value: 403,
 					message:
-						'Refused. With the 1C Connector: the connection key is wrong, or the 1C user lacks the role Access to the n8n service. Direct: 1C is closed right now, for example for an update or a backup, so try again in a few minutes. If it is open, this 1C user has no right to OData.',
+						'Refused. With the 1C Connector: the connection key is wrong, the address is not the https address of n8n, or the 1C user lacks the role Access to the n8n service. Direct: 1C is closed right now, for example for an update or a backup, so try again in a few minutes. If it is open, this 1C user has no right to OData.',
 				},
 			},
 			{

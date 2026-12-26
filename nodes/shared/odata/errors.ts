@@ -488,8 +488,7 @@ export function mapConnectorError(
 			});
 		case 'https':
 			return oneCError('AUTH_FAILED', {
-				message:
-					'The 1C Connector accepts plain http only inside your own network. Use its https address.',
+				message: `The 1C Connector accepts plain http only inside your own network. Use its https address${said ? `: ${said}` : '.'}`,
 			});
 		default:
 			return oneCError('BAD_RESPONSE', {
