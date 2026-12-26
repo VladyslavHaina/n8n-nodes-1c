@@ -322,6 +322,34 @@ function dated(ctx: ActionContext, { set }: Chosen, data: Row): Row {
 	return undated ? { ...data, Date: nowLocal(ctx.timeZone) } : data;
 }
 
+/** The Fields form of a record. More Fields takes contacts and added fields as Save Several Together does, or by key. */
+function recordForm(ctx: ActionContext, { info }: Chosen): FormData {
+	const form = formData(ctx, 'columns');
+	const { contacts, added: titled, ...given } = form.data;
+	const data: Row = {};
+	const byKey: Row = { ...form.added };
+	for (const [name, value] of Object.entries(given)) {
+		if (name.startsWith('added:')) byKey[name.slice('added:'.length)] = value;
+		else data[name] = value;
+	}
+	refuseLibraryTables(info, data);
+	const added = {
+		...Object.fromEntries(Object.entries(byKey).map(([key, value]) => [key, untyped(ctx, value)])),
+		...addedKeys(ctx, info, contacts, true, 'More Fields (JSON)'),
+		...addedKeys(ctx, info, titled, false, 'More Fields (JSON)'),
+	};
+	return { ...form, data, added };
+}
+
+/** Raw rows of these tables would replace what 1C's library keeps there, and it drops those that lack a part. */
+function refuseLibraryTables({ added }: ObjectInfo, data: Row, place = ''): void {
+	const table = added.find((one) => one.in in data)?.in;
+	if (table === undefined) return;
+	throw invalid(
+		`${place}${table} cannot be written as a table: 1C would lose the contacts or added fields that it holds. Use the fields that begin with Contact: and Added:, or in JSON {"contacts": {"Email": "info@example.com"}} and {"added": {"Credit days": 45}}.`,
+	);
+}
+
 /**
  * 1C replaces all rows of a table that is written. When the new rows do not say what the old ones do, such as the item,
  * the builder meant to change one column, and the others would be lost.
@@ -369,15 +397,17 @@ async function refuseLostLinks(
 }
 
 /** What a save hands over to the runner. */
-function writing({ set, info }: Chosen, ctx: ActionContext, form: FormData, more: Row = {}): Row {
-	const added = Object.fromEntries(
-		Object.entries(form.added).map(([key, value]) => [key, untyped(ctx, value)]),
-	);
+function writing(
+	{ set, info }: Chosen,
+	ctx: ActionContext,
+	{ data, added }: FormData,
+	more: Row = {},
+): Row {
 	const extra = Object.keys(added).length > 0 ? { ...more, added } : more;
 	return {
 		entitySet: set,
 		dataMode: 'json',
-		data: form.data,
+		data,
 		fieldRules: fieldRules(info),
 		postDocument: yes(field(ctx, 'post', false)),
 		more: Object.keys(extra).length > 0 ? extra : null,
@@ -386,7 +416,7 @@ function writing({ set, info }: Chosen, ctx: ActionContext, form: FormData, more
 
 export const create: Operation = async (ctx) => {
 	const o = await chosen(ctx, objectOf(ctx));
-	const form = formData(ctx, 'columns');
+	const form = recordForm(ctx, o);
 	const startFrom = textOf(field(ctx, 'startFrom', 'empty'));
 	const sourceId = sourceIdOf(field(ctx, 'sourceId'));
 	if (sourceId === '' && startFrom !== 'record') {
@@ -538,7 +568,7 @@ async function matched(
 
 export const createOrUpdate: Operation = async (ctx) => {
 	const o = await chosen(ctx, objectOf(ctx));
-	const form = formData(ctx, 'columns');
+	const form = recordForm(ctx, o);
 	// Other fields may differ, such as a new address: there the last item is right.
 	refuseTwins(ctx, 'values to match on and different rows', (item) => {
 		const { data, match, sourceId, rows } = formData(item, 'columns');
@@ -578,7 +608,7 @@ async function changeRecord(
 
 export const update: Operation = async (ctx) => {
 	const o = await chosen(ctx, objectOf(ctx));
-	const form = formData(ctx, 'columns');
+	const form = recordForm(ctx, o);
 	const values = writing(o, ctx, form);
 	if (Object.keys(form.data).length === 0 && values.more === null && values.postDocument !== true) {
 		throw invalid(
@@ -667,6 +697,7 @@ async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<
 		const row = await rowValues(ctx, set, data, rules, place);
 		return { type: set, mode: 'save', data: row };
 	}
+	refuseLibraryTables(o.info, data, `${place}: `);
 	const t = await target(ctx, set);
 	const { sourceId, match, record: known = record.Ref_Key, basedOn, copyOf } = record;
 	const given = [sourceId, match, known].filter((one) => one !== undefined).length;
