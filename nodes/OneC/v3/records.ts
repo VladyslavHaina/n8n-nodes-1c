@@ -1,6 +1,6 @@
 import type { IDataObject, INodeExecutionData } from 'n8n-workflow';
 import { MAX_LIMIT, MAX_OR_VALUES } from '../../shared/constants';
-import type { ObjectInfo } from '../../shared/describe';
+import type { FieldInfo, ObjectInfo } from '../../shared/describe';
 import { objectInfo, refuseAddedTables } from '../../shared/describe';
 import { batchVersion, requireExtension, saveBatch } from '../../shared/extension';
 import { invalid, isRow, OneCError, oneCError } from '../../shared/odata/errors';
@@ -379,15 +379,19 @@ const labelOf = (info: ObjectInfo, table: string) => tableIn(info, table)?.label
  * What is missing in the rows of the form. 1C would take 0 for a missing quantity or price without a word, so a number
  * and a column that 1C requires stop here, and any other column is worth a warning.
  */
-function checkCells(info: ObjectInfo, { holes }: FormData): string[] {
+function checkCells(info: ObjectInfo, form: FormData): string[] {
 	const warnings: string[] = [];
-	for (const [name, columns] of holes) {
+	for (const { name, label, fields } of info.tables) {
+		const absent = fields.find((one) => one.required && form.missing.has(`${name}.${one.name}`));
+		if (absent !== undefined) throw notInInput(absent, `${label}.`);
+	}
+	for (const [name, columns] of form.holes) {
 		for (const [column, rows] of columns) {
 			const about = tableIn(info, name)?.fields.find((one) => one.name === column);
 			const label = `${labelOf(info, name)}.${about?.label ?? column}`;
 			const said = `${label} got nothing in ${rows.length === 1 ? 'row' : 'rows'} ${firstOf(rows)}.`;
 			if (about !== undefined && NUMERIC_TYPES.has(about.type)) {
-				throw invalid(`${said} Write ?? 0 at the end of the expression if it may be missing.`);
+				throw invalid(`${said} ${orZero(form)}`);
 			}
 			if (about?.required) {
 				throw invalid(`${said} 1C requires it. Check that each row of the input has it.`);
@@ -396,6 +400,29 @@ function checkCells(info: ObjectInfo, { holes }: FormData): string[] {
 		}
 	}
 	return warnings;
+}
+
+export const orZero = ({ automatic }: FormData) =>
+	`Write ${automatic ? '0' : '?? 0 at the end of the expression'} if it may be missing.`;
+
+/** Something that 1C requires is not in the input of Map Automatically, or stands there under another name. */
+function notInInput({ label, name }: FieldInfo, place = ''): OneCError {
+	const names = [...new Set([label, name])].join(' or ');
+	return invalid(
+		`${place}${label} is not in the input, and 1C requires it. Name the input field ${names}, or choose Map Each Column Manually.`,
+	);
+}
+
+/** What Map Automatically does not use of the input. */
+export function leftOut({ unused, twice }: FormData): string[] {
+	return [
+		...(unused.length > 0
+			? [`Not used, because 1C has no such field here: ${firstOf(unused)}.`]
+			: []),
+		...(twice.length > 0
+			? [`Not used, because the input also has this field under its inner name: ${firstOf(twice)}.`]
+			: []),
+	];
 }
 
 const FROM_LIST = 'Check that the input has the list that the columns take their rows from.';
@@ -408,12 +435,13 @@ function keptRows(info: ObjectInfo, { rowless }: FormData): string[] {
 }
 
 /**
- * What a new record cannot be without: the required fields that have an expression, and a row in one of the tables that
- * have expressions. An order without rows is a mistake, and a client whose list of contacts is empty is not. A record
- * made from another one already has values and rows, and the node itself dates a document.
+ * What a new record cannot be without: the required fields that have an expression, all of them with Map Automatically,
+ * and a row in one of the tables that have expressions. An order without rows is a mistake, and a client whose list of
+ * contacts is empty is not. A record made from another one already has values and rows, and the node itself dates a
+ * document.
  */
 function checkNew({ set, info }: Chosen, form: FormData, isCopy = false): string[] {
-	const { blank, rowless, rows } = form;
+	const { blank, missing, rowless, rows } = form;
 	const lacking = info.fields.filter(({ name }) => blank.has(name));
 	const isDate = ({ name }: { name: string }) => name === 'Date' && DATED.has(setKind(set));
 	const field = lacking.find((one) => one.required && !isDate(one));
@@ -422,6 +450,9 @@ function checkNew({ set, info }: Chosen, form: FormData, isCopy = false): string
 			`${field.label} got nothing, and 1C requires it. Check that the input has this value.`,
 		);
 	}
+	const absent = info.fields.find((one) => one.required && missing.has(one.name) && !isDate(one));
+	// What 1C requires of a product it does not require of a folder.
+	if (absent !== undefined && !isCopy && form.data.IsFolder !== true) throw notInInput(absent);
 	const hasRows = Object.values(rows).some((count) => count > 0);
 	const isDocument = setKind(set) === 'document';
 	const undated = lacking
@@ -433,6 +464,11 @@ function checkNew({ set, info }: Chosen, form: FormData, isCopy = false): string
 		const said = `${labelOf(info, name)} got no rows. ${FROM_LIST}`;
 		if (!hasRows && (why === 'lost' || isDocument)) throw invalid(said);
 		warnings.push(said);
+	}
+	// A copy keeps its rows, unless the input has an empty list for them.
+	const keepsRows = isCopy && Object.keys(rows).length === 0;
+	if (isDocument && !hasRows && !keepsRows && [...rowless.values()].includes('mapped')) {
+		warnings.push('Saved without rows.');
 	}
 	return warnings;
 }
@@ -453,7 +489,7 @@ function recordForm(ctx: ActionContext, { info }: Chosen): RecordForm {
 		...addedKeys(ctx, info, contacts, true, 'More Fields (JSON)'),
 		...addedKeys(ctx, info, titled, false, 'More Fields (JSON)'),
 	};
-	return { ...form, data, added, warnings: checkCells(info, form) };
+	return { ...form, data, added, warnings: [...checkCells(info, form), ...leftOut(form)] };
 }
 
 /** Whether 1C holds more in a cell than its empty value. */

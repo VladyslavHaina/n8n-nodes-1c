@@ -174,7 +174,7 @@ test('a new document that gets no rows is not saved', T, async (t) => {
 	const mapped = { mappingMode: 'autoMapInputData', value: null, schema };
 	const synced = { ...creating({}), columns: mapped };
 	const copy = await run(mock, synced, { Комментарий: 'copy', Товары: [] });
-	assert.deepEqual([copy.Комментарий, copy._warnings], ['copy', undefined]);
+	assert.deepEqual([copy.Комментарий, copy._warnings], ['copy', ['Saved without rows.']]);
 });
 
 test('a list without rows never empties a table, only [] in JSON does', T, async (t) => {

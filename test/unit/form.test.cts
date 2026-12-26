@@ -227,6 +227,26 @@ test('rows that cannot be told apart are refused, with what to do', () => {
 	);
 });
 
+test('a list that is not there leaves the columns that have a value all the same', () => {
+	const json = { sku: 'SM-A155F', qty: 2, price: 100 };
+	const row = (price: string, input: IDataObject) =>
+		table({ Номенклатура: '={{ $json.sku }}', Количество: '={{ $json.qty }}', Цена: price }, input);
+	const optional = '={{ $json.discounts ? $json.discounts[0].sum : $json.price }}';
+	const own = { Номенклатура: 'SM-A155F', Количество: 2 };
+	assert.deepEqual(row(optional, json).data.Товары, [{ ...own, Цена: 100 }]);
+	const reduced = { ...json, discounts: [{ sum: 80 }] };
+	assert.deepEqual(row(optional, reduced).data.Товары, [{ ...own, Цена: 80 }]);
+	const [first, second] = table(
+		{ Номенклатура: '={{ $json.items[0].sku }}', Цена: '={{ $json.discounts?.[0]?.sum ?? 5 }}' },
+		WEBHOOK,
+	).data.Товары as IDataObject[];
+	assert.deepEqual([first.Цена, second.Цена], [5, 5]);
+	// The other columns still lack the list of their rows.
+	const lost = table({ Номенклатура: '={{ $json.items[0].sku }}', Цена: optional }, { price: 5 });
+	assert.deepEqual([lost.data, [...lost.rowless]], [{}, [['Товары', 'lost']]]);
+	assert.deepEqual(row('={{ $json.discounts[0].sum }}', json).data, {});
+});
+
 test('a list without rows makes none, and the answer says so', () => {
 	const empty = table({ Количество: '={{ $json.items[0].qty }}' }, { items: [] });
 	assert.deepEqual([empty.data, empty.rows], [{ Товары: [] }, { Товары: 0 }]);
@@ -268,6 +288,10 @@ test('empty and hidden fields are left out, added ones and the Source ID stand a
 		blank: new Set(),
 		rowless: new Map(),
 		holes: new Map(),
+		automatic: false,
+		missing: new Set(),
+		unused: [],
+		twice: [],
 	});
 	assert.deepEqual(formData(filled(null), 'columns').data, {});
 });
@@ -287,28 +311,113 @@ test('More Fields (JSON) wins over the form, also for a link under its other nam
 	}
 });
 
-test('mapped automatically, the input gives only the fields that are on the form', () => {
-	const schema = ['Description', 'Контрагент', 'Товары.Номенклатура', 'Товары.Количество'];
-	const columns = {
-		mappingMode: 'autoMapInputData',
-		value: null,
-		schema: schema.map((id) => ({ id })),
-	};
-	const json = {
+const TITLES = {
+	Description: 'Наименование *',
+	Контрагент: 'Client (name or code) *',
+	НаименованиеПолное: 'Клиент * (НаименованиеПолное)',
+	Адрес: 'Address',
+	АдресСтрока: 'Address *',
+	'added:e1': 'Contact: Email',
+	'Товары.Номенклатура': 'Goods › Product (name or code) *',
+	'Товары.Количество': 'Goods › Quantity',
+	'Товары.Цена': 'Goods › Price',
+	'Услуги.Содержание': 'Services › Text',
+};
+const mapped = (json: IDataObject, parameters: IDataObject = {}) => {
+	const schema = Object.entries(TITLES).map(([id, displayName]) => ({ id, displayName }));
+	const columns = { mappingMode: 'autoMapInputData', value: null, schema };
+	return formData(
+		context({ parameters: { columns, ...parameters }, items: [{ json }] }),
+		'columns',
+	);
+};
+
+test('mapped automatically, an input field has the inner name of a field or its title', () => {
+	const row = { Номенклатура_Key: 'x', Номенклатура_Name: 'X', LineNumber: 1, Количество: 2 };
+	const own = mapped({
 		Description: 'Order',
 		Контрагент_Key: 'a key',
 		Контрагент_Name: 'Alfa',
 		email: 'not for 1C',
-		Товары: [{ Номенклатура_Key: 'x', Количество: 2, Сумма: 5 }, { Номенклатура_Key: 'y' }],
-	};
-	const ctx = context({ parameters: { columns }, items: [{ json }] });
-	assert.deepEqual(formData(ctx, 'columns').data, {
+		Товары: [row, { Номенклатура_Key: 'y', Количество: 1 }],
+	});
+	assert.deepEqual(own.data, {
 		Description: 'Order',
 		Контрагент_Key: 'a key',
-		Товары: [{ Номенклатура_Key: 'x', Количество: 2 }, { Номенклатура_Key: 'y' }],
+		Товары: [
+			{ Номенклатура_Key: 'x', Количество: 2 },
+			{ Номенклатура_Key: 'y', Количество: 1 },
+		],
 	});
-	const other = context({ parameters: { columns }, items: [{ json: { email: 'x' } }] });
-	assert.throws(() => formData(other, 'columns'), /has no field of this form/);
+	assert.deepEqual([own.unused, own.twice, own.rows], [['email'], [], { Товары: 2 }]);
+	const titled = mapped({
+		НАИМЕНОВАНИЕ: 'Order',
+		'Client (name or code) *': 'Alfa',
+		'клиент (НаименованиеПолное) ': 'Alfa SRL',
+		'contact: email': 'info@example.com',
+		goods: [{ product: 'x', 'Quantity ': 2, PRICE: 3 }],
+	});
+	assert.deepEqual(titled.data, {
+		Description: 'Order',
+		Контрагент: 'Alfa',
+		НаименованиеПолное: 'Alfa SRL',
+		Товары: [{ Номенклатура: 'x', Количество: 2, Цена: 3 }],
+	});
+	assert.deepEqual([titled.added, titled.unused], [{ e1: 'info@example.com' }, []]);
+	// The inner name wins, and a title that two fields have says nothing.
+	const both = mapped({
+		Наименование: 'title',
+		Description: 'inner',
+		address: 'x',
+		Goods: [{ Quantity: 1, Количество: 2 }],
+	});
+	assert.deepEqual(both.data, { Description: 'inner', Товары: [{ Количество: 2 }] });
+	assert.deepEqual([both.unused, both.twice], [['address'], ['Наименование', 'Goods.Quantity']]);
+	assert.throws(() => mapped({ email: 'x' }), /has no field of this form/);
+});
+
+test('mapped automatically, what the item lacks and what is not used is known', () => {
+	const { missing, blank, holes, rowless } = mapped({
+		Description: '',
+		Контрагент_Key: null,
+		Товары: [{ Номенклатура: 'x', Количество: 2 }, { Номенклатура: '' }, {}],
+	});
+	assert.deepEqual([...blank], ['Description', 'Контрагент']);
+	assert.deepEqual(Object.fromEntries(holes.get('Товары') ?? []), {
+		Номенклатура: [2, 3],
+		Количество: [2, 3],
+	});
+	assert.ok(missing.has('Адрес') && missing.has('Товары.Цена') && !missing.has('Контрагент'));
+	assert.deepEqual([...rowless], [['Услуги', 'mapped']]);
+	const json = { Адрес: null, Товары: [{ Номенклатура: 'x' }] };
+	const more = mapped({ Description: 'x', Товары: [{ Цена: null }] }, { options: { data: json } });
+	assert.equal(more.holes.size, 0);
+	assert.ok(!more.missing.has('Адрес') && !more.missing.has('Товары.Количество'));
+	// These come from the node itself, from n8n's Google Sheets node, or are used in another field.
+	const answer = {
+		...{ Ref_Key: 'k', DataVersion: 'v', Posted: true, DeletionMark: false, IsFolder: false },
+		...{ Основание: 'k', Основание_Type: 'StandardODATA.X', Основание_Name: 'X', _event: 'new' },
+		...{ Contacts: { Email: 'x' }, AddedFields: {}, ДополнительныеРеквизиты: [], row_number: 2 },
+		...{ order_number: 7, 'line no': 1, order: 5, Preț: 3 },
+	};
+	const { unused } = mapped(
+		{ Description: 'x', ...answer },
+		{ sourceId: '=shop-{{ $json.order_number }}-{{ $json["line no"] }}' },
+	);
+	assert.deepEqual(unused, ['Основание', 'order', 'Preț']);
+});
+
+test('mapped automatically, a column of a table that 1C does not know stops', () => {
+	const goods = (row: IDataObject) => mapped({ Description: 'x', Товары: [{ Product: 'x' }, row] });
+	assert.throws(() => goods({ Prise: 1, Qty: 2 }), {
+		message:
+			'Goods has no column Prise or Qty in 1C. The nearest are Price, Quantity, Product. Rename it in the input, or take it out.',
+	});
+	assert.deepEqual(goods({ Product_Name: 'X', _id: 7, Ref_Key: 'k' }).rows, { Товары: 2 });
+	// The rest of the node says what a table has to be.
+	for (const value of ['[]', { Product: 'x' }, ['x']] as unknown as IDataObject[]) {
+		assert.deepEqual(mapped({ goods: value }).data, { Товары: value });
+	}
 });
 
 // ---- Simplify ----

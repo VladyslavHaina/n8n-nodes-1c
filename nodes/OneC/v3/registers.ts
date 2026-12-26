@@ -1,7 +1,7 @@
 import { objectInfo } from '../../shared/describe';
 import { invalid } from '../../shared/odata/errors';
 import { buildFilter, wholeDay } from '../../shared/odata/filter';
-import { nowLocal, stringLiteral } from '../../shared/odata/literals';
+import { nowLocal, NUMERIC_TYPES, stringLiteral } from '../../shared/odata/literals';
 import {
 	entityTypeOf,
 	fieldTypes,
@@ -23,7 +23,9 @@ import {
 	allowedRows,
 	chosenNames,
 	isSimplified,
+	leftOut,
 	objectOf,
+	orZero,
 	simplified,
 	sortForm,
 	sortRows,
@@ -125,9 +127,23 @@ export const getRows: Operation = async (ctx) => {
 async function writeRow(ctx: ActionContext, operation: string, parameter: string) {
 	const register = objectOf(ctx, 'register', 'register');
 	const model = await ctx.model();
-	const { data } = formData(ctx, parameter);
-	const rules = fieldRules(await objectInfo(ctx.client, model, register));
-	return await runOld(ctx, runRegister, operation, { register, row: data, fieldRules: rules });
+	const form = formData(ctx, parameter);
+	const info = await objectInfo(ctx.client, model, register);
+	const isSave = operation === 'saveRow';
+	// 1C would take 0 for a price or a rate that the input lacks. A key field has a refusal of its own.
+	const { keys } = entityTypeOf(model, register);
+	const lost = info.fields.find(
+		({ name, field: own, type }) =>
+			form.blank.has(name) && NUMERIC_TYPES.has(type) && !keys.includes(own),
+	);
+	if (isSave && lost !== undefined) throw invalid(`${lost.label} got nothing. ${orZero(form)}`);
+	const values = { register, row: form.data, fieldRules: fieldRules(info) };
+	const items = await runOld(ctx, runRegister, operation, values);
+	const notes = isSave ? leftOut(form) : [];
+	if (notes.length === 0) return items;
+	const [{ json }] = items;
+	const known = Array.isArray(json._warnings) ? json._warnings : [];
+	return [{ json: { ...json, _warnings: [...known, ...notes] as string[] } }];
 }
 
 export const saveRow: Operation = async (ctx) => await writeRow(ctx, 'saveRow', 'rowColumns');
