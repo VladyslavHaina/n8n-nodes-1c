@@ -51,7 +51,7 @@ const IDENT = /[\p{L}_][\p{L}\p{N}_]*/uy;
 const NUMBER = /-?\d+(?:\.\d+)?/y;
 const COMPARE = new Set(['eq', 'ne', 'gt', 'ge', 'lt', 'le']);
 const KEYWORDS = new Set(['and', 'or', 'not', ...COMPARE]);
-const FUNCTIONS = new Set(['like', 'substringof', 'startswith', 'endswith', 'cast']);
+const FUNCTIONS = new Set(['like', 'substringof', 'startswith', 'endswith', 'cast', 'isof']);
 const KIND_BY_EDM: Record<string, Kind> = {
 	'Edm.String': 'string',
 	'Edm.Guid': 'guid',
@@ -367,6 +367,13 @@ function callKind(name: string, args: Expr[], fields: Map<string, string>): Kind
 		}
 		return 'ref';
 	}
+	if (name === 'isof') {
+		const [value, type] = args;
+		if (kindOf(value, fields) !== 'ref' || kindOf(type, fields) !== 'string') {
+			throw unsupported('it takes a field of several types and a type name');
+		}
+		return 'boolean';
+	}
 	if (args.some((arg) => kindOf(arg, fields) !== 'string')) throw unsupported('it takes strings');
 	const pattern = args[1];
 	if (name === 'like' && pattern.op === 'literal') likeRegExp(String(pattern.value.value));
@@ -467,6 +474,9 @@ function callValue(name: string, args: Value[]): Value {
 		};
 	}
 	if (args.some((arg) => arg.kind === 'null')) return { kind: 'boolean', value: false };
+	if (name === 'isof') {
+		return { kind: 'boolean', value: args[0].refType === stripNamespace(String(args[1].value)) };
+	}
 	const [first, second] = args.map(lower);
 	const results: Record<string, () => boolean> = {
 		like: () => likeRegExp(String(args[1].value)).test(String(args[0].value)),

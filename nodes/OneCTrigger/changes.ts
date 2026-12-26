@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import type { IDataObject, INodeExecutionData, IPollFunctions } from 'n8n-workflow';
-import { namesIfPossible } from '../OneC/actions/common';
+import { inOrder, namesIfPossible } from '../OneC/actions/common';
 import { MANUAL_SAMPLE, MAX_OR_VALUES } from '../shared/constants';
 import { extensionRequest } from '../shared/extension';
 import { odataRequest } from '../shared/odata/client';
@@ -150,7 +150,7 @@ export async function readRows(
 		for (const [name, columns] of rowTypes) {
 			const lines = record[name];
 			if (Array.isArray(lines)) {
-				record[name] = lines.map((line: unknown) =>
+				record[name] = inOrder(lines).map((line) =>
 					isRow(line) ? withNames(line, columns) : line,
 				);
 			}

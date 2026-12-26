@@ -6,6 +6,7 @@ import {
 	assertCleanText,
 	booleanLiteral,
 	dateTimeLiteral,
+	exact,
 	guidLiteral,
 	literalFor,
 	normalizeDateTime,
@@ -277,5 +278,30 @@ test('a bound of a period given as the first moment of a day means that day', ()
 	assert.equal(at(''), '');
 	for (const invalidDate of [luxon(null), new Date(NaN)]) {
 		assert.throws(() => at(invalidDate), invalidInput);
+	}
+});
+
+test('a calculated number loses its noise, and a long one none of its digits', () => {
+	for (const [given, wanted] of [
+		[10.1 + 20.2, 30.3],
+		[0.1 + 0.7, 0.8],
+		[4.35 * 100, 435],
+		[3 * 1.1, 3.3],
+		[-(0.1 + 0.2), -0.3],
+		[0.1 * 3 * 1e-7, 3e-8],
+		[123456789012.34567, 123456789012.34567],
+		[10 / 3, 10 / 3],
+		[1234567890123457, 1234567890123457],
+		[0.000001234567890123, 0.000001234567890123],
+		[1e21, 1e21],
+		[0, 0],
+	]) {
+		assert.equal(exact(given), wanted, String(given));
+	}
+	// Quantity times price, as an order sends it.
+	for (let i = 1; i <= 2000; i++) {
+		const [quantity, price] = [(i * 7919) % 100_000, (i * 104_729) % 10_000_000];
+		const wanted = Number((BigInt(quantity) * BigInt(price)).toString()) / 100_000;
+		assert.equal(exact((quantity / 1000) * (price / 100)), exact(wanted));
 	}
 });

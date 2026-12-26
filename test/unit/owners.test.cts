@@ -20,6 +20,8 @@ const FIRMS = 'Catalog_Организации';
 const CONTRACTS = 'Catalog_ДоговорыКонтрагентов';
 const ACCOUNTS = 'Catalog_БанковскиеСчета';
 const SIZES = 'Catalog_ХарактеристикиНоменклатуры';
+const CATEGORIES = 'Catalog_Категории';
+const VARIANTS = 'Catalog_Варианты';
 const ORDERS = 'Document_ЗаказКлиента';
 const PRICES = 'InformationRegister_Скидки';
 
@@ -42,6 +44,8 @@ function addCatalog(name: string, ...fields: MockProperty[]) {
 addCatalog(FIRMS);
 addCatalog(CONTRACTS, link('Owner', CLIENTS));
 addCatalog(ACCOUNTS, text('Owner'), text('Owner_Type'));
+addCatalog(CATEGORIES);
+addCatalog(VARIANTS, text('Owner'), text('Owner_Type'));
 fieldsOf(SIZES).push(link('Owner', ITEMS));
 fieldsOf(CLIENTS).push(link('ОсновнойДоговор', CONTRACTS));
 fieldsOf(ORDERS).push(
@@ -54,6 +58,8 @@ for (const suffix of ['', '_RowType']) {
 	fieldsOf(`${ORDERS}_Товары${suffix}`).push(
 		link('Характеристика', SIZES),
 		link('Договор', CONTRACTS),
+		link('Вариант', VARIANTS),
+		link('Клиент', CLIENTS),
 	);
 }
 const discounts = [link('Контрагент', CLIENTS), link('Договор', CONTRACTS)];
@@ -298,7 +304,123 @@ test('an owner may be of several kinds, with and without the extension', T, asyn
 });
 
 test(
-	'the nearest place with a possible owner decides, when 1C says which kinds can be one',
+	'a variant can belong to the item or to its category, and never to another item',
+	T,
+	async (t) => {
+		for (const service of ['ready', 'missing'] as const) {
+			const { mock } = await start(t, { service });
+			const add = (Description: string, kind: string, Owner: string) =>
+				mock.odata.addRow(VARIANTS, { Description, Owner, Owner_Type: `StandardODATA.${kind}` })
+					.Ref_Key;
+			const category = String(mock.odata.addRow(CATEGORIES, { Description: 'Shirts' }).Ref_Key);
+			const ofCategory = add('Red, XL', CATEGORIES, category);
+			const ofItem = add('One off', ITEMS, IDS.tshirt);
+			add('Of the phone', ITEMS, IDS.samsung);
+			// More items than a lookup reads have a variant of the same name, and one belongs to the category.
+			for (let i = 0; i < 9; i++) {
+				add('M', ITEMS, String(mock.odata.addRow(ITEMS, { Description: `Item ${i}` }).Ref_Key));
+			}
+			const shared = add('M', CATEGORIES, category);
+			const rows = (Вариант: string) => [{ Номенклатура: 'Tricou din bumbac', Вариант }];
+			const ways: Array<[number, (variant: string) => Promise<unknown>]> = [
+				[3, async (variant) => (await create(mock, { Товары: rows(variant) })).Товары],
+				[
+					2,
+					async (variant) =>
+						(
+							await run(
+								mock,
+								{
+									resource: 'record',
+									operation: 'create',
+									entitySet: ORDERS,
+									idempotencyKey: `variant-${++ids}`,
+									dataMode: 'json',
+									data: { Date: '2026-12-26', Товары: rows(variant) },
+								},
+								2,
+							)
+						).Товары,
+				],
+			];
+			for (const [version, save] of ways) {
+				const saved = async (variant: string) =>
+					((await save(variant)) as IDataObject[])[0].Вариант_Key;
+				assert.equal(await saved('Red, XL'), ofCategory, `${service} ${version}`);
+				assert.equal(await saved('One off'), ofItem);
+				assert.equal(await saved('M'), shared);
+				await assert.rejects(
+					save('Of the phone'),
+					refused(/"Of the phone" in .* belongs to .*Samsung.*, not to Tricou din bumbac/),
+				);
+			}
+			if (service === 'missing') continue;
+			const data = { Товары: rows('Red, XL') };
+			const records = [{ object: ORDERS, sourceId: 'variant', data }];
+			const together = { resource: 'record', operation: 'saveTogether', records };
+			assert.equal((await run(mock, together)).saved, true);
+		}
+	},
+);
+
+test('our own bank account is taken beside a client, in versions 2 and 3', T, async (t) => {
+	for (const service of ['ready', 'missing'] as const) {
+		const { mock, keys } = await start(t, { service });
+		const stored = (set: string, key: string) =>
+			mock.odata.state.rows.get(set)?.find(({ Ref_Key }) => Ref_Key === key) as IDataObject;
+		// Popescu has no account of this name, and neither has the other firm.
+		stored(ACCOUNTS, keys.accountOfAlfa).Description = 'MDL of Alfa';
+		const otherFirm = String(mock.odata.addRow(FIRMS, { Description: 'Alta firma' }).Ref_Key);
+		const data = { Контрагент: 'ÎI Popescu Ion', Счет: 'MDL' };
+		stored(ORDERS, IDS.orderPosted).Posted = false;
+		const version2 = async (more: IDataObject) =>
+			await run(mock, { resource: 'record', entitySet: ORDERS, dataMode: 'json', ...more }, 2);
+		const ways = [
+			{
+				make: async (value: IDataObject) => await create(mock, value),
+				alter: async () => await change(mock, IDS.orderPosted, data),
+			},
+			{
+				make: async (value: IDataObject) =>
+					await version2({
+						operation: 'create',
+						idempotencyKey: `own-${++ids}`,
+						data: { Date: '2026-12-26', ...value },
+					}),
+				alter: async () => await version2({ operation: 'update', key: IDS.orderPosted, data }),
+			},
+		];
+		for (const { make, alter } of ways) {
+			assert.equal((await make(data)).Счет_Key, keys.accountOfFirm, service);
+			// The firm stands only in the record in 1C.
+			stored(ORDERS, IDS.orderPosted).Организация_Key = keys.firm;
+			assert.equal((await alter()).Счет_Key, keys.accountOfFirm, service);
+			stored(ORDERS, IDS.orderPosted).Организация_Key = otherFirm;
+			await assert.rejects(alter(), refused(/"MDL" in .* belongs to Firma.*, not to Alta firma/));
+			await assert.rejects(
+				make({ ...data, Счет: 'MDL of Alfa' }),
+				refused(/"MDL of Alfa" in .* belongs to Alfa-Trade SRL.*, not to ÎI Popescu Ion/),
+			);
+		}
+	}
+});
+
+test('the client of the row goes before the client of the document', T, async (t) => {
+	const { mock, keys } = await start(t);
+	const order = (Договор: string) => ({
+		Контрагент: 'Alfa-Trade SRL',
+		Товары: [{ Клиент: 'ÎI Popescu Ion', Договор }],
+	});
+	const [row] = (await create(mock, order('Principal'))).Товары as IDataObject[];
+	assert.equal(row.Договор_Key, keys.popescu);
+	await assert.rejects(
+		create(mock, order('Doar Alfa')),
+		refused(/"Doar Alfa" in .* belongs to Alfa-Trade SRL.*, not to ÎI Popescu Ion, code 000000002/),
+	);
+});
+
+test(
+	'the nearest place with an owner of the same kind decides, when 1C says which kinds can be one',
 	T,
 	async (t) => {
 		const { mock, keys } = await start(t);
@@ -311,10 +433,7 @@ test(
 			(await change(mock, IDS.orderPosted, { Контрагент, Счет: 'MDL' })).Счет_Key;
 		// The firm of the order in 1C has an account of that name too, but the client is given with the link.
 		assert.equal(await account('Alfa-Trade SRL'), keys.accountOfAlfa);
-		await assert.rejects(
-			account('ÎI Popescu Ion'),
-			refused(/"MDL" in .* belongs to .*Firma.*, not to ÎI Popescu Ion/),
-		);
+		assert.equal(await account('ÎI Popescu Ion'), keys.accountOfFirm);
 		const only = await change(mock, IDS.orderPosted, {
 			Счет: { Description: 'MDL', Owner: keys.firm },
 		});

@@ -27,6 +27,32 @@ export function picked(value: unknown): unknown {
 	return isRow(value) && '__rl' in value ? value.value : value;
 }
 
+const PARTS = /\{\{[^]*?\}\}/g;
+
+/**
+ * An ID or a value to match on that is put together from expressions. A part that gives nothing makes it the same for
+ * every record, and all but the first would be lost.
+ */
+export function refuseGap(ctx: ActionContext, raw: unknown, label: string, result: string): void {
+	if (typeof raw !== 'string' || !raw.startsWith('=')) return;
+	for (const [part] of raw.matchAll(PARTS)) {
+		const value: unknown = ctx.fn.evaluateExpression(part, ctx.itemIndex);
+		if (textOf(value) !== '' && !Number.isNaN(value)) continue;
+		throw invalid(
+			`${label}: ${part.slice(0, 200)} gave nothing, so ${result}. Check that the input has this value.`,
+		);
+	}
+}
+
+export const SAME_ID = 'every record would get the same ID';
+
+/** A parameter as it is typed in the node, with its expressions; those in Options go first. */
+export function typedField(ctx: ActionContext, name: string): unknown {
+	const { parameters } = ctx.fn.getNode();
+	const options: unknown = parameters.options;
+	return (isRow(options) ? options[name] : undefined) ?? parameters[name];
+}
+
 /** The chosen period as naive date-times of 1C, the end to its last second. */
 export function periodOf(ctx: ActionContext): { start?: string; end?: string } {
 	const period = textOf(field(ctx, 'period'));
@@ -74,9 +100,23 @@ const PATH = String.raw`(?:\$json|\$input|\$\(\s*${QUOTED}\s*\)|\$node\s*\[\s*${
 const ROW_OF = new RegExp(`(${PATH})${NUMBER}`, 'gu');
 /** A number in brackets after anything else than a comma or a bracket that opens a list. */
 const ANY_ROW = new RegExp(String.raw`[^\s,([{:?]${NUMBER}`, 'u');
+/** A piece of a text, such as .split("-")[1] or .match(/\d+/)[0]: it says nothing about rows. */
+const PIECE = new RegExp(
+	String.raw`\.\s*(?:split|match)\s*\((?:${QUOTED}|/(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\[])+/\w*|\((?:${QUOTED}|[^()"'\x60])*\)|[^()"'\x60/])*\)${NUMBER}`,
+	'gu',
+);
 const OUTER = new RegExp(`^(.*?)${NUMBER}`, 'su');
 /** An expression that is one dragged field and nothing else. */
 const DRAGGED = new RegExp(String.raw`^=\s*\{\{\s*${PATH}\s*\}\}\s*$`, 'u');
+
+/** What a column of a table gives: a value for each row, or one for all of them. */
+interface Column {
+	cells: unknown;
+	/** It is an expression, so nothing in it means that the input lacks something. */
+	isExpression: boolean;
+	/** The list that its rows come from is not in the input. */
+	isLost?: boolean;
+}
 
 /**
  * The value of a table column for each row. A builder drags the field in from the first row of the input, and
@@ -88,9 +128,10 @@ function columnValues(
 	evaluated: unknown,
 	item: number,
 	label: string,
-): unknown {
-	if (typeof raw !== 'string' || !raw.startsWith('=')) return evaluated;
-	const cells = eachRow(fn, raw, evaluated, item, label);
+): Column {
+	if (!isExpression(raw)) return { cells: evaluated, isExpression: false };
+	const column = eachRow(fn, raw, evaluated, item, label);
+	const { cells } = column;
 	const whole = DRAGGED.test(raw)
 		? (Array.isArray(cells) ? cells : [cells]).find(isRow)
 		: undefined;
@@ -100,8 +141,11 @@ function columnValues(
 			`${label} got a whole row. Drag the field inside the first row${inside ? `, such as ${inside}` : ''}.`,
 		);
 	}
-	return cells;
+	return column;
 }
+
+const isExpression = (raw: unknown): raw is string =>
+	typeof raw === 'string' && raw.startsWith('=');
 
 function eachRow(
 	fn: IExecuteFunctions,
@@ -109,14 +153,15 @@ function eachRow(
 	evaluated: unknown,
 	item: number,
 	label: string,
-): unknown {
+): Column {
+	const same: Column = { cells: evaluated, isExpression: true };
 	const lists = [...new Set([...raw.matchAll(ROW_OF)].map((match) => match[1]))];
 	if (lists.length === 0) {
-		const code = [...raw.matchAll(/\{\{[^]*?\}\}/g)].join('\n');
-		if (Array.isArray(evaluated) || !ANY_ROW.test(code)) return evaluated;
+		const code = [...raw.matchAll(PARTS)].join('\n').replace(PIECE, '');
+		if (Array.isArray(evaluated) || !ANY_ROW.test(code)) return same;
 		// Otherwise the document would get one row in place of many, without a word.
 		throw invalid(
-			`${label}: the node cannot tell which list the number in [ ] belongs to. Write the path of the list before it, such as {{ $json.items[0].sku }}: [0] then stands for each row. For one value in every row write .first() in its place.`,
+			`${label}: the node cannot tell which list the number in [ ] belongs to. Write the path of the list before it, such as {{ $json.items[0].sku }}: [0] then stands for each row. For one value in every row write .first() in its place, or take the value out in an Edit Fields node before.`,
 		);
 	}
 	if (lists.length > 1) {
@@ -131,12 +176,18 @@ function eachRow(
 		);
 	}
 	// evaluateExpression puts the = in front itself. With a second one it answers a text such as "=2".
-	const length = fn.evaluateExpression(`{{ Array.isArray(${list}) ? ${list}.length : -1 }}`, item);
-	if (typeof length !== 'number' || length < 0) return evaluated;
+	const length = fn.evaluateExpression(
+		`{{ Array.isArray(${list}) ? ${list}.length : typeof ${list} }}`,
+		item,
+	);
+	// [0] of a text is its first letter.
+	if (length === 'string' && !isEmpty(evaluated)) return same;
+	if (typeof length !== 'number') return { ...same, isLost: true };
 	// Only the builder's own expression is evaluated again, never input data.
-	return Array.from({ length }, (_, n) =>
+	const cells = Array.from({ length }, (_, n) =>
 		fn.evaluateExpression(raw.slice(1).replace(ROW_OF, `$1[${n}]`), item),
 	);
+	return { ...same, cells };
 }
 
 /**
@@ -187,6 +238,15 @@ export interface FormData {
 	added: Record<string, unknown>;
 	/** How many rows each table got. */
 	rows: Record<string, number>;
+	/** Fields of the record whose expression gave nothing. */
+	blank: Set<string>;
+	/**
+	 * Tables without rows, and why: the input lacks the list of their expressions, or has it without rows. With Map
+	 * Automatically the item itself has an empty list.
+	 */
+	rowless: Map<string, 'lost' | 'empty' | 'mapped'>;
+	/** By table and column, the numbers of the rows in which an expression gave nothing. */
+	holes: Map<string, Map<string, number[]>>;
 }
 
 /** The Fields form with More Fields (JSON), which wins: fields of the record, and tables put together from columns. */
@@ -195,11 +255,11 @@ export function formData(ctx: ActionContext, parameter: string): FormData {
 	const form: unknown = fn.getNodeParameter(parameter, itemIndex, {});
 	if (!isRow(form)) throw invalid('Fields must be filled in the form.');
 	const stored: unknown = fn.getNode().parameters[parameter];
-	const raw = isRow(stored) && isRow(stored.value) ? stored.value : {};
+	const automatic = form.mappingMode === 'autoMapInputData';
+	const raw = !automatic && isRow(stored) && isRow(stored.value) ? stored.value : {};
 	const schema = new Map(
 		(Array.isArray(form.schema) ? form.schema.filter(isRow) : []).map((entry) => [entry.id, entry]),
 	);
-	const automatic = form.mappingMode === 'autoMapInputData';
 	const values = automatic
 		? fromInput(fn.getInputData()[itemIndex].json, schema)
 		: isRow(form.value)
@@ -210,38 +270,64 @@ export function formData(ctx: ActionContext, parameter: string): FormData {
 		match: Array.isArray(form.matchingColumns) ? form.matchingColumns.map(String) : [],
 		added: {},
 		rows: {},
+		blank: new Set(),
+		rowless: new Map(),
+		holes: new Map(),
 	};
-	const tables = new Map<string, Map<string, unknown>>();
+	const tables = new Map<string, Map<string, Column>>();
 	for (const [name, value] of Object.entries(values)) {
 		// The editor keeps a value, such as No, also for a field that is not on the form.
 		if (!automatic && schema.get(name)?.removed === true) continue;
 		const [table, column] = name.split('.');
+		if (name === 'sourceId') refuseGap(ctx, raw[name], 'Source ID', SAME_ID);
+		else if (result.match.includes(name)) {
+			const unclear = 'the node cannot tell which record is meant';
+			refuseGap(ctx, raw[name], titleIn(schema, name) || name, unclear);
+		}
 		if (name.startsWith('added:')) {
 			if (!isEmpty(value)) result.added[name.slice('added:'.length)] = value;
 		} else if (name === 'sourceId') {
 			if (!isEmpty(value)) result.sourceId = value;
 		} else if (column === undefined) {
 			if (!isEmpty(value)) result.data[name] = value;
+			if (textOf(value) === '' && isExpression(raw[name])) result.blank.add(name);
 		} else {
 			const label = labelOf(schema, name);
 			const cells = columnValues(fn, raw[name], value, itemIndex, label.join('.'));
-			const columns = tables.get(table) ?? new Map<string, unknown>();
+			const columns = tables.get(table) ?? new Map<string, Column>();
 			tables.set(table, columns.set(column, cells));
-			// An expression that gives nothing is worth a word: the record gets no rows here.
-			if (isEmpty(cells) && String(raw[name]).startsWith('=')) result.rows[table] ??= 0;
 		}
 	}
 	for (const [table, columns] of tables) {
-		const lines = linesOf(table, columns, schema);
-		if (lines === undefined) continue;
+		const all = [...columns.values()];
+		const hasList = all.some(({ cells }) => Array.isArray(cells));
+		// Without its list a fixed value beside it, such as a warehouse, would make a row of its own.
+		const isLost = !hasList && all.some((column) => column.isLost);
+		const lines = isLost ? undefined : linesOf(table, columns, schema);
+		if (lines === undefined) {
+			if (!all.some((column) => column.isExpression)) continue;
+			result.rowless.set(table, 'lost');
+			result.rows[table] = 0;
+			continue;
+		}
 		result.data[table] = lines;
 		result.rows[table] = lines.length;
+		if (lines.length === 0) result.rowless.set(table, automatic ? 'mapped' : 'empty');
+		const holes = new Map<string, number[]>();
+		for (const [column, { cells, isExpression: isDynamic }] of columns) {
+			const empty = lines.flatMap((_, n) => (isEmpty(cellOf(cells, n)) ? [n + 1] : []));
+			if (isDynamic && empty.length > 0) holes.set(column, empty);
+		}
+		if (holes.size > 0) result.holes.set(table, holes);
 	}
 	for (const [name, value] of Object.entries(moreFields(ctx))) {
 		const bare = name.replace(/_Key$/, '');
 		delete result.data[bare];
 		delete result.data[`${bare}_Key`];
 		result.data[name] = value;
+		result.blank.delete(bare);
+		result.rowless.delete(name);
+		result.holes.delete(name);
 		if (Array.isArray(value)) result.rows[name] = value.length;
 	}
 	return result;
@@ -272,6 +358,8 @@ function fromInput(json: Row, schema: Map<unknown, Row>): Row {
 				const id = `${name}.${column}`;
 				if (known(id)) values[id] = rows.map((row) => row[column]);
 			}
+			const first = [...schema.keys()].find((id) => String(id).startsWith(`${name}.`));
+			if (value.length === 0 && first !== undefined) values[String(first)] = [];
 		}
 	}
 	if (Object.keys(values).length === 0) {
@@ -280,20 +368,28 @@ function fromInput(json: Row, schema: Map<unknown, Row>): Row {
 	return values;
 }
 
+function titleIn(schema: Map<unknown, Row>, id: string): string {
+	return textOf(schema.get(id)?.displayName).replace(/ \*$| \(name or code\)/g, '');
+}
+
 /** The names of a table and its column as the form shows them. */
 function labelOf(schema: Map<unknown, Row>, id: string): string[] {
-	const title = textOf(schema.get(id)?.displayName).replace(/ \*$| \(name or code\)/g, '');
-	const parts = title.split(' › ');
+	const parts = titleIn(schema, id).split(' › ');
 	return parts.length === 2 ? parts : id.split('.');
 }
+
+const cellOf = (cells: unknown, row: number): unknown =>
+	Array.isArray(cells) ? cells[row] : cells;
 
 /** The rows of a table from its columns; undefined when no column has a value. */
 function linesOf(
 	table: string,
-	columns: Map<string, unknown>,
+	columns: Map<string, Column>,
 	schema: Map<unknown, Row>,
 ): Row[] | undefined {
-	const filled = [...columns].filter(([, cells]) => !isEmpty(cells));
+	const filled = [...columns]
+		.map(([column, { cells }]): [string, unknown] => [column, cells])
+		.filter(([, cells]) => !isEmpty(cells));
 	if (filled.length === 0) return undefined;
 	const lists = filled.filter((entry): entry is [string, unknown[]] => Array.isArray(entry[1]));
 	const length = lists.length > 0 ? lists[0][1].length : 1;
@@ -309,7 +405,7 @@ function linesOf(
 	return Array.from({ length }, (_, n) =>
 		Object.fromEntries(
 			filled
-				.map(([column, cells]) => [column, Array.isArray(cells) ? cells[n] : cells])
+				.map(([column, cells]) => [column, cellOf(cells, n)])
 				.filter(([, cell]) => !isEmpty(cell)),
 		),
 	);

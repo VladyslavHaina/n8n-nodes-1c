@@ -658,6 +658,22 @@ async function mapped(
 	);
 }
 
+/**
+ * After a list that failed n8n opens all fields of the next one, and it would save each switch as No. With this default
+ * it saves nothing for them.
+ */
+function untouched(
+	fn: ILoadOptionsFunctions,
+	parameter: string,
+	fields: ResourceMapperField[],
+): ResourceMapperField[] {
+	const form = fn.getCurrentNodeParameter(parameter) as unknown;
+	const opensAll =
+		isRow(form) && isRow(form.value) && !(Array.isArray(form.schema) && form.schema.length > 0);
+	if (!opensAll) return fields;
+	return fields.map((one) => (one.type === 'boolean' ? { ...one, defaultValue: null } : one));
+}
+
 function formType({ type, mixed, values }: FieldInfo): FieldType {
 	if (values && !mixed) return 'options';
 	if (NUMERIC_TYPES.has(type)) return 'number';
@@ -698,9 +714,14 @@ function formField(one: FieldInfo, more: Partial<ResourceMapperField>): Resource
 	});
 }
 
+/** n8n saves an open switch as No, although nobody touched it, and a Yes in 1C would be lost. */
+const isSwitch = ({ type }: FieldInfo) => type === 'Edm.Boolean';
+
 /** The fields that the form opens with: those 1C requires, then the first ones. */
 function opened(fields: FieldInfo[], max: number): Set<FieldInfo> {
-	const usual = fields.filter((one) => !isLast(one) && !FILLED_BY_1C.has(one.field));
+	const usual = fields.filter(
+		(one) => !isLast(one) && !isSwitch(one) && !FILLED_BY_1C.has(one.field),
+	);
 	const required = usual.filter((one) => one.required);
 	const others = usual.filter((one) => !one.required);
 	return new Set([...required, ...others.slice(0, Math.max(0, max - required.length))]);
@@ -781,11 +802,20 @@ const getRecordColumns: Mapping = async function () {
 		];
 		const names = distinct(fields, ({ displayName, id }) => [displayName, id]);
 		return {
-			fields: fields.map((one) => ({ ...one, displayName: names.get(one) as string })),
+			fields: untouched(
+				this,
+				'columns',
+				fields.map((one) => ({ ...one, displayName: names.get(one) as string })),
+			),
 			emptyFieldsNotice: 'This object has no fields that can be written.',
 		};
 	});
 };
+
+const YES_NO = [
+	{ name: 'Yes', value: true },
+	{ name: 'No', value: false },
+];
 
 async function rowFields(
 	fn: ILoadOptionsFunctions,
@@ -804,16 +834,17 @@ async function rowFields(
 		const { keys } = entityTypeOf(model, register);
 		const isKey = ({ field: name }: FieldInfo) => keys.includes(name);
 		const others = info.fields.filter((one) => !isKey(one));
-		return {
-			fields: [...info.fields.filter(isKey), ...(onlyKeys ? [] : others)].map((one) =>
-				formField(one, {
-					displayName: formLabel({ ...one, required: false }),
-					required: isKey(one),
-					removed: !isKey(one) && isLast(one),
-					canBeUsedToMatch: false,
-				}),
-			),
-		};
+		const fields = [...info.fields.filter(isKey), ...(onlyKeys ? [] : others)].map((one) =>
+			formField(one, {
+				displayName: formLabel({ ...one, required: false }),
+				required: isKey(one),
+				removed: !isKey(one) && (isLast(one) || isSwitch(one)),
+				canBeUsedToMatch: false,
+				// A key must be there, so it is a choice: that one can stand open without a value.
+				...(isKey(one) && isSwitch(one) ? { type: 'options', options: YES_NO } : {}),
+			}),
+		);
+		return { fields: untouched(fn, onlyKeys ? 'rowKeys' : 'rowColumns', fields) };
 	});
 }
 

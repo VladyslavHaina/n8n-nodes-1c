@@ -411,8 +411,9 @@ export function navigationTargetSet(
 		(name) => typeOfSet(model, name)?.navigation ?? [],
 	);
 	const named = (name: string) => navigation.find((n) => n.name === name);
-	// A row with correspondence has the accounts AccountDr and AccountCr, and its totals have Account.
-	const nav = named(navName) ?? (navName === 'Account' ? named('AccountDr') : undefined);
+	// A row with correspondence has AccountDr and AccountCr, or CurrencyDr and CurrencyCr, and its totals have Account,
+	// Currency and CurrencyBalanced.
+	const nav = named(navName) ?? named(`${navName.replace(/Balanced$/, '')}Dr`);
 	const target = nav && model.associationEnds.get(nav.relationship)?.get(nav.toRole);
 	if (target === undefined) return undefined;
 	for (const [name, typeName] of model.entitySets) {

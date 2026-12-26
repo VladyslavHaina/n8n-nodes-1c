@@ -65,10 +65,14 @@ const OBJECTS: Record<string, Extra> = {
 		},
 	},
 	Catalog_ХарактеристикиНоменклатуры: { title: 'Характеристики номенклатуры', off: true },
-	// Not in the simulator: owners.test adds it.
+	// Not in the simulator: owners.test adds these two.
 	Catalog_БанковскиеСчета: {
 		title: 'Банковские счета',
 		about: { Owner: { types: ['Catalog_Организации', 'Catalog_Контрагенты'] } },
+	},
+	Catalog_Варианты: {
+		title: 'Варианты',
+		about: { Owner: { types: ['Catalog_Номенклатура', 'Catalog_Категории'] } },
 	},
 	Document_ЗаказКлиента: {
 		title: 'Заказ клиента',
@@ -82,6 +86,12 @@ const OBJECTS: Record<string, Extra> = {
 			ДокументОснование: { title: 'Основание', types: ['Document_ЗаказКлиента'] },
 		},
 		tables: { Товары: { title: 'Товары', required: true } },
+	},
+	// Not in the simulator: v3-gaps.test adds it.
+	Document_Накладная: {
+		title: 'Накладная',
+		about: { Склад: { title: 'Склад', required: true } },
+		tables: { Товары: { title: 'Товары', about: { Номенклатура: { required: true } } } },
 	},
 	InformationRegister_пр_Очередь_11_0: { title: 'Очередь', technical: true, readOnly: true },
 };
@@ -153,12 +163,16 @@ export function describedObject(name: string): Row | undefined {
 		fields: fieldsOf(register?.records ?? name, about, role),
 		...(own.length > 0
 			? {
-					tables: own.map((set) => ({
-						name: set.table,
-						title: set.table,
-						...(tables as Record<string, Row> | undefined)?.[String(set.table)],
-						fields: fieldsOf(set.name),
-					})),
+					tables: own.map((set) => {
+						const { about: columns, ...more } =
+							(tables as Record<string, Row> | undefined)?.[String(set.table)] ?? {};
+						return {
+							name: set.table,
+							title: set.table,
+							...more,
+							fields: fieldsOf(set.name, columns as Record<string, Row> | undefined),
+						};
+					}),
 				}
 			: {}),
 		...extra,

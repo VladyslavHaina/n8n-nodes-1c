@@ -125,13 +125,15 @@ test('the first row stands for every row in each spelling of n8n', () => {
 
 test('a number in brackets that is not a row of a known list stops, and never saves one row', () => {
 	const message =
-		'Goods.Quantity: the node cannot tell which list the number in [ ] belongs to. Write the path of the list before it, such as {{ $json.items[0].sku }}: [0] then stands for each row. For one value in every row write .first() in its place.';
+		'Goods.Quantity: the node cannot tell which list the number in [ ] belongs to. Write the path of the list before it, such as {{ $json.items[0].sku }}: [0] then stands for each row. For one value in every row write .first() in its place, or take the value out in an Edit Fields node before.';
 	for (const expression of [
 		'JSON.parse(JSON.stringify($json)).items[0].qty',
 		'$json.items.filter(item => item.qty > 0)[0].qty',
 		'$items("Webhook")[0].json.body.order',
 		'$jmespath($json, "items[0].qty")',
-		'"7-8".split("-")[1]',
+		'$json.items.filter(item => item.sku.split("-")[0] === "SM")[0].qty',
+		'$json.sku.replace("-", " ")[0]',
+		'Object.values($json.taxes)[0].rate',
 	]) {
 		assert.throws(() => cells(`={{ ${expression} }}`), { message }, expression);
 	}
@@ -144,6 +146,41 @@ test('a number in brackets that is not a row of a known list stops, and never sa
 	]);
 	assert.deepEqual(cells('=Row [0] of {{ $json.order }}'), ['Row [0] of 7']);
 	assert.deepEqual(cells('={{ [3, 4] }}'), [3, 4]);
+});
+
+test('a piece of a text is one value for every row, not a row', () => {
+	const json = { sku: 'SM-A155F', price: '3999 lei (cu TVA)', note: "a'b/c", items: ITEMS };
+	for (const [expression, value] of [
+		['$json.price.split(" ")[0]', '3999'],
+		['$json.sku.split("-")[1]', 'A155F'],
+		['$json.sku.split("-") [ 1 ]', 'A155F'],
+		["$json.sku?.split('-')?.[1]", 'A155F'],
+		['$json.price.split(/ /)[0] * 1', 3999],
+		['$json.price.split("(")[1].split(")")[0]', 'cu TVA'],
+		['$json.price.match(/\\d+/)[0]', '3999'],
+		['$json.price.match(/\\((.+)\\)/)[1]', 'cu TVA'],
+		['$json.price.match( /[\\s(/]([a-z]+)/i )[1]', 'lei'],
+		['$json.note.split("/")[0].split("\'")[1]', 'b'],
+		['$json.sku.split(String.fromCharCode(45))[0]', 'SM'],
+		['$json.sku.split($json.sku.trim().charAt(2))[0]', 'SM'],
+	] as Array<[string, unknown]>) {
+		assert.deepEqual(cells(`={{ ${expression} }}`, json), [value], expression);
+		const { data } = table(
+			{ Номенклатура: '={{ $json.items[0].sku }}', Количество: `={{ ${expression} }}` },
+			json,
+		);
+		const rows = data.Товары as IDataObject[];
+		assert.deepEqual(
+			rows.map((row) => row.Количество),
+			[value, value, value],
+			expression,
+		);
+	}
+	const { data } = table({ Количество: '={{ $json.items[0].sku.match(/\\d+/)[0] }}' });
+	assert.deepEqual(
+		(data.Товары as IDataObject[]).map((row) => row.Количество),
+		['155', '28263', '700830'],
+	);
 });
 
 test('a fixed value, sums, texts, a list and .first() give the right rows', () => {
@@ -228,6 +265,9 @@ test('empty and hidden fields are left out, added ones and the Source ID stand a
 		sourceId: 'shop-7',
 		added: { '24b248b4': 'info@example.com' },
 		rows: {},
+		blank: new Set(),
+		rowless: new Map(),
+		holes: new Map(),
 	});
 	assert.deepEqual(formData(filled(null), 'columns').data, {});
 });
