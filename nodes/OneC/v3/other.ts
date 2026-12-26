@@ -163,7 +163,7 @@ export const registerProperties: INodeProperties[] = [
 			{
 				name: 'Get Rows',
 				value: 'getRows',
-				action: 'Get stock, debts, prices, rates or sales totals',
+				action: 'Get stock or debts or prices or sales totals',
 				description: 'Read balances, turnovers, latest values or rows of any register',
 			},
 			{
@@ -270,7 +270,7 @@ export const reportProperties: INodeProperties[] = [
 			{
 				name: 'Run',
 				value: 'run',
-				action: 'Run report as rows, PDF or Excel',
+				action: 'Run report as rows or PDF or Excel',
 				description: 'Get a report of 1C as rows, PDF or Excel. Needs the 1C extension.',
 			},
 		],

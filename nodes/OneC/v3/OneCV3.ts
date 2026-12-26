@@ -33,7 +33,8 @@ export class OneCV3 implements INodeType {
 			// A list: to a default version that is a number n8n adds Custom API Call, which our credential refuses.
 			version: [3],
 			subtitle: '={{ $parameter["operation"] + ": " + $parameter["resource"] }}',
-			defaults: { name: '1C:Enterprise' },
+			// n8n's test button finds a tool only when its name has no special character but the space.
+			defaults: { name: '1C Enterprise' },
 			usableAsTool: true,
 			inputs: [NodeConnectionTypes.Main],
 			outputs: [NodeConnectionTypes.Main],
