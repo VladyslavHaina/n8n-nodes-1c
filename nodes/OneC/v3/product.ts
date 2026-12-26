@@ -73,7 +73,7 @@ function checkNames(fields: Map<string, string>, names: Array<string | undefined
 	const gone = names.find((name) => name !== undefined && !fields.has(name));
 	if (gone === undefined) return;
 	throw oneCError('NAME_NOT_FOUND', {
-		message: `Your 1C has changed: ${gone} is no longer there. Open the node, press the round arrow beside ${FIELD} and choose again.`,
+		message: `Your 1C has changed: ${gone} is no longer there. Open the node, choose Refresh Setting List in the menu ⋯ beside ${FIELD}, and choose again.`,
 	});
 }
 
