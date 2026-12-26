@@ -335,3 +335,46 @@ test(
 		assert.deepEqual(groups(STOCK, 'Balance'), ['Номенклатура', 'Склад']);
 	},
 );
+
+test(
+	'a filter row of versions 1 and 2 has a field, an operator and a value, and no more',
+	T,
+	async (t) => {
+		const mock = await start(t);
+		const order = 'Document_ЗаказКлиента';
+		const read = async (more: IDataObject, typeVersion: number) => {
+			const row = { field: 'Number', operator: 'eq', value: 'ЗК00-000002', ...more };
+			const found = await run(
+				mock,
+				{
+					resource: 'record',
+					operation: 'getMany',
+					entitySet: order,
+					filters: { conditions: [row] },
+				},
+				{ typeVersion },
+			);
+			return found.map((record) => record.Number);
+		};
+		for (const typeVersion of [1, 2]) {
+			for (const more of [
+				{ path: 'Контрагент/Code', type: 'Edm.String' },
+				{ path: 'order.number' },
+				{ type: 'Enum_X', gone: ["Number ne ''"], fixed: true },
+				{ until: 'ЗК00-999999' },
+			]) {
+				assert.deepEqual(await read(more, typeVersion), ['ЗК00-000002'], JSON.stringify(more));
+			}
+			const day = {
+				field: 'Date',
+				operator: 'eq',
+				value: '2026-11-21',
+				until: '2026-12-31T00:00:00',
+			};
+			assert.deepEqual(await read(day, typeVersion), []);
+			const conditions = { conditions: [{ ...day, field: 'Period', value: '2026-11-21' }] };
+			const rates = old('sliceLast', RATES, { conditions });
+			assert.deepEqual(await run(mock, rates, { typeVersion }), []);
+		}
+	},
+);

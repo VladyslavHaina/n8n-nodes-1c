@@ -78,10 +78,14 @@ export function chosenFields(ctx: ActionContext, types: Map<string, string>): st
 	return fields;
 }
 
-/** The rows of the filter: those that version 3 has resolved, else those of the form. */
+/** The rows of the filter: those that version 3 has resolved, else what the form has of them. */
 export function filterRows(ctx: ActionContext, name: string, label: string): FilterRow[] {
 	const resolved = param(ctx, 'resolvedFilters', null) as FilterRow[] | null;
-	return resolved ?? (readRows(ctx, name, 'conditions', label) as unknown as FilterRow[]);
+	if (resolved !== null) return resolved;
+	// An expression can give rows with more than that, and the other keys of a FilterRow are the node's own.
+	return readRows(ctx, name, 'conditions', label).map(({ field, operator, value }) => {
+		return { field, operator, value } as FilterRow;
+	});
 }
 
 /** Filters, Combine and the raw filter as one $filter. */
