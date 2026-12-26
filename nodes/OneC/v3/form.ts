@@ -153,7 +153,9 @@ export function filterForm(ctx: ActionContext): Row[] {
 /** A record for the extension, which finds it without OData: its key, or its number, code or name as given. */
 export function idFor(set: string, value: unknown, label: string): string {
 	const text = textOf(value);
-	if (text === '') throw invalid(`${label} is empty. Give a key, a number, a code or a name.`);
+	if (text === '' || text === EMPTY_GUID) {
+		throw invalid(`${label} is empty. Give a key, a number, a code or a name.`);
+	}
 	const link = fromLink(text);
 	if (link !== undefined && link.set !== set) {
 		throw invalid(`${label}: this is a record of ${link.set}, and ${set} is expected.`);

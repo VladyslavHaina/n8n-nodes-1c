@@ -102,6 +102,9 @@ export async function recordKey(
 ): Promise<string> {
 	const { set: own = set, key, wanted } = meant(ctx, value, label);
 	if (own !== set) throw invalid(`${label}: this is a record of ${own}, and ${set} is expected.`);
+	if (key === EMPTY_GUID) {
+		throw invalid(`${label} is empty. Give a key, a number, a code or a name.`);
+	}
 	return key ?? (await find(ctx, await ctx.model(), [set], undefined, wanted, label)).key;
 }
 
