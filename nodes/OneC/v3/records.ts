@@ -318,7 +318,10 @@ function dated(ctx: ActionContext, { set }: Chosen, data: Row): Row {
 
 /** What a save hands over to the runner. */
 function writing({ set, info }: Chosen, ctx: ActionContext, form: FormData, more: Row = {}): Row {
-	const extra = Object.keys(form.added).length > 0 ? { ...more, added: form.added } : more;
+	const added = Object.fromEntries(
+		Object.entries(form.added).map(([key, value]) => [key, localTime(value, ctx.timeZone)]),
+	);
+	const extra = Object.keys(added).length > 0 ? { ...more, added } : more;
 	return {
 		entitySet: set,
 		dataMode: 'json',

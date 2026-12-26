@@ -760,9 +760,17 @@ test(
 		const copy = { startFrom: 'copy', sourceRecord: IDS.orderDraft, sourceId: 'copy-1' };
 		await run(mock, record('create', ORDERS, { ...copy, ...fields({}) }));
 		assert.equal(sentItems(mock)[2].copyOf, IDS.orderDraft);
-		const added = { [`added:${EMAIL}`]: 'info@example.com', Description: 'Nou' };
+		const added = {
+			[`added:${EMAIL}`]: 'info@example.com',
+			[`added:${CREDIT_DAYS}`]: '2026-12-24T22:00:00.000Z',
+			Description: 'Nou',
+		};
 		await run(mock, record('create', CLIENTS, { sourceId: 'c-1', ...fields(added) }));
-		assert.deepEqual(sentItems(mock)[3].added, { [EMAIL]: 'info@example.com' });
+		assert.deepEqual(sentItems(mock)[3].added, {
+			[EMAIL]: 'info@example.com',
+			// A date with a zone as the local time of 1C.
+			[CREDIT_DAYS]: '2026-12-25T00:00:00',
+		});
 
 		const older = await start(t, { version: '1.1.0' });
 		assert.match((await failure(older, parameters)).message, /^This needs version 1\.2\.0/);
