@@ -559,6 +559,41 @@ test('a query parameter without a type takes the one that 1C sees in the query',
 	}
 	assert.equal(await numbers('Т.СуммаДокумента = &P И Т.Проведен', '7499.00'), 'ЗК00-000002');
 	assert.equal(await numbers('Т.СуммаДокумента = &P', '-7499.5'), '');
+	// From a sheet or a chat a value comes with spaces and line breaks around it.
+	for (const [condition, value] of [
+		['Т.СуммаДокумента = &P И Т.Проведен', '\u00a07499 '],
+		['Т.СуммаДокумента = &P И Т.Проведен', '7499\n'],
+		['Т.Дата >= &P И Т.Проведен', ' 2026-11-21\n'],
+		['Т.Контрагент = &P', `${IDS.popescu} `],
+		['Т.Проведен = &P И Т.Номер = "ЗК00-000002"', 'true '],
+	]) {
+		assert.equal(await numbers(condition, value), 'ЗК00-000002', JSON.stringify(value));
+	}
+	assert.equal(
+		await numbers('Т.ДокументОснование = &P', 'ЗК00-000001'),
+		'P can link to several kinds of records. Give its kind too, such as Document_Name/number, Catalog_Name/name or Catalog_Name/key.',
+	);
+});
+
+test(
+	'1C sends a number that JavaScript cannot hold as text, an average stays a number',
+	T,
+	async () => {
+		const text = `ВЫБРАТЬ 123456789012345679 КАК A, -12345678901234.56 КАК B, 10.0 / 3 КАК C,
+		123456789012345 КАК D, 100000000000000000000 КАК E, 0.000001 КАК F`;
+		const { json } = await extension('query', { text, limit: 1 });
+		assert.deepEqual(json.rows, [
+			['123456789012345679', '-12345678901234.56', 10 / 3, 123456789012345, 1e20, 0.000001],
+		]);
+	},
+);
+
+test('the connector finds its mark only in its own base', T, async () => {
+	assert.deepEqual(await refusal(`mark?id=${MISSING}`), [
+		404,
+		'not_found',
+		'This is not the base of the connector.',
+	]);
 });
 
 test('a date is taken only as it is written, and no limit is below zero', T, async () => {
@@ -1995,6 +2030,10 @@ test('batch saves rows of independent registers, and at most 200 records', T, as
 		{ type: RATES, result: 'saved' },
 		{ type: BARCODES, result: 'saved' },
 	]);
+	// The numbers of a new row that got no value.
+	const bare = row(RATES, { Period: '2026-12-21', Валюта: 'EUR', Курс: 20.1 });
+	const { json: left } = await extension('batch', { items: [bare], dryRun: true });
+	assert.deepEqual(left.items, [{ type: RATES, result: 'saved', zeros: ['Кратность'] }]);
 	// What the request leaves out stays as it was.
 	await extension('batch', { items: [row(RATES, { ...rate, Курс: 20.2 })] });
 	const text = `ВЫБРАТЬ Т.Курс, Т.Кратность ИЗ РегистрСведений.КурсыВалют КАК Т ГДЕ Т.Период = &P`;

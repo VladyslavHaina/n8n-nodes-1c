@@ -370,7 +370,12 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 				refuse(400, 'bad_request', `${type} is written by documents only.`);
 			}
 			written.set(`${type}/${JSON.stringify(data)}`, data);
-			return { type, result: 'saved' };
+			// Every row is a new one here.
+			const { fields = [] } = describedObject(type) as { fields?: Row[] };
+			const zeros = fields
+				.filter(({ name, types }) => String(types) === 'number' && !(String(name) in data))
+				.map(({ name }) => name);
+			return { type, result: 'saved', ...(zeros.length > 0 ? { zeros } : {}) };
 		}
 		const key = `${type}/${String(item.id)}`;
 		if (!OBJECTS.has(type)) refuse(404, 'name_not_found', `1C has no object ${type}.`);

@@ -138,3 +138,15 @@ test(
 		assert.equal(await run(state), 'done');
 	},
 );
+
+// The last test: it leaves the connector switched off.
+test('Switch off ends the work of 1C while n8n keeps asking', WITH_CODE, async () => {
+	assert.equal(await run('n8n_Соединитель.Выключить(); A = "off";'), 'off');
+	const ask = async () =>
+		await extension(client(), 'GET', 'info').then(
+			() => true,
+			(error: OneCError) => error.code !== 'BUSY',
+		);
+	let answered = 0;
+	while (await ask()) assert.ok(++answered <= 4, 'more answers than 1C has loops');
+});

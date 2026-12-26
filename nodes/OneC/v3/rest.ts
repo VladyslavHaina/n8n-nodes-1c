@@ -74,13 +74,15 @@ async function reportRows(ctx: ActionContext, name: string) {
 		if (wanted === '') throw invalid('Choose a field in each filter.');
 		const parameter = find(about.parameters, wanted);
 		const known = parameter ?? find(about.filterFields, wanted);
-		const empty = { empty: 'eq', notEmpty: 'ne' }[String(row.operator)];
+		const { operator } = row;
+		const empty = operator === 'empty' || operator === 'notEmpty';
 		const given: Row = empty
-			? { field: wanted, operator: empty, value: '', fixed: true }
-			: { field: wanted, operator: row.operator, value: reportValue(ctx, row.value, known) };
-		if (parameter === undefined || (row.operator !== 'eq' && find(about.filterFields, wanted))) {
+			? { field: wanted, operator, value: '', fixed: true }
+			: { field: wanted, operator, value: reportValue(ctx, row.value, known) };
+		if (parameter === undefined || (operator !== 'eq' && find(about.filterFields, wanted))) {
+			if (empty) await requireExtension(ctx.client, '1.2.0');
 			filters.push(...(empty ? [given] : wholeDays(ctx, given, known)));
-		} else if (given.operator === 'eq') {
+		} else if (operator === 'eq' || operator === 'empty') {
 			parameters.push({ ...given, name: wanted });
 		} else throw invalid(`${wanted} is a setting of the report. Use Equals for it.`);
 	}

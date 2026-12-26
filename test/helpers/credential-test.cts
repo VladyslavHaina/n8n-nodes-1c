@@ -29,13 +29,20 @@ export async function pressTest(
 ): Promise<{ status: number; text: string; shown: string }> {
 	const credential = new OneCODataApi();
 	const { request, rules = [] } = credential.test;
-	const sent = await credential.authenticate(data, testRequest(data));
-	const response = await fetch(`${sent.baseURL ?? ''}${sent.url}`, {
-		method: sent.method,
-		headers: sent.headers as Record<string, string>,
-		body: sent.body as Buffer<ArrayBuffer> | undefined,
-		redirect: request.disableFollowRedirect ? 'manual' : 'follow',
-	});
+	let sent = await credential.authenticate(data, testRequest(data));
+	const send = async () =>
+		await fetch(`${sent.baseURL ?? ''}${sent.url}`, {
+			method: sent.method,
+			headers: sent.headers as Record<string, string>,
+			body: sent.body as Buffer<ArrayBuffer> | undefined,
+			redirect: request.disableFollowRedirect ? 'manual' : 'follow',
+		});
+	let response = await send();
+	if (response.status === 401) {
+		// n8n signs the same options once more and sends them again.
+		sent = await credential.authenticate(data, sent);
+		response = await send();
+	}
 	const { status } = response;
 	// trim() takes off the byte order mark 1C puts before its own error bodies.
 	const text = (await response.text()).trim();

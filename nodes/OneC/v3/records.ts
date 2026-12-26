@@ -672,7 +672,15 @@ export const saveTogether: Operation = async (ctx) => {
 			);
 		}
 	});
-	return await sendTogether(ctx, records, items);
+	const answers = await sendTogether(ctx, records, items);
+	return answers.map(({ json: { zeros, ...json } }, i) => {
+		const given = items[i].data as Row;
+		const left = Array.isArray(zeros) ? zeros.map(String).filter((name) => !(name in given)) : [];
+		if (left.length === 0) return { json };
+		const holds = json.saved === true ? 'now holds' : 'would hold';
+		const warning = `This row is new, and 1C ${holds} 0 in ${left.join(', ')}: no value was given.`;
+		return { json: { ...json, _warnings: [warning] } };
+	});
 };
 
 /** One entry of Save Several Together as the extension takes it. */

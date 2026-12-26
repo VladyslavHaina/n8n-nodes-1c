@@ -1036,11 +1036,14 @@ test('a posted document is changed in one step of the extension, or not at all',
 	const post = { ...none, ...fields({ Комментарий: 'x' }), post: true };
 	assert.equal((await run(mock, post))[0].Posted, true);
 
-	for (const settings of [{ service: 'missing' as const }, { safeMode: true }]) {
+	for (const [settings, how] of [
+		[{ service: 'missing' }, 'the 1C extension'],
+		[{ safeMode: true }, 'Safe mode of the 1C extension switched off'],
+	] as const) {
 		const other = await start(t, settings);
 		assert.equal(
 			(await failure(other, change)).message,
-			'The document is posted. Set it to Unposted with Change State, update it, then set it to Posted. With the 1C extension this is one step.',
+			`The document is posted. Set it to Unposted with Change State, update it, then set it to Posted. With ${how} this is one step.`,
 		);
 		assert.deepEqual([written(other), sentItems(other)], [[], []]);
 		// A draft needs no extension.
@@ -1201,7 +1204,7 @@ test('one list of a report holds its own settings and its filters', T, async (t)
 	await run(mock, report(['Склад', 'eq', link], ['Номенклатура.Артикул', 'notEmpty', '']));
 	assert.deepEqual(bodyOf(calls(mock, 'report').slice(-1)[0]).filters, [
 		{ field: 'Склад', operator: 'eq', value: IDS.warehouseCentral },
-		{ field: 'Номенклатура.Артикул', operator: 'ne', value: '' },
+		{ field: 'Номенклатура.Артикул', operator: 'notEmpty', value: '' },
 	]);
 	const { message } = await failure(mock, report(['Валюта', 'contains', 'MD']));
 	assert.equal(message, 'Валюта is a setting of the report. Use Equals for it.');
