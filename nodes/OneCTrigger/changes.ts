@@ -21,7 +21,7 @@ import {
 	setKind,
 	tabularSections,
 } from '../shared/odata/metadata';
-import { ALL_NAMES, withNames } from '../shared/odata/names';
+import { ALL_NAMES, withNameFields, withNames } from '../shared/odata/names';
 import { fetchRows } from '../shared/odata/paging';
 import { assertName, entityPath } from '../shared/odata/url';
 import { cleanRecord } from '../shared/output';
@@ -32,14 +32,19 @@ const COMPARE_MAX = 20000;
 /** Changes found by a comparison that one poll reads and emits; the next poll goes on with the rest. */
 const CHANGES_PER_POLL = 100;
 /** The most events of the extension that start one run, with their records and without. */
-const RECORDS_PER_RUN = 1000;
+export const RECORDS_PER_RUN = 1000;
 const EVENTS_PER_RUN = 5000;
 /** n8n 3 abandons a poll after 45 seconds, so after this time a poll hands over what it has. */
 const READ_ON_MS = 25_000;
 /** Between so many records, and between so many confirmations, a poll checks the time again. */
-const RECORDS_AT_ONCE = 50;
+export const RECORDS_AT_ONCE = 50;
 // 1C deletes confirmed events one by one, each in a transaction of its own.
 const CONFIRM_AT_ONCE = 1000;
+
+/** When a poll that still has work hands over what it has. */
+export function deadlineOf(fn: IPollFunctions): number {
+	return Date.now() + Math.min(READ_ON_MS, fn.getPollBudgetMs?.() ?? READ_ON_MS);
+}
 
 /**
  * Shows a gap in the changes as one failed execution, which also starts the Error Workflow, while the poll goes on.
@@ -67,7 +72,7 @@ export function allRenewed(
 	return true;
 }
 
-function watched(model: ODataModel, set: unknown): string {
+export function watched(model: ODataModel, set: unknown): string {
 	if (set === '' || set === undefined) throw invalid('Choose what to watch.');
 	assertName(set);
 	if (!model.entitySets.has(set)) {
@@ -87,13 +92,16 @@ function chosen(fn: IPollFunctions, name: string, fallback: string[]): Set<strin
 	return new Set(value.map(String));
 }
 
-/** Whole records with their tables and the names of links, by key. A key that is gone has no entry. */
-async function readRecords(
+/**
+ * Records with the names of links, by key: whole with their tables, or only `fields`. A key that is gone has no entry.
+ */
+export async function readRecords(
 	client: ClientContext,
 	model: ODataModel,
 	set: string,
 	keys: string[],
 	allowedOnly = false,
+	fields: string[] = [],
 ): Promise<Map<string, IDataObject>> {
 	const found = new Map<string, IDataObject>();
 	for (let i = 0; i < keys.length; i += MAX_OR_VALUES) {
@@ -104,34 +112,40 @@ async function readRecords(
 			['$orderby', 'Ref_Key asc'],
 			...(allowedOnly ? [['allowedOnly', 'true'] as [string, string]] : []),
 		];
-		for (const record of await readWhole(client, model, set, query, group.length)) {
+		for (const record of await readRows(client, model, set, query, group.length, fields)) {
 			found.set(String(record.Ref_Key).toLowerCase(), record);
 		}
 	}
 	return found;
 }
 
-async function readWhole(
+export async function readRows(
 	client: ClientContext,
 	model: ODataModel,
 	set: string,
 	query: Array<[string, string]>,
 	max: number,
+	fields: string[] = [],
 ): Promise<IDataObject[]> {
-	const tables = tabularSections(model, set);
+	const whole = fields.length === 0;
+	const tables = tabularSections(model, set).filter(({ name }) => whole || fields.includes(name));
 	const rowTypes = new Map(
 		tables.map((table) => [table.name, new Map(table.fields.map((f) => [f.name, f.type]))]),
 	);
 	const types = new Map(entityTypeOf(model, set).properties.map((p) => [p.name, p.type]));
 	const read = async (select: string[]) =>
 		await fetchRows(client, entityPath(set), [...query, ['$select', select.join(',')]], max);
-	const named = [
-		'**',
-		ALL_NAMES,
-		...tables.flatMap(({ name }) => [`${name}/**`, `${name}/${ALL_NAMES}`]),
-	];
-	const plain = ['**', ...tables.map((t) => t.name)];
-	const rows = await namesIfPossible(true, async (names) => await read(names ? named : plain));
+	const own = fields.filter((field) => !rowTypes.has(field));
+	// A link of several kinds is of no use without its kind.
+	const kinds = own.map((field) => `${field}_Type`).filter((name) => types.has(name));
+	const chosen = [...new Set(['Ref_Key', ...own, ...kinds])];
+	const rows = await namesIfPossible(true, async (names) => {
+		const head = names ? ['**', ALL_NAMES] : ['**'];
+		return await read([
+			...(whole ? head : withNameFields(chosen, types, names)),
+			...tables.flatMap(({ name }) => (names ? [`${name}/**`, `${name}/${ALL_NAMES}`] : [name])),
+		]);
+	});
 	return rows.map((row) => {
 		const record = withNames(row, types);
 		for (const [name, columns] of rowTypes) {
@@ -158,7 +172,7 @@ async function sample(
 	const order = fields.includes('Date') ? 'Date desc,Ref_Key asc' : 'Ref_Key asc';
 	const query: Array<[string, string]> = [['$orderby', order]];
 	if (allowedOnly) query.push(['allowedOnly', 'true']);
-	const records = await readWhole(client, model, set, query, MANUAL_SAMPLE);
+	const records = await readRows(client, model, set, query, MANUAL_SAMPLE);
 	return records.map((record) => ({ json: { ...record, _event: event, _object: set } }));
 }
 
@@ -248,6 +262,8 @@ export async function pollByComparing(
 		model,
 		set,
 		touched.map(([key]) => key),
+		false,
+		fn.getNodeParameter('recordFields', []) as string[],
 	);
 	for (const [key, version] of touched) {
 		const event = eventOf(key);
@@ -278,28 +294,37 @@ const GAPS = {
 	off: '1C answered without the extension for a while. If the extension was switched off or in Safe mode, the changes made in 1C in that time were not recorded and are missing.',
 };
 
-/** Takes the events the 1C extension recorded with each save, and confirms them with the next poll. */
+/** Fails when 1C has no extension, or one that cannot record what happens, with the reason of 1C. */
+export async function assertRecording(client: ClientContext): Promise<void> {
+	const { capabilities } = await extensionRequest(client, 'GET', 'info');
+	const recording = isRow(capabilities) ? capabilities.events : undefined;
+	if (isRow(recording) && recording.available === false) {
+		throw oneCError('NOT_SUPPORTED', { message: String(recording.reason) });
+	}
+}
+
+/**
+ * Takes the events the 1C extension recorded with each save, and confirms them with the next poll. Without a model, as
+ * through a connector without a web server, the events come without their records.
+ */
 export async function pollExtension(
 	fn: IPollFunctions,
 	client: ClientContext,
-	model: ODataModel,
+	model: ODataModel | undefined,
 ): Promise<INodeExecutionData[]> {
 	const sets: unknown = fn.getNodeParameter('extensionSets', []);
 	if (!Array.isArray(sets) || sets.length === 0) throw invalid('Choose what to watch.');
-	const types = sets.map((set) => watched(model, set));
+	const types = sets.map((set) => (model ? watched(model, set) : String(set)));
 	const events = chosen(fn, 'extensionEvents', ['created', 'posted']);
 	const includeRecord = fn.getNodeParameter('includeRecord', true) === true;
+	const recordFields = fn.getNodeParameter('recordFields', []) as string[];
 	const ignoreOwn = fn.getNodeParameter('ignoreOwn', true) === true;
-	if (fn.getMode() === 'manual') {
-		const { capabilities } = await extensionRequest(client, 'GET', 'info');
-		const recording = isRow(capabilities) ? capabilities.events : undefined;
-		if (isRow(recording) && recording.available === false) {
-			throw oneCError('NOT_SUPPORTED', { message: String(recording.reason) });
-		}
+	if (model !== undefined && fn.getMode() === 'manual') {
+		await assertRecording(client);
 		return await extensionSample(client, model, types[0], includeRecord);
 	}
 
-	const deadline = Date.now() + Math.min(READ_ON_MS, fn.getPollBudgetMs?.() ?? READ_ON_MS);
+	const deadline = deadlineOf(fn);
 	const data = fn.getWorkflowStaticData('node');
 	const now = nowLocal(client.creds.timeZone || fn.getTimezone());
 	// 1C says "missed" only once, so this also tells it when that answer was lost on the way.
@@ -311,7 +336,10 @@ export async function pollExtension(
 	const isWanted = (event: Record<string, unknown>) =>
 		// Events of an object that was taken off the list can still wait in the queue.
 		types.includes(String(event.type)) &&
-		(events.has(String(event.event)) || (event.isNew === true && events.has('created')));
+		(events.has(String(event.event)) ||
+			(event.isNew === true
+				? events.has('created')
+				: events.has('changed') && ['saved', 'posted'].includes(String(event.event))));
 	const most = includeRecord ? RECORDS_PER_RUN : EVENTS_PER_RUN;
 	let wanted: Array<Record<string, unknown>> = [];
 	let unconfirmed: unknown[] = Array.isArray(data.received) ? data.received : [];
@@ -362,7 +390,7 @@ export async function pollExtension(
 	wanted = wanted.slice(0, most);
 
 	const records = new Map<string, IDataObject>();
-	for (let i = 0; includeRecord && i < wanted.length; i += RECORDS_AT_ONCE) {
+	for (let i = 0; model && includeRecord && i < wanted.length; i += RECORDS_AT_ONCE) {
 		if (i > 0 && Date.now() >= deadline) {
 			wanted = wanted.slice(0, i);
 			break;
@@ -380,6 +408,7 @@ export async function pollExtension(
 				type,
 				[...new Set(keys)],
 				true,
+				recordFields,
 			)) {
 				records.set(`${type}\n${key}`, record);
 			}

@@ -4,11 +4,10 @@ import { test } from 'node:test';
 import type { IDataObject, INodeProperties, INodePropertyOptions } from 'n8n-workflow';
 import { NodeApiError, NodeOperationError } from 'n8n-workflow';
 import { loadOptions } from '../../nodes/OneC/loadOptions';
-import { OneCTrigger } from '../../nodes/OneCTrigger/OneCTrigger.node';
 import { METADATA_TTL_MS } from '../../nodes/shared/constants';
 import { MESSAGES } from '../../nodes/shared/odata/errors';
 import { createLoadOptionsContext } from '../helpers/fake-context.cjs';
-import { oneCV2 } from '../helpers/one-c.cjs';
+import { oneCTriggerV1, oneCV2 } from '../helpers/one-c.cjs';
 import { edmx } from '../mock/odata-edmx.cjs';
 import type { MockType } from '../mock/odata-model.cjs';
 import { MODEL } from '../mock/odata-model.cjs';
@@ -496,7 +495,7 @@ test(
 
 test('the trigger by the extension offers catalogs and documents only', T, async (t) => {
 	const mock = await start(t);
-	const { getObjectSets } = new OneCTrigger().methods.loadOptions;
+	const { getObjectSets } = oneCTriggerV1.methods.loadOptions;
 	const offered = async (watch?: string) =>
 		names(await getObjectSets.call(context(mock, watch === undefined ? {} : { watch })));
 	const extension = await offered('extension');

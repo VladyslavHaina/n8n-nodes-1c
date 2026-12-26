@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import { afterEach, mock, test } from 'node:test';
 import type { IDataObject, INodeExecutionData } from 'n8n-workflow';
 import { NodeApiError, NodeOperationError } from 'n8n-workflow';
-import { OneCTrigger, windowStart } from '../../nodes/OneCTrigger/OneCTrigger.node';
+import { windowStart } from '../../nodes/OneCTrigger/OneCTriggerV1';
 import { MANUAL_SAMPLE, PAGE_SIZE, POLL_MAX_ROWS, SEEN_MAX } from '../../nodes/shared/constants';
 import { nowLocal } from '../../nodes/shared/odata/literals';
 import { createPollContext } from '../helpers/fake-context.cjs';
+import { oneCTriggerV1 } from '../helpers/one-c.cjs';
 import { edmx } from '../mock/odata-edmx.cjs';
 import { MODEL } from '../mock/odata-model.cjs';
 import type { MockOData, RequestLog } from '../mock/odata-server.cjs';
@@ -56,7 +57,7 @@ async function poll(odata: MockOData, opts: PollOptions = {}) {
 		if (opts.gaps === undefined) throw error;
 		opts.gaps.push(error.message);
 	};
-	return await new OneCTrigger().poll.call(context);
+	return await oneCTriggerV1.poll.call(context);
 }
 
 function emitted(result: INodeExecutionData[][] | null): IDataObject[] | null {
@@ -1299,7 +1300,7 @@ test('a bad publication address fails with its reason, not as an internal error'
 		staticData: {},
 	});
 	await assert.rejects(
-		new OneCTrigger().poll.call(context),
+		oneCTriggerV1.poll.call(context),
 		(err: unknown) =>
 			err instanceof NodeOperationError &&
 			err.message ===

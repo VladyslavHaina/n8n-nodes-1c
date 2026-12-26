@@ -5,10 +5,10 @@ import type { TestContext } from 'node:test';
 import { test } from 'node:test';
 import type { IDataObject, IHttpRequestOptions, IPollFunctions } from 'n8n-workflow';
 import { NodeApiError, NodeOperationError } from 'n8n-workflow';
-import { OneCTrigger } from '../../nodes/OneCTrigger/OneCTrigger.node';
 import { MANUAL_SAMPLE, PAGE_SIZE } from '../../nodes/shared/constants';
 import { MESSAGES } from '../../nodes/shared/odata/errors';
 import type { FakePollContext } from '../helpers/fake-context.cjs';
+import { oneCTriggerV1 } from '../helpers/one-c.cjs';
 import { createPollContext } from '../helpers/fake-context.cjs';
 import type { Row } from '../mock/odata-model.cjs';
 import type { MockOData, MockSettings, RequestLog } from '../mock/odata-server.cjs';
@@ -68,7 +68,7 @@ async function poll(
 	};
 	if (budgetMs !== undefined) fn.getPollBudgetMs = () => budgetMs;
 	see?.(fn);
-	const result = await new OneCTrigger().poll.call(fn);
+	const result = await oneCTriggerV1.poll.call(fn);
 	return result && result[0].map((item) => item.json);
 }
 
