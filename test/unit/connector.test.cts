@@ -64,6 +64,36 @@ test('parts are joined, a repeated part and a second answer change nothing', asy
 	assert.equal((c as unknown as { bytes: number }).bytes, 0);
 });
 
+test('a body of which a part got lost never reaches 1C', async () => {
+	const c = new Connector();
+	const send = async (id: string, part: number, more = {}) =>
+		word(await c.n8n(call(id, { part, parts: 3, ...more }), Buffer.from('ab'), live()));
+	// n8n was restarted after the first part, or another process took it.
+	assert.equal(await send('a', 2), 'lost');
+	assert.equal(await send('a', 3), 'lost');
+	// The second part went to another process.
+	assert.equal(await send('b', 1), 'part');
+	assert.equal(await send('b', 3), 'lost');
+	// The last part came cut.
+	assert.equal(await send('c', 1, { size: 7 }), 'part');
+	assert.equal(await send('c', 2, { size: 7 }), 'part');
+	assert.equal(await send('c', 3, { size: 7 }), 'lost');
+	assert.equal(word(await c['1c']({ poll: 'p', wait: 0.05 }, NONE, live())), 'none');
+	const { bytes, calls } = c as unknown as { bytes: number; calls: Map<string, unknown> };
+	assert.deepEqual([bytes, calls.size], [0, 0]);
+});
+
+test('an answer of which a part got lost is not taken for the whole', async () => {
+	const c = new Connector();
+	const asked = c.n8n(call('a'), NONE, live());
+	await c['1c']({ poll: 'p', wait: 1 }, NONE, live());
+	for (const part of [1, 3]) {
+		const head = { poll: 'p', id: 'a', status: 200, part, parts: 3 };
+		await c['1c'](head, Buffer.from('x'), live());
+	}
+	assert.equal(word(await asked), 'lost');
+});
+
 test('work goes out once, and again only to the loop that says it never got it', async () => {
 	const c = new Connector();
 	const asked = c.n8n(call('a'), NONE, live());
@@ -108,6 +138,36 @@ test('a cancelled request leaves the queue', async () => {
 	gone.abort();
 	await asked;
 	assert.equal(word(await c['1c']({ poll: 'p', wait: 0.1 }, NONE, live())), 'none');
+});
+
+test('a request that n8n gave up does not go out again after 1C missed it', async () => {
+	const c = new Connector();
+	const poll = async (head: object) => word(await c['1c']({ wait: 0.05, ...head }, NONE, live()));
+	const gone = new AbortController();
+	const asked = c.n8n(call('a', { timeout: 60 }), Buffer.from('a write'), gone.signal);
+	assert.equal(await poll({ poll: 'p', last: '' }), 'call');
+	gone.abort();
+	assert.equal(word(await asked), 'unanswered');
+	assert.equal(await poll({ poll: 'p', last: '' }), 'none');
+	const { bytes, calls } = c as unknown as { bytes: number; calls: Map<string, unknown> };
+	assert.deepEqual([bytes, calls.size], [0, 0]);
+});
+
+test('1C at work on a request that n8n gave up is busy, not away', async (t) => {
+	t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+	const c = new Connector();
+	const gone = new AbortController();
+	const asked = c.n8n(call('a', { timeout: 120 }), NONE, gone.signal);
+	assert.equal(word(await c['1c']({ poll: 'p', wait: 1 }, NONE, live())), 'call');
+	gone.abort();
+	await asked;
+	const online = () => (c as unknown as { online(): boolean }).online();
+	t.mock.timers.tick(60_000);
+	assert.equal(online(), true);
+	// 1C has finished it. From now on only its calls count.
+	await c['1c']({ poll: 'p', last: 'a', id: 'a', status: 200 }, NONE, live());
+	t.mock.timers.tick(21_000);
+	assert.equal(online(), false);
 });
 
 test('what n8n waits for no more never goes to 1C, and leaves the memory', async (t) => {
