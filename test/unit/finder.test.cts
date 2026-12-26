@@ -630,6 +630,52 @@ test('without the extension the lists of $metadata are compared with some produc
 	assert.deepEqual(services, [{ field: 'ТипНоменклатуры', values: ['Услуга'] }]);
 });
 
+test('where 1C publishes no list, the kinds of products are looked for in the products', async () => {
+	const base = { ...BASES.small.base, Catalog_Номенклатура: 'ТипНоменклатуры ВидКод' };
+	const products = (type: (i: number) => string, code = 'A-') =>
+		Array.from({ length: 1000 }, (_, i) => ({ ТипНоменклатуры: type(i), ВидКод: `${code}${i}` }));
+	const services = async (rows: Row[], refused = false) => {
+		const { ctx, asked } = contextOf();
+		const send = ctx.fn.helpers.httpRequestWithAuthentication;
+		// 1C gives the first products of those that meet the filter.
+		ctx.fn.helpers.httpRequestWithAuthentication = async function (this: never, name, options) {
+			const { pathname, searchParams } = new URL(options.url);
+			if (!decodeURIComponent(pathname).endsWith('/Catalog_Номенклатура')) {
+				return (await send.call(this, name, options)) as unknown;
+			}
+			const filter = searchParams.get('$filter') ?? '';
+			asked.push(filter);
+			const not = [...filter.matchAll(/(\S+) ne '([^']*)'/g)];
+			if (not.length > 0 && refused) {
+				const message = 'Неверные параметры в операции сравнения. Нельзя сравнивать поля';
+				const body = JSON.stringify({ 'odata.error': { code: '-1', message: { value: message } } });
+				return { statusCode: 500, headers: {}, body: Buffer.from(body) };
+			}
+			const left = rows.filter((row) => not.every(([, field, value]) => row[field] !== value));
+			const value = left.slice(0, Number(searchParams.get('$top')));
+			return { statusCode: 200, headers: {}, body: Buffer.from(JSON.stringify({ value })) };
+		} as typeof send;
+		return { found: (await findProducts(ctx, modelOf(base))).services, asked };
+	};
+	// The only service is far behind the first products.
+	const rare = await services(products((i) => (i === 900 ? 'Услуга' : 'Товар')));
+	assert.deepEqual(rare.found, [{ field: 'ТипНоменклатуры', values: ['Услуга'] }]);
+	assert.ok(rare.asked.some((filter) => filter.endsWith("ТипНоменклатуры ne 'Товар'")));
+	// A field of codes is no list, and no product is looked for by them.
+	assert.equal(rare.asked.join().includes('ВидКод ne'), false);
+	assert.deepEqual((await services(products(() => 'Товар'))).found, []);
+	assert.deepEqual((await services(products(() => ''))).found, []);
+	const codes = await services(products(() => 'Товар', 'Услуга'));
+	assert.deepEqual(codes.found, []);
+	assert.equal(codes.asked.join().includes('ВидКод ne'), false);
+	// 1C compares no text of unlimited length. The values of the first products then have to do.
+	const text = await services(
+		products((i) => (i % 2 ? 'Услуга' : 'Товар')),
+		true,
+	);
+	assert.deepEqual(text.found, [{ field: 'ТипНоменклатуры', values: ['Услуга'] }]);
+});
+
 test('1C that does not answer is an error, not an empty register', async () => {
 	await assert.rejects(find(STORES, { broken: ['AccumulationRegister_ТоварыНаСкладах'] }), {
 		code: 'BAD_RESPONSE',

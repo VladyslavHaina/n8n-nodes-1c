@@ -68,6 +68,7 @@ test('buildFilter writes the golden condition for each type and operator', () =>
 		[row('Комментарий', 'contains', 'срочно'), "(like(Комментарий, '%срочно%'))"],
 		[row('Number', 'startsWith', 'ЗК-'), "(like(Number, 'ЗК-%'))"],
 		[row('Комментарий', 'contains', "50% O'Neill"), "(like(Комментарий, '%50[%] O''Neill%'))"],
+		[row('Комментарий', 'contains', 'Болт [М8]  '), "(like(Комментарий, '%Болт [[]М8]  %'))"],
 	];
 	for (const [filterRow, expected] of cases) {
 		assert.equal(buildFilter([filterRow], ORDER, 'and', normal), expected);
@@ -154,6 +155,7 @@ test('buildFilter types every value by the field, refusing values of the wrong k
 		row('Комментарий', 'eq', 'line\nbreak'),
 		row('Комментарий', 'eq', null),
 		row('Комментарий', 'contains', 'a'),
+		row('Комментарий', 'contains', 'two\nlines'),
 	];
 	for (const filterRow of refused) {
 		assert.throws(

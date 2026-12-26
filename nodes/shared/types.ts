@@ -139,6 +139,8 @@ export interface FilterRow {
 	type?: string;
 	/** Set by wholeDay only: the last moment of the day that Equals and Not Equals mean. */
 	until?: string;
+	/** Set by resolveFilters for Is Empty only: conditions of OData, of which one is true when the record that has the field is not there. */
+	gone?: string[];
 }
 
 export interface FilterTarget {

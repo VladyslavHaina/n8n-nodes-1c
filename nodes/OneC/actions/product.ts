@@ -38,7 +38,13 @@ import type { ActionContext, ActionRunner, FilterRow, ODataModel } from '../../s
 import type { Row } from './common';
 import { chunks, namesIfPossible, notInMetadata, param as readParam, textOf } from './common';
 import type { TableArg } from './register';
-import { accountCodes, accountKeys, parametersNotApplied, virtualTable } from './register';
+import {
+	accountCodes,
+	accountKeys,
+	onDimension,
+	parametersNotApplied,
+	virtualTable,
+} from './register';
 
 type Param = (name: string, fallback: unknown) => unknown;
 type Lookup<T> = (keys?: string[]) => Promise<Map<string, T>>;
@@ -338,7 +344,13 @@ export function priceLookup(
 	const links = [currencyLink, pack].filter((link) => link !== undefined);
 	const packKey = pack && (fields.has(pack) ? pack : `${pack}_Key`);
 
-	const read = async (condition: string | undefined, now: string, whole: boolean) =>
+	const isFirst = dated ? onDimension(model, set) : () => true;
+	const read = async (
+		condition: string | undefined,
+		after: string | undefined,
+		now: string,
+		whole: boolean,
+	) =>
 		await namesIfPossible(links.length > 0, async (names) => {
 			const chosen = [itemKey, price, typeKey, valid, packKey, dated ? 'Period' : undefined];
 			const select = [
@@ -360,7 +372,8 @@ export function priceLookup(
 			if (condition) {
 				args.push({ name: 'Condition', literal: condition, parameter: 'Price Item Dimension' });
 			}
-			return await table.call(ctx, args, whole || names ? [['$select', select]] : []);
+			const query: Array<[string, string]> = after ? [['$filter', after]] : [];
+			return await table.call(ctx, args, whole || names ? [...query, ['$select', select]] : query);
 		});
 
 	return async (keys) => {
@@ -369,7 +382,12 @@ export function priceLookup(
 		for (const group of keyGroups(ctx, keys)) {
 			const items =
 				group && buildFilter(eqRows(itemKey, group), { fields }, 'or', filterOptions(ctx));
-			for (const row of await read(andAll([items, typeCondition]), now, group === undefined)) {
+			const part = (first: boolean) =>
+				andAll([
+					isFirst(itemKey) === first ? items : undefined,
+					typeKey && isFirst(typeKey) === first ? typeCondition : undefined,
+				]);
+			for (const row of await read(part(true), part(false), now, group === undefined)) {
 				// 1C can leave its parameters unapplied without an error; a later price or another price type shows it.
 				if (dated && textOf(row.Period).slice(0, 19) > now)
 					throw parametersNotApplied(ctx.creds.virtualTableParameters);

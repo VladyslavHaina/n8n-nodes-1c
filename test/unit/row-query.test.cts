@@ -112,7 +112,7 @@ test(
 		const { run, queries } = await setup(t);
 		await run(
 			[
-				['Товары.Номенклатура.Артикул', 'contains', "50% x' OR"],
+				['Товары.Номенклатура.Артикул', 'contains', "50%  [x' OR"],
 				['Товары.Цена', 'eq', 0],
 				['Posted', 'eq', 'true'],
 			],
@@ -126,7 +126,7 @@ test(
 		assert.deepEqual(
 			parameters.map((parameter) => Object.values(parameter).slice(1)),
 			[
-				['text', "%50[%] x' OR%"],
+				['text', "%50[%]  [[]x' OR%"],
 				['number', 0],
 				['boolean', true],
 				['text', '%ЗК%'],
@@ -148,7 +148,7 @@ test(
 			],
 			[
 				['ДокументОснование.ДокументОснование', 'empty'],
-				'CAST(T.ДокументОснование AS Document.ЗаказКлиента).ДокументОснование = UNDEFINED',
+				'(CAST(T.ДокументОснование AS Document.ЗаказКлиента).ДокументОснование = UNDEFINED OR CAST(T.ДокументОснование AS Document.ЗаказКлиента).ДокументОснование IS NULL)',
 			],
 			[
 				['ДокументОснование.ДокументОснование', 'eq', 'ЗК00-000001'],
@@ -160,12 +160,13 @@ test(
 			],
 			[
 				['Товары.Номенклатура.ВидНоменклатуры', 'empty'],
-				`T.Ref IN (${ROWS}R.Номенклатура.ВидНоменклатуры NOT IN (VALUE(Enum.ТипыНоменклатуры.Товар), VALUE(Enum.ТипыНоменклатуры.Услуга), VALUE(Enum.ТипыНоменклатуры.Работа)))`,
+				`T.Ref IN (${ROWS}(R.Номенклатура.ВидНоменклатуры NOT IN (VALUE(Enum.ТипыНоменклатуры.Товар), VALUE(Enum.ТипыНоменклатуры.Услуга), VALUE(Enum.ТипыНоменклатуры.Работа)) OR R.Номенклатура.ВидНоменклатуры IS NULL))`,
 			],
 			[
 				['Товары.Номенклатура.Артикул', 'empty'],
-				`T.Ref IN (${ROWS}NOT R.Номенклатура.Артикул LIKE &P0)`,
+				`T.Ref IN (${ROWS}(NOT R.Номенклатура.Артикул LIKE &P0 OR R.Номенклатура.Артикул IS NULL))`,
 			],
+			[['Товары.Количество', 'empty'], `T.Ref IN (${ROWS}R.Количество = &P0)`],
 			[['Товары.Номенклатура', 'notEmpty'], `T.Ref IN (${ROWS}R.Номенклатура <> &P0)`],
 		];
 		for (const [row, condition] of cases) {

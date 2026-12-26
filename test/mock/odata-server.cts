@@ -1315,10 +1315,11 @@ class MockServer {
 		const missing = name.endsWith('Turnovers') ? 'Period' : dims.length > 0 ? 'Склад' : undefined;
 		if (missing && selected?.includes(`*${PRESENTATION}`))
 			throw fail(500, '-1', `{(1, 110)}: Поле не найдено "alias1.${missing}"`);
-		const grouped =
-			selected && !all
-				? register.dimensions.filter((d) => selected.includes(d))
-				: register.dimensions;
+		// With $top and no $orderby 1C forgets to group, but not in an accounting register.
+		const sorted = options.top === undefined || options.orderby !== undefined;
+		const groups =
+			selected && !all && (sorted || register.kind === 'accounting') ? selected : undefined;
+		const grouped = register.dimensions.filter((d) => groups?.includes(d) ?? true);
 		const rows = this.compute(
 			register,
 			fn,
@@ -1326,6 +1327,7 @@ class MockServer {
 			accept,
 			acceptAccount,
 			dims.length > 0 ? dims : grouped,
+			groups,
 		);
 		return this.sendRows(
 			ctx,
@@ -1344,6 +1346,7 @@ class MockServer {
 		condition: (row: Row) => boolean,
 		accountCondition: (row: Row) => boolean,
 		dims: string[],
+		chosen?: string[],
 	): Row[] {
 		const records = this.stored(register.records).filter((r) => r.Active !== false);
 		const period = values.get('Period');
@@ -1395,7 +1398,7 @@ class MockServer {
 				'ExtDimension1_Type',
 				'ExtDimension2',
 				'ExtDimension2_Type',
-			];
+			].filter((key) => chosen?.includes(key) ?? true);
 			const debit = (res: string) => (e: Row) => Math.max(Number(e[res]), 0);
 			const credit = (res: string) => (e: Row) => Math.max(-Number(e[res]), 0);
 			const groups = aggregate(

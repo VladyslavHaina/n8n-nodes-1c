@@ -59,16 +59,16 @@ function cleanSearchText(text: string, toolMode: boolean): string {
 		.replace(/[\^[\]\p{Cc}]/gu, '')
 		.replace(/ {2,}/g, ' ')
 		.trim();
+	checkLength(cleaned, toolMode, ' (the characters [ ] ^ do not count)');
+	return cleaned;
+}
+
+function checkLength(text: string, toolMode: boolean, note = ''): void {
 	const min = toolMode ? TOOL_MIN_SEARCH_LENGTH : MIN_SEARCH_LENGTH;
-	if (cleaned.length < min) {
-		throw invalid(
-			`Enter at least ${min} characters to search (the characters [ ] ^ do not count).`,
-		);
-	}
-	if (cleaned.length > MAX_SEARCH_LENGTH) {
+	if (text.length < min) throw invalid(`Enter at least ${min} characters to search${note}.`);
+	if (text.length > MAX_SEARCH_LENGTH) {
 		throw invalid(`The search text can have at most ${MAX_SEARCH_LENGTH} characters.`);
 	}
-	return cleaned;
 }
 
 function patternFor(
@@ -76,24 +76,21 @@ function patternFor(
 	mode: 'contains' | 'startsWith',
 	ignoreDiacritics: boolean,
 ): string {
-	// In a class of their own, % and _ are plain characters to 1C's like, not wildcards.
+	// In a class of their own, % _ and [ are plain characters to 1C's like. ] and ^ are so without one, and [^] fails.
 	const body = [...text]
-		.map((c) =>
-			c === '%' || c === '_' ? `[${c}]` : (ignoreDiacritics && DIACRITIC_CLASS.get(c)) || c,
-		)
+		.map((c) => ('%_['.includes(c) ? `[${c}]` : (ignoreDiacritics && DIACRITIC_CLASS.get(c)) || c))
 		.join('');
 	return mode === 'contains' ? `%${body}%` : `${body}%`;
 }
 
+/** The pattern of 1C's like for a text as it is, with every sign and space in it. */
 export function likePattern(
 	text: string,
 	opts: { mode: 'contains' | 'startsWith'; ignoreDiacritics: boolean; toolMode?: boolean },
 ): string {
-	return patternFor(
-		cleanSearchText(text, opts.toolMode === true),
-		opts.mode,
-		opts.ignoreDiacritics,
-	);
+	if (typeof text !== 'string') throw invalid('Enter the search text as text.');
+	checkLength(text, opts.toolMode === true);
+	return patternFor(text, opts.mode, opts.ignoreDiacritics);
 }
 
 /** A pattern of 1C's like for each word that must be found. */

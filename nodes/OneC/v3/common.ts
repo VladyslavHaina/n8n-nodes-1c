@@ -117,6 +117,7 @@ const fieldPicker = (searchListMethod: string, description: string): INodeProper
 	displayName: 'Field',
 	name: 'field',
 	type: 'resourceLocator',
+	required: true,
 	default: { mode: 'list', value: '' },
 	description,
 	modes: [

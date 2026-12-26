@@ -210,7 +210,7 @@ export const registerProperties: INodeProperties[] = [
 		typeOptions: { loadOptionsMethod: 'getDimensions', loadOptionsDependsOn: OF_REGISTER },
 		default: [],
 		description:
-			'What to count the totals for, such as the customer. Empty counts for everything. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+			'What to count the totals for, such as the customer. Empty takes the fields chosen in Field Names, or else counts for everything. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
 		displayOptions: {
 			show: { resource: ['register'], operation: ['getRows'] },
 			hide: { view: ROWS_ONLY },

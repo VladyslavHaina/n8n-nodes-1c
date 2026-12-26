@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import type { TestContext } from 'node:test';
 import { test } from 'node:test';
 import { OneCError } from '../../nodes/shared/odata/errors';
 import { buildFilter } from '../../nodes/shared/odata/filter';
-import { entityTypeOf, findFunction, functionFields } from '../../nodes/shared/odata/metadata';
+import {
+	entityTypeOf,
+	findFunction,
+	functionFields,
+	parseMetadata,
+} from '../../nodes/shared/odata/metadata';
 import { fieldPath, resolveFilters } from '../../nodes/shared/odata/path';
 import type { FilterRow, ODataModel } from '../../nodes/shared/types';
 import { createActionContext } from '../helpers/action-context.cjs';
@@ -225,6 +231,49 @@ test('Is Empty means what 1C stores for each kind of field', T, async (t) => {
 		`(${['Товар', 'Услуга', 'Работа'].map((one) => `ВидНоменклатуры ${operator} '${one}'`).join(join)})`;
 	assert.equal(await items.filter(['ВидНоменклатуры', 'empty']), every('ne', ' and '));
 	assert.equal(await items.filter(['ВидНоменклатуры', 'notEmpty']), every('eq', ' or '));
+});
+
+test('a field of a linked record is empty too when there is no such record', T, async (t) => {
+	const { filter, resolve } = await setup(t);
+	const none = "eq guid'00000000-0000-0000-0000-000000000000'";
+	const code = 'Контрагент/КодФискальный';
+	assert.equal(
+		await filter(['Контрагент.КодФискальный', 'empty']),
+		`((not like(${code}, '%[^ ]%')) or (Контрагент_Key ${none}))`,
+	);
+	assert.equal(await filter(['Контрагент.КодФискальный', 'notEmpty']), `(like(${code}, '%[^ ]%'))`);
+	assert.equal(
+		await filter([`ДокументОснование.${ORDER}.СуммаДокумента`, 'empty']),
+		`((${BASIS}/СуммаДокумента eq 0) or (ДокументОснование_Type ne 'StandardODATA.${ORDER}'))`,
+	);
+	// A sum of 0 is a sum.
+	assert.equal(
+		await filter([`ДокументОснование.${ORDER}.СуммаДокумента`, 'eq', 0]),
+		`(${BASIS}/СуммаДокумента eq 0)`,
+	);
+	const items = await setup(t, { set: ITEMS });
+	assert.equal(
+		await items.filter(['Parent.Parent.Артикул', 'empty']),
+		`((not like(Parent/Parent/Артикул, '%[^ ]%')) or (Parent_Key ${none}) or (Parent/Parent_Key ${none}))`,
+	);
+	// 1C cannot compare a link that stands behind one of several kinds.
+	const client = await resolve([`ДокументОснование.${ORDER}.Контрагент.КодФискальный`, 'empty']);
+	assert.equal(client.onTables, true);
+});
+
+test('the currency of accounting totals leads to the currencies', async () => {
+	const model = parseMetadata(readFileSync('test/fixtures/edmx/ut-shape.xml', 'utf8'));
+	const { ctx } = createActionContext({
+		credentials: { oneCODataApi: { baseUrl: 'http://127.0.0.1/x', username: 'a', password: 'b' } },
+	});
+	const types = new Map([
+		['Валюта_Key', 'Edm.Guid'],
+		['ВалютаBalanced_Key', 'Edm.Guid'],
+	]);
+	for (const name of ['Валюта', 'ВалютаBalanced']) {
+		const found = await fieldPath(ctx, model, LEDGER, types, `${name}.Description`, name);
+		assert.deepEqual([found.odata, found.set], [`${name}/Description`, 'Catalog_Валюты']);
+	}
 });
 
 test('what OData cannot test is left to the query, or refused for a register', T, async (t) => {
