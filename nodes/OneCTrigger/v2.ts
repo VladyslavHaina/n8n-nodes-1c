@@ -26,8 +26,7 @@ export const triggerProperties: INodeProperties[] = [
 			{
 				name: 'Posted',
 				value: 'posted',
-				description:
-					'A document was posted. Choose it alone to start once for each finished document.',
+				description: 'A document was posted. It comes again when it is corrected and posted again.',
 			},
 			{ name: 'Unposted', value: 'unposted', description: 'Needs the 1C extension' },
 		],

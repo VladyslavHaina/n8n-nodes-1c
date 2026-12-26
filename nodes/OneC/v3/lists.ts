@@ -868,7 +868,7 @@ const getProductSettings: Mapping = async function () {
 			);
 		}
 		if (priced.some((plan) => !plan.currency)) {
-			const name = currency ? 'Currency' : 'Currency (Not in 1C)';
+			const name = currency ? 'Currency' : 'Currency (Type, e.g. MDL)';
 			fields.push(
 				field('currency', name, {
 					type: 'string',
