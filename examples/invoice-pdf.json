@@ -7,7 +7,7 @@
 			"typeVersion": 1,
 			"position": [-20, -240],
 			"parameters": {
-				"content": "## Send an invoice as PDF\n1. In the 1C node choose your credential, the object that you print, and the print form. It needs the 1C extension with Safe mode off.\n2. In Send Email choose your mail credential and the sender.\n3. Only people with a login to this n8n can open the form. Keep it so: it sends any invoice to any address.",
+				"content": "## Send an invoice as PDF\n1. In the 1C node choose your credential, the object that you print, and the print form. It needs the 1C extension with Safe mode off. If a list shows an error after you chose another object or credential, close the node and open it again.\n2. In Send Email choose your mail credential and the sender.\n3. Only people with a login to this n8n can open the form. Keep it so: it sends any invoice to any address.",
 				"width": 600,
 				"height": 180
 			}

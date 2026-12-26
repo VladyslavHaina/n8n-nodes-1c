@@ -212,7 +212,7 @@ end
 abort_unless_ok
 
 # ---------------------------------------------------------------------------------------------------------
-begin "5. Import credentials and workflows, publish seven"
+begin "5. Import credentials and workflows, publish eight"
 ENC_KEY=$(rand 24)
 MCP_KEY=$(rand 24)
 EXCHANGE_PASSWORD=$(rand 24)
@@ -241,24 +241,30 @@ for file in "$ROOT"/test/e2e/workflows/*.json; do
 	render "$file" "$HOME_DIR/e2e/workflows/$(basename "$file")"
 	WF_COUNT=$((WF_COUNT + 1))
 done
-# The shipped example, with only what its README recipe has the user set: the credentials and the price type.
+# Two of the shipped examples, with only what their README recipes have the user set: the credentials and the price type.
 node -e '
 const fs = require("fs");
-const wf = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+const [, from, to] = process.argv;
 const telegram = { telegramApi: { id: "e2eTelegramBot01", name: "Telegram mock" } };
 const credentials = {
 	"n8n-nodes-base.telegramTrigger": telegram,
 	"n8n-nodes-base.telegram": telegram,
+	"n8n-nodes-base.webhook": { httpHeaderAuth: { id: "e2eMcpHeader0001", name: "MCP key" } },
 	"@n8n/n8n-nodes-langchain.lmChatAnthropic": { anthropicApi: { id: "e2eAnthropic0001", name: "Anthropic mock" } },
+	"@polidataverse/n8n-nodes-1c.oneC": { oneCODataApi: { id: "e2eODataRW000001", name: "1C trade read-write" } },
 	"@polidataverse/n8n-nodes-1c.oneCTool": { oneCODataApi: { id: "e2eODataRO000001", name: "1C trade read-only" } },
 };
-for (const node of wf.nodes) {
-	if (credentials[node.type]) node.credentials = credentials[node.type];
-	if (node.type === "@polidataverse/n8n-nodes-1c.oneCTool") node.parameters.priceType = "00000601-1c4a-11ef-80c4-00155d0a0b00";
+for (const file of ["telegram-stock-bot.json", "website-order.json"]) {
+	const wf = JSON.parse(fs.readFileSync(from + "/" + file, "utf8"));
+	for (const node of wf.nodes) {
+		if (credentials[node.type]) node.credentials = credentials[node.type];
+		if (node.type === "@polidataverse/n8n-nodes-1c.oneCTool") node.parameters.priceType = "00000601-1c4a-11ef-80c4-00155d0a0b00";
+	}
+	if (file === "website-order.json") wf.id = "e2e1cShopOrder01";
+	fs.writeFileSync(to + "/" + file, JSON.stringify(wf));
 }
-fs.writeFileSync(process.argv[2], JSON.stringify(wf));
-' "$ROOT/examples/telegram-stock-bot.json" "$HOME_DIR/e2e/workflows/telegram-stock-bot.json"
-WF_COUNT=$((WF_COUNT + 1))
+' "$ROOT/examples" "$HOME_DIR/e2e/workflows"
+WF_COUNT=$((WF_COUNT + 2))
 # From version 3 on, n8n imports credentials only into a database that n8n itself has set up at a first start.
 docker run -d --name "$NAME-first" --network none ${RUN_AS[@]+"${RUN_AS[@]}"} \
 	-v "$HOME_DIR:/home/node" --env-file "$RUN/n8n.env" "$IMAGE" >/dev/null
@@ -272,7 +278,7 @@ assert_js "import:credentials" "$RUN/import-credentials.log" '[/Successfully imp
 cli import:workflow --separate --input=/home/node/e2e/workflows >"$RUN/import-workflows.log" 2>&1
 assert_js "import:workflow" "$RUN/import-workflows.log" "[/Successfully imported $WF_COUNT workflows/.test(text), (text.match(/Successfully imported[^\\n]*/) || [text.slice(-300)])[0]]"
 # An n8n older than six weeks says "Error tracking disabled" on every start; that is not a failure.
-for id in e2e1cMcpServer01 e2e1cAgent000001 e2e1cAgentJson01 e2e1cAgentV30001 e2e1cExchange001 e2e1cConnector01 e2e1cPoll0000001; do
+for id in e2e1cMcpServer01 e2e1cAgent000001 e2e1cAgentJson01 e2e1cAgentV30001 e2e1cExchange001 e2e1cConnector01 e2e1cPoll0000001 e2e1cShopOrder01; do
 	cli publish:workflow --id="$id" >"$RUN/publish-$id.log" 2>&1
 	assert_js "publish:workflow --id=$id" "$RUN/publish-$id.log" '[/applies the change when it starts|Restart n8n to apply/.test(text) && !/rror(?! tracking disabled)/.test(text), (text.match(/(Publishing|Error|error)[^\n]*/g) || [text.slice(-200)]).join(" | ")]'
 done
@@ -290,7 +296,7 @@ if wait_for 120 sh -c "docker logs $NAME 2>&1 | grep -q 'Editor is now accessibl
 # Some webhooks come later than that line; until then n8n says that the address is not registered.
 registered() { curl -s "$BASE/$1" | grep -v '^$' | grep -qv 'The requested webhook'; }
 for path in "mcp/$MCP_PATH" "webhook/$AGENT_PATH" "webhook/$AGENT2_PATH" "webhook/$AGENT3_PATH" \
-	"webhook/$EXCHANGE_WEBHOOK_ID/exchange" "webhook/$CONNECTOR_WEBHOOK_ID/1c-connector"; do
+	"webhook/$EXCHANGE_WEBHOOK_ID/exchange" "webhook/$CONNECTOR_WEBHOOK_ID/1c-connector" "webhook/shop-order"; do
 	if wait_for 60 registered "$path"; then ok "${path#*/} registered"; else bad "webhook $path is not registered"; fi
 done
 docker logs "$NAME" >"$RUN/start.log" 2>&1
@@ -317,7 +323,7 @@ printf 'X-N8N-API-KEY: %s\n' "$API_KEY" >"$RUN/api.hdr"
 api_post() { curl -s -X POST -H @"$RUN/api.hdr" "$BASE/api/v1/$1" -o "$RUN/$2"; }
 api_get() { curl -s -H @"$RUN/api.hdr" "$BASE/api/v1/$1" -o "$RUN/$2"; }
 api_get "workflows?active=true" active.json
-assert_js "seven workflows active" "$RUN/active.json" '[Array.isArray(d.data) && d.data.length === 7, (d.data || []).map((w) => w.id).sort().join(",") || d]'
+assert_js "eight workflows active" "$RUN/active.json" '[Array.isArray(d.data) && d.data.length === 8, (d.data || []).map((w) => w.id).sort().join(",") || d]'
 api_post credentials/e2eODataRW000001/test cred-rw.json
 assert_js "OData credential (HTTPS, /trade, NODE_EXTRA_CA_CERTS) tests OK" "$RUN/cred-rw.json" '[d.status === "OK", d]'
 api_post credentials/e2eODataEmpty001/test cred-empty.json
@@ -575,7 +581,35 @@ assert_js "all four executions succeeded" "$RUN/telegram-executions.json" '[(d.d
 end
 
 # ---------------------------------------------------------------------------------------------------------
-begin "14. 1C Connector with a stand-in for 1C"
+begin "14. Website order example"
+CLIENTS=$(node -p 'encodeURIComponent("Catalog_Контрагенты")')
+printf '{"Description":"Firm None","КодФискальный":"none"}' >"$RUN/firm-none.json"
+curl -s --cacert "$RUN/certs/ca.pem" -u n8n:secret -H 'Content-Type: application/json' -H 'Accept: application/json' \
+	--data-binary @"$RUN/firm-none.json" "https://localhost:18445/trade/odata/standard.odata/$CLIENTS?\$format=json" -o /dev/null
+curl -s "$CTL/rows?set=$CLIENTS" -o "$RUN/shop-before.json"
+printf 'X-MCP-Key: %s\nContent-Type: application/json\n' "$MCP_KEY" >"$RUN/shop.hdr"
+shop() { # shop <number> <name> <the rest of the customer as JSON> <file>
+	printf '{"order_number":"%s","customer":{"name":"%s"%s},"items":[{"sku":"SM-A155F","quantity":2,"price":3999},{"sku":"WAN28263BY","quantity":1,"price":6500}]}' \
+		"$1" "$2" "$3" | curl -s -H @"$RUN/shop.hdr" --data-binary @- "$BASE/webhook/shop-order" -o "$RUN/$4"
+}
+shop 1 "Ion Popa" "" shop-1.json
+shop 1 "Ion Popa" "" shop-again.json
+shop 2 "Maria Rusu" ',"fiscal_code":""' shop-2.json
+shop 3 "Renamed by a stranger" ',"fiscal_code":" 1003600012345 "' shop-3.json
+shop 4 "Beta Test SRL" ',"fiscal_code":"1000000000001"' shop-4.json
+shop 5 "Beta Test SRL, again" ',"fiscal_code":"1000000000001 "' shop-5.json
+curl -s "$CTL/rows?set=$CLIENTS" -o "$RUN/shop-clients.json"
+curl -s "$CTL/rows?set=$ORDERS" -o "$RUN/shop-orders.json"
+SHOP='const read = (name) => parse(fs.readFileSync(process.argv[1].replace("shop-orders", name), "utf8")); const old = read("shop-before"); const clients = read("shop-clients"); const added = clients.slice(old.length).map((c) => c.Description); const order = (n) => d.filter((o) => String(o.Комментарий).startsWith("Website order " + n + ",")); const buyer = (n) => clients.find((c) => c.Ref_Key === order(n)[0]?.Контрагент_Key)?.Description;'
+assert_js "the same order twice is one order, and the answer says so" "$RUN/shop-orders.json" "{ $SHOP const [a, b] = [read(\"shop-1\"), read(\"shop-again\")]; [order(1).length === 1 && a.key === b.key && a.repeated === false && b.repeated === true, [a, b]] }"
+assert_js "a buyer without a fiscal code is a new customer, not the one whose code is the word none" "$RUN/shop-orders.json" "{ $SHOP [buyer(1) === \"Ion Popa\" && buyer(2) === \"Maria Rusu\", [buyer(1), buyer(2)]] }"
+assert_js "a code with spaces around it finds its customer, whose name stays" "$RUN/shop-orders.json" "{ $SHOP [buyer(3) === \"Alfa-Trade SRL\" && /Renamed by a stranger/.test(order(3)[0].Комментарий), [buyer(3), order(3)[0]?.Комментарий]] }"
+assert_js "each new buyer is one customer, and nobody else has changed" "$RUN/shop-orders.json" "{ $SHOP [added.join() === \"Ion Popa,Maria Rusu,Beta Test SRL\" && buyer(4) === buyer(5) && JSON.stringify(clients.slice(0, old.length)) === JSON.stringify(old), added] }"
+assert_js "every order has both rows with their sums, and the total" "$RUN/shop-orders.json" "{ $SHOP const all = [1, 2, 3, 4, 5].map((n) => order(n)[0] || {}); [all.every((o) => o.СуммаДокумента === 14498 && o.Товары.map((r) => r.Сумма).join() === \"7998,6500\" && new Set(o.Товары.map((r) => r.Номенклатура_Key)).size === 2), all.map((o) => o.СуммаДокумента)] }"
+end
+
+# ---------------------------------------------------------------------------------------------------------
+begin "15. 1C Connector with a stand-in for 1C"
 CON_URL=$BASE/webhook/$CONNECTOR_WEBHOOK_ID/1c-connector
 E2E_CONNECTOR_KEY=$CONNECTOR_KEY node "$ROOT/.test-dist/test/e2e/one-c.cjs" "$CON_URL" >"$RUN/one-c.log" 2>&1 &
 ONE_C_PID=$!
@@ -595,7 +629,7 @@ ONE_C_PID=""
 end
 
 # ---------------------------------------------------------------------------------------------------------
-begin "15. Clean up"
+begin "16. Clean up"
 docker rm -f "$NAME" >/dev/null 2>&1
 if docker ps -a --format '{{.Names}}' | grep -q "^$NAME"; then bad "a $NAME container is still there"; else ok "no $NAME* container left"; fi
 kill "$MOCKS_PID" 2>/dev/null && wait "$MOCKS_PID" 2>/dev/null

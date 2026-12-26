@@ -5,11 +5,11 @@
 			"name": "Set Up",
 			"type": "n8n-nodes-base.stickyNote",
 			"typeVersion": 1,
-			"position": [-20, -360],
+			"position": [-20, -390],
 			"parameters": {
-				"content": "## Website order with customer\n1. In the three 1C nodes choose your credential (Access: Read and write) and your own objects. Another object empties the form: fill it again. The same object: press the round arrow beside Values to Send.\n2. In the webhook choose a Header Auth credential, and give its name and value to the website.\n3. The website sends one order as `{\"order_number\": \"1042\", \"customer\": {\"name\", \"fiscal_code\"}, \"items\": [{\"sku\", \"quantity\", \"price\"}]}`.\n4. A customer that 1C has stays as it is: anybody can type the fiscal code of a firm. The typed name goes into the comment of the order.\n5. `[0]` in a table column stands for every row. The node counts no sums and no VAT: give them.\n6. The order is saved as a draft. Turn on Post Document when the figures are right.",
-				"width": 900,
-				"height": 310
+				"content": "## Website order with customer\n1. In the three 1C nodes choose your credential (Access: Read and write) and your own objects. Another object empties the form: fill it again. The same object: press the round arrow beside Values to Send.\n2. In the webhook choose a Header Auth credential, and give its name and value to the website.\n3. The website sends one order as `{\"order_number\": \"1042\", \"customer\": {\"name\", \"fiscal_code\"}, \"items\": [{\"sku\", \"quantity\", \"price\"}]}`. A buyer without a fiscal code becomes a new customer.\n4. A customer that 1C has stays as it is: anybody can type the fiscal code of a firm. The typed name goes into the comment of the order.\n5. `Артикул` is the field of an item that holds the sku. If it has another name in your 1C, change it in the node Order.\n6. `[0]` in a table column stands for every row. The node counts no sums and no VAT: give them.\n7. The order is saved as a draft. Turn on Post Document when the figures are right.",
+				"width": 1100,
+				"height": 270
 			}
 		},
 		{
@@ -27,10 +27,40 @@
 			}
 		},
 		{
+			"name": "Has a Fiscal Code?",
+			"type": "n8n-nodes-base.if",
+			"typeVersion": 2.2,
+			"position": [220, 0],
+			"parameters": {
+				"conditions": {
+					"options": {
+						"caseSensitive": true,
+						"leftValue": "",
+						"typeValidation": "strict",
+						"version": 2
+					},
+					"conditions": [
+						{
+							"id": "7c1d3a86-41f5-4f0b-9d0e-2b6a4c8e5f02",
+							"leftValue": "={{ String($json.body.customer.fiscal_code ?? '').trim() }}",
+							"rightValue": "",
+							"operator": {
+								"type": "string",
+								"operation": "notEmpty",
+								"singleValue": true
+							}
+						}
+					],
+					"combinator": "and"
+				},
+				"options": {}
+			}
+		},
+		{
 			"name": "Find the Customer",
 			"type": "@polidataverse/n8n-nodes-1c.oneC",
 			"typeVersion": 3,
-			"position": [220, 0],
+			"position": [440, -80],
 			"alwaysOutputData": true,
 			"parameters": {
 				"resource": "record",
@@ -50,7 +80,7 @@
 								"value": "КодФискальный"
 							},
 							"operator": "eq",
-							"value": "={{ $json.body.customer.fiscal_code || 'none' }}"
+							"value": "={{ String($json.body.customer.fiscal_code).trim() }}"
 						}
 					]
 				},
@@ -64,7 +94,7 @@
 			"name": "Is It in 1C?",
 			"type": "n8n-nodes-base.if",
 			"typeVersion": 2.2,
-			"position": [440, 0],
+			"position": [660, -80],
 			"parameters": {
 				"conditions": {
 					"options": {
@@ -94,7 +124,7 @@
 			"name": "New Customer",
 			"type": "@polidataverse/n8n-nodes-1c.oneC",
 			"typeVersion": 3,
-			"position": [660, 160],
+			"position": [880, 80],
 			"parameters": {
 				"resource": "record",
 				"operation": "create",
@@ -104,12 +134,12 @@
 					"value": "Catalog_Контрагенты"
 				},
 				"startFrom": "empty",
-				"sourceId": "={{ $('Order from the Website').item.json.body.customer.fiscal_code ? 'shop-customer-' + $('Order from the Website').item.json.body.customer.fiscal_code : '' }}",
+				"sourceId": "={{ String($('Order from the Website').item.json.body.customer.fiscal_code ?? '').trim() ? 'shop-customer-' + String($('Order from the Website').item.json.body.customer.fiscal_code ?? '').trim() : 'shop-customer-order-' + $('Order from the Website').item.json.body.order_number }}",
 				"columns": {
 					"mappingMode": "defineBelow",
 					"value": {
 						"Description": "={{ $('Order from the Website').item.json.body.customer.name }}",
-						"КодФискальный": "={{ $('Order from the Website').item.json.body.customer.fiscal_code }}"
+						"КодФискальный": "={{ String($('Order from the Website').item.json.body.customer.fiscal_code ?? '').trim() }}"
 					},
 					"matchingColumns": [],
 					"schema": [
@@ -144,7 +174,7 @@
 			"name": "Order",
 			"type": "@polidataverse/n8n-nodes-1c.oneC",
 			"typeVersion": 3,
-			"position": [880, 0],
+			"position": [1100, -80],
 			"parameters": {
 				"resource": "record",
 				"operation": "create",
@@ -161,7 +191,7 @@
 						"Контрагент": "={{ $json.Ref_Key }}",
 						"СуммаДокумента": "={{ $('Order from the Website').item.json.body.items.reduce((sum, row) => sum + row.quantity * row.price, 0) }}",
 						"Комментарий": "=Website order {{ $('Order from the Website').item.json.body.order_number }}, {{ $('Order from the Website').item.json.body.customer.name }}",
-						"Товары.Номенклатура": "={{ $('Order from the Website').item.json.body.items[0].sku }}",
+						"Товары.Номенклатура": "={{ { Артикул: $('Order from the Website').item.json.body.items[0].sku } }}",
 						"Товары.Количество": "={{ $('Order from the Website').item.json.body.items[0].quantity }}",
 						"Товары.Цена": "={{ $('Order from the Website').item.json.body.items[0].price }}",
 						"Товары.Сумма": "={{ $('Order from the Website').item.json.body.items[0].quantity * $('Order from the Website').item.json.body.items[0].price }}"
@@ -246,7 +276,7 @@
 			"name": "Answer the Website",
 			"type": "n8n-nodes-base.respondToWebhook",
 			"typeVersion": 1.5,
-			"position": [1100, 0],
+			"position": [1320, -80],
 			"parameters": {
 				"respondWith": "json",
 				"responseBody": "={{ { order: $json.Number, key: $json.Ref_Key, repeated: $json._replayed === true } }}",
@@ -259,7 +289,25 @@
 			"main": [
 				[
 					{
+						"node": "Has a Fiscal Code?",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Has a Fiscal Code?": {
+			"main": [
+				[
+					{
 						"node": "Find the Customer",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "New Customer",
 						"type": "main",
 						"index": 0
 					}
