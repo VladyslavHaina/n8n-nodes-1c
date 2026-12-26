@@ -248,7 +248,8 @@ export async function objectInfo(
 	};
 }
 
-function labelOf(name: string, title: string | undefined): string {
+/** What people see: 1C's title, or the words of the name when there is none. */
+export function labelOf(name: string, title: string | undefined): string {
 	return title && title !== name && title !== name.slice(name.indexOf('_') + 1)
 		? title
 		: titleOf(name);
