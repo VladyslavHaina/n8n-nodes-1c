@@ -4,10 +4,12 @@ import { odataRequest } from '../../shared/odata/client';
 import {
 	invalid,
 	isRow,
+	NOTHING_SAVED,
 	OneCError,
 	oneCError,
 	parseJson,
 	PUBLISH_HINT,
+	RUN_AGAIN,
 } from '../../shared/odata/errors';
 import { andAll } from '../../shared/odata/filter';
 import { expectRecords, findLinks } from '../../shared/odata/links';
@@ -571,7 +573,8 @@ async function postSaved(ctx: ActionContext, t: Target, key: string): Promise<ID
 		if (now?.Posted === true) return output(now, t, ctx.toolMode);
 		if (error instanceof OneCError) {
 			const state = now ? 'but not posted.' : 'but may not be posted. Check it in 1C.';
-			error.message = `${error.message} The document is saved in 1C ${state}`;
+			const reason = error.message.replace(` ${NOTHING_SAVED}`, '');
+			error.message = `${reason} The document is saved in 1C ${state}`;
 		}
 		throw error;
 	});
@@ -688,7 +691,10 @@ async function updateInSteps(
 /** Post Again broke off between two steps, and a second run does not put that right by itself. */
 function halfDone(error: unknown, state: string): never {
 	if (error instanceof OneCError) {
-		error.message = `${error.message.replace(` ${SAFE}`, '')} ${state}`;
+		for (const advice of [SAFE, NOTHING_SAVED, RUN_AGAIN]) {
+			error.message = error.message.replace(` ${advice}`, '');
+		}
+		error.message = `${error.message} ${state}`;
 	}
 	throw error;
 }

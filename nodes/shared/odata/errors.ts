@@ -232,7 +232,10 @@ const LOCKED = new RegExp(
 	].join('|'),
 	'i',
 );
-const LOCKED_MESSAGE = 'Another user or job holds this record. Nothing was saved. Run it again.';
+/** Both are true of the refused request alone, so a change in several steps must take them out of its error. */
+export const NOTHING_SAVED = 'Nothing was saved.';
+export const RUN_AGAIN = 'Run it again.';
+export const LOCKED_MESSAGE = `Another user or job holds this record. ${NOTHING_SAVED} ${RUN_AGAIN}`;
 
 /** What the 1C platform says when it lets nobody in, or ends a call, before or instead of OData and HTTP services. */
 const PLATFORM_REFUSALS: Array<[RegExp, OneCErrorCode, string?]> = [
