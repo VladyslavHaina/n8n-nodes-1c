@@ -467,7 +467,7 @@ test('Found in This 1C fills in what is sure and asks the rest', T, async (t) =>
 			['prices', true, true],
 			['priceType', true, false],
 			['currency', true, false],
-			['service', false, true],
+			['service', true, true],
 		],
 	);
 	const stock = byId(fields, 'stock');

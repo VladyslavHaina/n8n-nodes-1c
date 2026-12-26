@@ -911,6 +911,7 @@ const getProductSettings: Mapping = async function () {
 			fields.push(
 				field('service', 'Services Marked By', {
 					type: 'options',
+					required: true,
 					options: [...options, { name: 'No Field', value: 'none' }],
 					defaultValue: options[0].value,
 				}),

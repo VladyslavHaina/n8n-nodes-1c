@@ -122,6 +122,8 @@ const ENOUGH = 5;
 // A price register that nobody wrote to for so long before the newest price is one the firm has left.
 const LEFT_AFTER_MS = 90 * 24 * 60 * 60_000;
 const SAMPLE = 50;
+const MOST_KINDS = 20;
+const LISTED = /^[\p{L}\p{N}_]+$/u;
 const MAX_CHART_ROWS = 5000;
 const SHOWN_ACCOUNTS = 4;
 /** In doubt, so many catalogs are looked for in accounting. */
@@ -646,7 +648,10 @@ async function serviceMarks(
 
 const isService = (value: string) => has(value, SERVICE);
 
-/** Without the extension 1C does not say which list a field takes, so the values of some products are looked up. */
+/**
+ * Without the extension 1C does not say which list a field takes, so the values of some products are looked up. Where
+ * $metadata does not have the list either, products with other values than those are looked for.
+ */
 async function sampledLists(
 	ctx: ClientContext,
 	model: ODataModel,
@@ -657,23 +662,41 @@ async function sampledLists(
 		.map(({ field }) => field);
 	if (kinds.length === 0) return [];
 	const folders = info.fields.some(({ field }) => field === 'IsFolder');
-	const rows = await readable(
-		ctx,
-		info.set,
-		[
-			['$select', kinds.join(',')],
-			['$filter', folders ? 'IsFolder eq false' : 'DeletionMark eq false'],
-			['$orderby', 'Ref_Key asc'],
-		],
-		SAMPLE,
-	);
-	return kinds.flatMap((field) => {
-		const seen = new Set(rows.map((row) => String(row[field] ?? '')).filter(Boolean));
+	const products = async (fields: string[], others: string[] = []) =>
+		await readable(
+			ctx,
+			info.set,
+			[
+				['$select', fields.join(',')],
+				[
+					'$filter',
+					[folders ? 'IsFolder eq false' : 'DeletionMark eq false', ...others].join(' and '),
+				],
+				['$orderby', 'Ref_Key asc'],
+			],
+			SAMPLE,
+		);
+	const valuesIn = (rows: Row[], field: string) =>
+		new Set(rows.map((row) => String(row[field] ?? '')).filter(Boolean));
+	const rows = await products(kinds);
+	const found: Array<{ field: string; values: string[] }> = [];
+	for (const field of kinds) {
+		const seen = valuesIn(rows, field);
+		if (seen.size === 0) continue;
 		const lists = valueLists(model).filter((list) =>
 			[...seen].every((value) => list.includes(value)),
 		);
-		return seen.size > 0 ? [{ field, values: [...new Set(lists.flat())] }] : [];
-	});
+		// The values of a list are names, and few. Anything else is a text, such as a code.
+		const isList = () => seen.size <= MOST_KINDS && [...seen].every((one) => LISTED.test(one));
+		for (let more = seen; lists.length === 0 && more.size > 0 && isList(); ) {
+			const others = [...seen].map((value) => `${field} ne '${value}'`);
+			more = valuesIn(await products([field], others), field);
+			for (const value of more) seen.add(value);
+		}
+		if (lists.length > 0) found.push({ field, values: [...new Set(lists.flat())] });
+		else if (isList()) found.push({ field, values: [...seen] });
+	}
+	return found;
 }
 
 /** The currency of the whole base, when exactly one constant names one. */
