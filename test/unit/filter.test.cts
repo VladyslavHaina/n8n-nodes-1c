@@ -335,3 +335,73 @@ test('checkRawFilter passes clean text in normal mode and refuses it in tool mod
 		'((Posted eq true)) and (Code eq 1)',
 	);
 });
+
+test('a row with a path is written as that path, by its own type', () => {
+	const cases: Array<[Partial<FilterRow>, string]> = [
+		[{ path: 'Контрагент/ИНН', type: 'Edm.String', value: "O'N" }, "(Контрагент/ИНН eq 'O''N')"],
+		[
+			{ path: 'Контрагент/ИНН', type: 'Edm.String', value: '' },
+			"(not like(Контрагент/ИНН, '%[^ ]%'))",
+		],
+		[
+			{ path: "cast(Основание,'Document_Заказ')/Сумма", type: 'Edm.Double', value: 5 },
+			"(cast(Основание,'Document_Заказ')/Сумма eq 5)",
+		],
+		[
+			{ path: 'Основание', type: 'Document_Заказ', value: GUID },
+			`(Основание eq cast(guid'${GUID}','Document_Заказ'))`,
+		],
+		[{ path: 'Статус', type: 'Enum_Статусы', value: 'Закрыт' }, "(Статус eq 'Закрыт')"],
+		[
+			{ path: 'Статус', type: 'Enum_Статусы', value: ['Закрыт', 'Открыт'], operator: 'ne' },
+			"(Статус ne 'Закрыт' and Статус ne 'Открыт')",
+		],
+	];
+	for (const [given, expected] of cases) {
+		const filterRow = { ...row('any', 'eq', ''), ...given };
+		assert.equal(buildFilter([filterRow], ORDER, 'and', normal), expected);
+	}
+	assert.throws(
+		() =>
+			buildFilter(
+				[{ ...row('x', 'gt', 'Закрыт'), path: 'x', type: 'Enum_X' }],
+				ORDER,
+				'and',
+				normal,
+			),
+		invalidInput,
+	);
+});
+
+test('a path cannot bring a condition of its own', () => {
+	for (const path of [
+		'1 eq 1) or (Number',
+		"Number eq 'x'",
+		"like(Number,'%')",
+		'A;B',
+		'',
+		'A,B',
+	]) {
+		assert.throws(
+			() =>
+				buildFilter(
+					[{ ...row('Number', 'eq', 'x'), path, type: 'Edm.String' }],
+					ORDER,
+					'and',
+					normal,
+				),
+			invalidInput,
+			path,
+		);
+	}
+	assert.throws(
+		() =>
+			buildFilter(
+				[{ ...row('Number', 'eq', GUID), path: 'Number', type: "Document_X') or (1" }],
+				ORDER,
+				'and',
+				normal,
+			),
+		invalidInput,
+	);
+});

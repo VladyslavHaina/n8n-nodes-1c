@@ -215,8 +215,9 @@ test('navigation targets follow the association end named by ToRole', () => {
 	assert.equal(navigationTargetSet(model, 'Catalog_Товары_2024', 'Склад'), 'Catalog_Склады_3');
 	const records = registerRecordSet(model, 'InformationRegister_Цены_2');
 	assert.equal(navigationTargetSet(model, records, 'Товар'), 'Catalog_Товары_2024');
-	// Registers keep navigation on the record type only.
-	assert.equal(navigationTargetSet(model, 'InformationRegister_Цены_2', 'Товар'), undefined);
+	// Registers keep navigation on the record type only, and their virtual tables are named by the register.
+	const prices = 'InformationRegister_Цены_2';
+	assert.equal(navigationTargetSet(model, prices, 'Товар'), 'Catalog_Товары_2024');
 	assert.equal(navigationTargetSet(model, 'Catalog_Товары_2024', 'Поставщик'), undefined);
 	assert.equal(navigationTargetSet(model, 'Catalog_Товары_2024', 'Нет'), undefined);
 	assert.equal(navigationTargetSet(model, 'Catalog_Нет', 'Parent'), undefined);
@@ -407,7 +408,7 @@ test('the real-shaped Trade Management fixture resolves its register shapes', ()
 		navigationTargetSet(model, registerRecordSet(model, ledger), 'AccountDr'),
 		'ChartOfAccounts_Хозрасчетный',
 	);
-	assert.equal(navigationTargetSet(model, stock, 'Склад'), undefined);
+	assert.equal(navigationTargetSet(model, stock, 'Склад'), 'Catalog_Склады');
 
 	assert.equal(isTabularSection(model, 'Document_ЗаказКлиента_Товары'), true);
 	assert.equal(isTabularSection(model, 'ChartOfAccounts_Хозрасчетный_ExtDimensionTypes'), true);

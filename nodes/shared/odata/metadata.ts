@@ -370,12 +370,18 @@ export function findFunction(
 	return undefined;
 }
 
+/** The set that a link points to, if it is published. For the virtual tables of a register, that of its rows. */
 export function navigationTargetSet(
 	model: ODataModel,
 	set: string,
 	navName: string,
 ): string | undefined {
-	const nav = typeOfSet(model, set)?.navigation.find((n) => n.name === navName);
+	const navigation = [set, `${set}_RecordType`].flatMap(
+		(name) => typeOfSet(model, name)?.navigation ?? [],
+	);
+	const named = (name: string) => navigation.find((n) => n.name === name);
+	// A row with correspondence has the accounts AccountDr and AccountCr, and its totals have Account.
+	const nav = named(navName) ?? (navName === 'Account' ? named('AccountDr') : undefined);
 	const target = nav && model.associationEnds.get(nav.relationship)?.get(nav.toRole);
 	if (target === undefined) return undefined;
 	for (const [name, typeName] of model.entitySets) {
