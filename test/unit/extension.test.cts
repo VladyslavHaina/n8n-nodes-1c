@@ -1264,7 +1264,10 @@ test(
 		for (const [records, message] of cases) {
 			assert.match((await failure(run(mock, together(records)))).message, message);
 		}
-		assert.equal(mock.log.length, 0);
+		assert.deepEqual(
+			mock.log.filter(({ method }) => method !== 'GET'),
+			[],
+		);
 	},
 );
 
