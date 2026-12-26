@@ -15,6 +15,7 @@ import {
 	keyPath,
 	likePattern,
 	searchFilter,
+	searchPatterns,
 	selectList,
 } from '../../nodes/shared/odata/url';
 
@@ -84,12 +85,13 @@ test('selectList joins checked names once each and refuses paths', () => {
 	assert.throws(() => selectList(['Ref_Key', '*']), invalidInput);
 });
 
-test('likePattern cleans the text and wraps it per mode', () => {
+test('likePattern takes the text with every sign and space, and wraps it per mode', () => {
 	assert.equal(likePattern('Samsung', { mode: 'contains', ignoreDiacritics: false }), '%Samsung%');
 	assert.equal(likePattern('Samsung', { mode: 'startsWith', ignoreDiacritics: false }), 'Samsung%');
 	assert.equal(
-		likePattern('  50%_[x]^  off\tnow\u0007 ', { mode: 'contains', ignoreDiacritics: false }),
-		'%50[%][_]x off now%',
+		likePattern(' 50%_[x]^  1\u00a0200 ', { mode: 'contains', ignoreDiacritics: false }),
+		// 1C reads ] and ^ as they are, and fails on [^].
+		'% 50[%][_][[]x]^  1\u00a0200 %',
 	);
 	assert.equal(likePattern("O'Neill", { mode: 'contains', ignoreDiacritics: false }), "%O'Neill%");
 });
@@ -129,10 +131,9 @@ test('likePattern enforces the minimum and maximum length, stricter in tool mode
 		() => likePattern('a', { mode: 'contains', ignoreDiacritics: false }),
 		invalidInput,
 	);
-	assert.throws(
-		() => likePattern(' x[^] ', { mode: 'contains', ignoreDiacritics: false }),
-		invalidInput,
-	);
+	assert.throws(() => searchPatterns(' x[^] ', { ignoreDiacritics: false, toolMode: false }), {
+		message: 'Enter at least 2 characters to search (the characters [ ] ^ do not count).',
+	});
 	assert.equal(likePattern('ab', { mode: 'contains', ignoreDiacritics: false }), '%ab%');
 	assert.throws(
 		() => likePattern('ab', { mode: 'contains', ignoreDiacritics: false, toolMode: true }),
@@ -155,6 +156,13 @@ test('likePattern enforces the minimum and maximum length, stricter in tool mode
 	assert.throws(
 		() => likePattern(5 as unknown as string, { mode: 'contains', ignoreDiacritics: false }),
 		invalidInput,
+	);
+});
+
+test('a search for words still leaves out the signs and spaces between them', () => {
+	assert.deepEqual(
+		searchPatterns('  Болт [М8]\u00a0^x\n off', { ignoreDiacritics: false, toolMode: false }),
+		['%Болт%', '%М8%', '%off%'],
 	);
 });
 

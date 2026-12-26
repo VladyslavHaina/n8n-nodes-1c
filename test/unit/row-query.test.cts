@@ -112,7 +112,7 @@ test(
 		const { run, queries } = await setup(t);
 		await run(
 			[
-				['Товары.Номенклатура.Артикул', 'contains', "50% x' OR"],
+				['Товары.Номенклатура.Артикул', 'contains', "50%  [x' OR"],
 				['Товары.Цена', 'eq', 0],
 				['Posted', 'eq', 'true'],
 			],
@@ -126,7 +126,7 @@ test(
 		assert.deepEqual(
 			parameters.map((parameter) => Object.values(parameter).slice(1)),
 			[
-				['text', "%50[%] x' OR%"],
+				['text', "%50[%]  [[]x' OR%"],
 				['number', 0],
 				['boolean', true],
 				['text', '%ЗК%'],
