@@ -6,6 +6,7 @@ import { NodeApiError, NodeOperationError } from 'n8n-workflow';
 import { loadOptions } from '../../nodes/OneC/loadOptions';
 import { OneC } from '../../nodes/OneC/OneC.node';
 import { OneCTrigger } from '../../nodes/OneCTrigger/OneCTrigger.node';
+import { METADATA_TTL_MS } from '../../nodes/shared/constants';
 import { MESSAGES } from '../../nodes/shared/odata/errors';
 import { createLoadOptionsContext } from '../helpers/fake-context';
 import { edmx } from '../mock/odata-edmx';
@@ -350,7 +351,7 @@ test('the form of a document has its table, its date and a link of several kinds
 			['СуммаДокумента', 'СуммаДокумента', 'number', false],
 			['Комментарий', 'Комментарий', 'string', false],
 			['ДокументОснование', 'ДокументОснование (key)', 'string', false],
-			['Товары', 'Товары (list of rows)', 'array', false],
+			['Товары', 'Товары (list of rows: Номенклатура, Количество, Цена, Сумма)', 'array', false],
 			[
 				'ДокументОснование_Type',
 				'ДокументОснование_Type (such as StandardODATA.Document_…)',
@@ -515,4 +516,31 @@ test('the trigger by the extension offers catalogs and documents only', T, async
 	const others = [...extension, 'ChartOfAccounts_Хозрасчетный'].sort();
 	assert.deepEqual((await offered('compare')).sort(), others);
 	assert.deepEqual((await offered()).sort(), others, 'the action node offers them all');
+});
+
+test('the form of a task leaves out what 1C sets when the task is completed', T, async (t) => {
+	const mock = await start(t);
+	publish(mock, 'Task_Поручение', { Description: 'Edm.String', Executed: 'Edm.Boolean' });
+	const { fields } = await form(mock, 'Task_Поручение');
+	assert.deepEqual(
+		fields.map(({ id }) => id),
+		['Description'],
+	);
+});
+
+test('the lists and the form know an object published a minute ago', T, async (t) => {
+	t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+	const mock = await start(t);
+	const old = edmx(MODEL).replace(/Catalog_Контрагенты/g, 'Catalog_Другие');
+	const wanted = { entitySet: CLIENTS };
+	for (const read of [
+		async () => (await list(mock, 'getFields', wanted)).length,
+		async () => (await form(mock, CLIENTS)).fields.length,
+	]) {
+		mock.set({ failNext: { status: 200, body: old } });
+		await assert.rejects(read(), /Catalog_Контрагенты is not in the 1C metadata/);
+		t.mock.timers.tick(60_000);
+		assert.ok((await read()) > 0);
+		t.mock.timers.tick(METADATA_TTL_MS);
+	}
 });

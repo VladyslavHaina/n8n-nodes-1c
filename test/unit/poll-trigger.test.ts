@@ -6,6 +6,8 @@ import { OneCTrigger, windowStart } from '../../nodes/OneCTrigger/OneCTrigger.no
 import { MANUAL_SAMPLE, PAGE_SIZE, POLL_MAX_ROWS, SEEN_MAX } from '../../nodes/shared/constants';
 import { nowLocal } from '../../nodes/shared/odata/literals';
 import { createPollContext } from '../helpers/fake-context';
+import { edmx } from '../mock/odata-edmx';
+import { MODEL } from '../mock/odata-model';
 import type { MockOData, RequestLog } from '../mock/odata-server';
 import { IDS, startMockOData, TRADE_BASE } from '../mock/odata-server';
 
@@ -23,6 +25,8 @@ interface PollOptions {
 	mode?: 'trigger' | 'manual';
 	timezone?: string;
 	user?: { username: string; password: string };
+	/** Collects the failed executions that a poll reports while it goes on. */
+	gaps?: string[];
 }
 
 async function poll(odata: MockOData, opts: PollOptions = {}) {
@@ -48,6 +52,10 @@ async function poll(odata: MockOData, opts: PollOptions = {}) {
 		mode: opts.mode,
 		timezone: opts.timezone,
 	});
+	context.__emitError = (error) => {
+		if (opts.gaps === undefined) throw error;
+		opts.gaps.push(error.message);
+	};
 	return await new OneCTrigger().poll.call(context);
 }
 
@@ -280,6 +288,51 @@ test(
 		assert.equal(await poll(odata, { staticData: onlyNew }), null);
 	},
 );
+
+test(
+	'when the versions of most documents go back, as after a restored backup, it is said once and they are not emitted',
+	{ timeout: 20_000 },
+	async (t) => {
+		const odata = await startMockOData();
+		t.after(() => odata.close());
+		const old = addBurst(odata, 30, '2026-11-22T08:00:00', 1);
+		const staticData: IDataObject = {};
+		const gaps: string[] = [];
+		const options = { staticData, gaps, parameters: { event: 'newOrChanged' } };
+		await poll(odata, options);
+		// Version 1 for every record, and in 1C the number of the record in its table.
+		for (const ref of old) storedRow(odata, ref).DataVersion = 'AAAAAAAAAAE=';
+		const [added] = addBurst(odata, 1, '2026-11-22T11:00:00', 1);
+		assert.deepEqual(refs(await poll(odata, options)), [added]);
+		assert.equal(gaps.length, 1);
+		assert.match(gaps[0], /^30 of 3\d known records of Document_ЗаказКлиента have a new version/);
+		assert.equal(await poll(odata, options), null);
+		storedRow(odata, old[4]).DataVersion = 'AAAAAAAAAAI=';
+		assert.deepEqual(refs(await poll(odata, options)), [old[4]]);
+		assert.equal(gaps.length, 1);
+		// With New Document alone no change is emitted, so there is nothing to say.
+		for (const ref of old) storedRow(odata, ref).DataVersion = 'AAAAAAAAAAA=';
+		assert.equal(await poll(odata, { ...options, parameters: { event: 'new' } }), null);
+		assert.equal(gaps.length, 1);
+	},
+);
+
+test('drafts that are all posted before the next poll are all changed', async (t) => {
+	const odata = await startMockOData();
+	t.after(() => odata.close());
+	const drafts = addBurst(odata, 30, '2026-11-22T08:00:00', 1);
+	const staticData: IDataObject = {};
+	const options = { staticData, parameters: { event: 'newOrChanged' } };
+	await poll(odata, options);
+	drafts.forEach((ref, i) => {
+		const version = Buffer.from([0, 0, 0, 1, 0, 0, 0, i]).toString('base64');
+		Object.assign(storedRow(odata, ref), { Posted: true, DataVersion: version });
+	});
+	// No failed execution: poll() throws it when no list is given for it.
+	const items = emitted(await poll(odata, options)) ?? [];
+	assert.deepEqual(items.map((json) => json.Ref_Key).sort(), [...drafts].sort());
+	assert.ok(items.every((json) => json._event === 'changed'));
+});
 
 test('a document dated in the future does not move the window', { timeout: 20_000 }, async (t) => {
 	const odata = await startMockOData();
@@ -1305,4 +1358,14 @@ test('a stored window start that is not a 1C date is ignored', { timeout: 20_000
 	assert.deepEqual(refs(await poll(odata, { staticData })), [IDS.orderPosted]);
 	assert.equal(staticData.from, '2026-11-21T12:00:00');
 	assert.equal(staticData.cursor, null);
+});
+
+test('a document type published a minute ago is found without a restart', async (t) => {
+	const odata = await startMockOData();
+	t.after(() => odata.close());
+	const old = edmx(MODEL).replace(new RegExp(SET, 'g'), 'Document_Другой');
+	odata.set({ failNext: { status: 200, body: old } });
+	const staticData = {};
+	await assert.rejects(poll(odata, { staticData }), /is not in the 1C metadata/);
+	assert.equal(await poll(odata, { staticData, now: '2026-11-22T10:01:00Z' }), null);
 });

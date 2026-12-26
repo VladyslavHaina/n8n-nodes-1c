@@ -40,9 +40,9 @@ export const queryProperties: INodeProperties[] = [
 		noDataExpression: true,
 		default: '',
 		placeholder:
-			'e.g. ВЫБРАТЬ Т.Ссылка, Т.Наименование ИЗ Справочник.Номенклатура КАК Т ГДЕ Т.Артикул = &Артикул',
+			'e.g. ВЫБРАТЬ Т.Ссылка КАК Item, Т.Наименование КАК Name ИЗ Справочник.Номенклатура КАК Т ГДЕ Т.Артикул = &Артикул',
 		description:
-			'A query in the 1C query language, Russian or English keywords. Put values in as &Name and give them under Query Parameters, never into the text.',
+			'A query in the 1C query language, Russian or English keywords. Name the columns with КАК (AS). Put values in as &Name and give them under Query Parameters, never into the text.',
 		displayOptions: query('run'),
 	},
 	{

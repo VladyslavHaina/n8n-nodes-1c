@@ -6,10 +6,13 @@ import { NodeApiError, NodeOperationError } from 'n8n-workflow';
 import * as record from '../../nodes/OneC/actions/record';
 import { OneC } from '../../nodes/OneC/OneC.node';
 import { TOOL_MAX_OUTPUT_CHARS } from '../../nodes/shared/constants';
+import { odataRequest } from '../../nodes/shared/odata/client';
 import { MESSAGES, oneCError } from '../../nodes/shared/odata/errors';
 import type { ActionContext } from '../../nodes/shared/types';
 import type { ExecuteContextOptions, FakeExecuteContext } from '../helpers/fake-context';
 import { createExecuteContext } from '../helpers/fake-context';
+import { edmx } from '../mock/odata-edmx';
+import { MODEL } from '../mock/odata-model';
 import type { MockOData } from '../mock/odata-server';
 import { IDS, startMockOData, TRADE_BASE } from '../mock/odata-server';
 
@@ -284,13 +287,124 @@ test('the metadata resource is dispatched to its runner', T, async (t) => {
 	]);
 });
 
-test('the credential is read once per execution', T, async (t) => {
+test(
+	'each item goes to the 1C its credential names, with one $metadata read for each 1C',
+	T,
+	async (t) => {
+		const [first, second] = [await start(t), await start(t)];
+		for (const [mock, name] of [[first, 'A'] as const, [second, 'B'] as const]) {
+			mock.addRow('Catalog_Склады', { Description: `Only in ${name}` });
+		}
+		const at = (mock: MockOData, username: string) => ({
+			baseUrl: `${mock.url}${TRADE_BASE}`,
+			username,
+			password: username === 'n8n' ? 'secret' : 'пароль',
+		});
+		const itemCredentials = [
+			at(first, 'n8n'),
+			at(second, 'Интеграция'),
+			at(first, 'n8n'),
+			{ baseUrl: 'ftp://1c.example.md/trade' },
+			at(second, 'Интеграция'),
+		];
+		const fn = context(first, {
+			items: itemCredentials.map(() => ({ json: {} })),
+			itemCredentials,
+			continueOnFail: true,
+			parameters: { ...GET_MANY, entitySet: 'Catalog_Склады', limit: 50, fields: ['Description'] },
+		});
+		const output = await run(fn);
+		const seen = itemCredentials.map((_, item) =>
+			output
+				.filter((one) => (one.pairedItem as { item: number }).item === item)
+				.map(({ json }) => String(json.Description ?? json.error))
+				.filter((text) => /^Only in|https/.test(text)),
+		);
+		const refused = 'The publication address must use https (http only for localhost)';
+		assert.deepEqual(seen, [['Only in A'], ['Only in B'], ['Only in A'], [refused], ['Only in B']]);
+		for (const mock of [first, second]) {
+			const paths = mock.log.map((entry) => entry.path.split('/').pop());
+			assert.deepEqual(paths, ['$metadata', 'Catalog_Склады', 'Catalog_Склады']);
+		}
+	},
+);
+
+test(
+	'a name that is new in 1C is found: before it is refused, $metadata is read again, once a minute',
+	T,
+	async (t) => {
+		t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+		const mock = await start(t);
+		const reads = () => mock.log.filter((entry) => entry.path.endsWith('/$metadata')).length;
+		const old = edmx(MODEL).replace(/Catalog_Склады/g, 'Catalog_Другие');
+		mock.set({ failNext: { status: 200, body: old } });
+		const parameters = {
+			resource: 'record',
+			operation: 'create',
+			entitySet: 'Catalog_Склады',
+			idempotencyKey: 'new-name',
+			data: { Description: 'Depozit nou' },
+		};
+		const create = async () => await run(context(mock, { parameters, access: 'readWrite' }));
+		const unknown = /Catalog_Склады is not in the 1C metadata/;
+		await assert.rejects(create(), unknown);
+		await assert.rejects(create(), unknown);
+		assert.equal(reads(), 1);
+		t.mock.timers.tick(60_000);
+		assert.equal((await create())[0].json.Description, 'Depozit nou');
+		assert.equal(reads(), 2);
+		assert.equal(mock.log.filter((entry) => entry.method === 'POST').length, 1);
+	},
+);
+
+test(
+	'a field that is new in 1C can be written, once the description is a minute old',
+	T,
+	async (t) => {
+		t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+		const mock = await start(t);
+		const reads = () => mock.log.filter((entry) => entry.path.endsWith('/$metadata')).length;
+		const old = edmx(MODEL).replace(/<Property Name="Комментарий"[^>]*\/>/g, '');
+		mock.set({ failNext: { status: 200, body: old } });
+		const write = async (data: IDataObject) =>
+			await run(
+				context(mock, {
+					parameters: {
+						resource: 'record',
+						operation: 'update',
+						entitySet: 'Document_ЗаказКлиента',
+						key: IDS.orderDraft,
+						data,
+					},
+					access: 'readWrite',
+				}),
+			);
+		const refused = /cannot be written to Document_ЗаказКлиента: Комментарий\./;
+		await assert.rejects(write({ Комментарий: 'nou' }), refused);
+		assert.equal(reads(), 1);
+		t.mock.timers.tick(60_000);
+		// A field that the description has and nobody can write is no reason to read it again.
+		await assert.rejects(write({ Posted: true }), /use the Post operation/);
+		assert.equal(reads(), 1);
+		assert.equal((await write({ Комментарий: 'nou' }))[0].json.Комментарий, 'nou');
+		assert.equal(reads(), 2);
+	},
+);
+
+test('an action that has sent a write does not run again for a fresh name', T, async (t) => {
+	t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
 	const mock = await start(t);
-	const fn = context(mock, {
-		items: [{ json: {} }, { json: {} }, { json: {} }],
-		parameters: LIST_SETS,
+	const ran = t.mock.method(record, 'runRecord', async ({ client, model }: ActionContext) => {
+		await model();
+		t.mock.timers.tick(60_000);
+		await odataRequest(client, {
+			method: 'POST',
+			path: 'Catalog_%D0%A1%D0%BA%D0%BB%D0%B0%D0%B4%D1%8B',
+			body: { Description: 'x' },
+			kind: 'data',
+		});
+		throw oneCError('NAME_NOT_FOUND');
 	});
-	const getCredentials = t.mock.method(fn, 'getCredentials');
-	assert.ok((await run(fn)).length > 0);
-	assert.equal(getCredentials.mock.callCount(), 1);
+	await assert.rejects(run(context(mock, { access: 'readWrite', parameters: CREATE })));
+	assert.equal(ran.mock.callCount(), 1);
 });

@@ -72,6 +72,8 @@ export interface ExecuteContextOptions extends CommonContextOptions {
 	nodeType?: 'oneC' | 'oneCTool';
 	/** Per-item values, shallow-merged over parameters for that item index. */
 	itemParameters?: IDataObject[];
+	/** What expressions in the credential give for that item index, shallow-merged over each credential. */
+	itemCredentials?: ICredentialDataDecryptedObject[];
 	/** Default one empty item. */
 	items?: INodeExecutionData[];
 	continueOnFail?: boolean;
@@ -304,7 +306,10 @@ async function send(options: IHttpRequestOptions, requests: RecordedRequest[]): 
 				}
 				chunks.push(chunk);
 			});
-			res.on('error', (error: NodeJS.ErrnoException) => fail(networkError(error, config)));
+			// axios has words of its own for a connection that breaks inside the answer.
+			res.on('error', () =>
+				fail(new AxiosError('stream has been aborted', 'ERR_BAD_RESPONSE', config)),
+			);
 			res.on('end', () => {
 				if (settled) return;
 				const status = res.statusCode ?? 0;
@@ -350,9 +355,8 @@ function statusOf(error: unknown): number | undefined {
 
 // Mirrors n8n-core's httpRequestWithAuthentication for a credential with a function authenticate.
 async function requestWithAuthentication(
-	self: object,
+	self: Pick<IExecuteFunctions, 'getCredentials'>,
 	node: INode,
-	getCredentials: (name: string) => Promise<ICredentialDataDecryptedObject>,
 	requests: RecordedRequest[],
 	credentialName: string,
 	requestOptions: IHttpRequestOptions,
@@ -367,7 +371,7 @@ async function requestWithAuthentication(
 	let credentials: ICredentialDataDecryptedObject | undefined;
 	let failure: unknown;
 	try {
-		credentials = await getCredentials(credentialName);
+		credentials = await self.getCredentials<ICredentialDataDecryptedObject>(credentialName);
 		if (authenticate) options = await authenticate(credentials, options);
 		return await send(options, requests);
 	} catch (error) {
@@ -385,7 +389,11 @@ async function requestWithAuthentication(
 	throw new NodeApiError(node, failure as JsonObject);
 }
 
-function createBase(opts: CommonContextOptions, type: FakeNodeType) {
+function createBase(
+	opts: CommonContextOptions,
+	type: FakeNodeType,
+	itemCredentials?: ICredentialDataDecryptedObject[],
+) {
 	const parameters = opts.parameters ?? {};
 	const rawParameters = opts.rawParameters ?? parameters;
 	const node: INode = {
@@ -402,7 +410,11 @@ function createBase(opts: CommonContextOptions, type: FakeNodeType) {
 	const log = (level: LoggedCall['level']) => (message: string, meta?: object) => {
 		logs.push({ level, message, meta });
 	};
-	const getCredentials = async (name: string): Promise<ICredentialDataDecryptedObject> => {
+	// Without an item index n8n resolves the credential's expressions for the first item.
+	const getCredentials = async (
+		name: string,
+		itemIndex = 0,
+	): Promise<ICredentialDataDecryptedObject> => {
 		const data = credentials[name];
 		if (data === undefined) {
 			throw new NodeOperationError(
@@ -410,7 +422,7 @@ function createBase(opts: CommonContextOptions, type: FakeNodeType) {
 				`Node "${node.name}" does not have any credentials set for "${name}"`,
 			);
 		}
-		return deepCopy(data);
+		return deepCopy({ ...data, ...itemCredentials?.[itemIndex] });
 	};
 	return {
 		parameters,
@@ -426,24 +438,17 @@ function createBase(opts: CommonContextOptions, type: FakeNodeType) {
 		},
 		// A method, not an arrow: n8n's helper reads the cancel signal from its `this`.
 		async httpRequestWithAuthentication(
-			this: object,
+			this: Pick<IExecuteFunctions, 'getCredentials'>,
 			credentialName: string,
 			options: IHttpRequestOptions,
 		): Promise<unknown> {
-			return await requestWithAuthentication(
-				this,
-				node,
-				getCredentials,
-				requests,
-				credentialName,
-				options,
-			);
+			return await requestWithAuthentication(this, node, requests, credentialName, options);
 		},
 	};
 }
 
 export function createExecuteContext(opts: ExecuteContextOptions = {}): FakeExecuteContext {
-	const base = createBase(opts, opts.nodeType ?? 'oneC');
+	const base = createBase(opts, opts.nodeType ?? 'oneC', opts.itemCredentials);
 	const items: INodeExecutionData[] = opts.items ?? [{ json: {} }];
 	const signal = opts.abortSignal ?? new AbortController().signal;
 	const context = {

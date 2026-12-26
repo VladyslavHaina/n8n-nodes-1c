@@ -6,14 +6,14 @@ import type {
 } from 'n8n-workflow';
 import { NodeConnectionTypes } from 'n8n-workflow';
 import { oneCError, toNodeError, toToolResult } from '../shared/odata/errors';
-import { getModel } from '../shared/odata/metadata';
+import { getModel, withFreshNames } from '../shared/odata/metadata';
 import {
 	assertNoAiStructure,
 	assertToolAllowed,
 	capToolOutput,
 	isToolMode,
 } from '../shared/toolMode';
-import type { ActionContext, ActionRunner, ClientContext, OneCCredentials } from '../shared/types';
+import type { ActionContext, ActionRunner, ClientContext } from '../shared/types';
 import { runFile, runPrintForm } from './actions/file';
 import { runHttpService } from './actions/httpService';
 import { runMetadata } from './actions/metadata';
@@ -174,14 +174,20 @@ export class OneC implements INodeType {
 		const items = this.getInputData();
 		const toolMode = isToolMode(this);
 		const output: INodeExecutionData[] = [];
-		// Read once per execution, on the first item, so its failure is handled like any item error.
-		let credentials: Promise<OneCCredentials> | undefined;
+		// One per credential, as the actions keep what they found in 1C under it.
+		const contexts = new Map<string, IExecuteFunctions>();
 		for (let i = 0; i < items.length; i++) {
 			try {
 				const resource = this.getNodeParameter('resource', i) as string;
 				const operation = this.getNodeParameter('operation', i) as string;
-				credentials ??= readCredentials(this);
-				const creds = await credentials;
+				// Expressions in the credential may name another 1C for each item. n8n's request helper reads the
+				// credential again to sign in, and on its own it would take that of the first item.
+				const own = Object.create(this, {
+					getCredentials: { value: async (name: string) => await this.getCredentials(name, i) },
+				}) as IExecuteFunctions;
+				const creds = await readCredentials(own);
+				const fn = contexts.get(creds.cacheKey) ?? own;
+				contexts.set(creds.cacheKey, fn);
 				if (toolMode) {
 					assertToolAllowed(resource, operation);
 					assertNoAiStructure(this.getNode(), resource, operation);
@@ -189,9 +195,9 @@ export class OneC implements INodeType {
 				if (WRITES.has(`${resource}.${operation}`) && creds.access !== 'readWrite') {
 					throw oneCError('READ_ONLY');
 				}
-				const client: ClientContext = { fn: this, creds, toolMode };
+				const client: ClientContext = { fn, creds, toolMode };
 				const ctx: ActionContext = {
-					fn: this,
+					fn,
 					itemIndex: i,
 					creds,
 					toolMode,
@@ -199,7 +205,8 @@ export class OneC implements INodeType {
 					timeZone: creds.timeZone || this.getTimezone(),
 					model: async () => await getModel(client),
 				};
-				let result = await runnerFor(resource)(ctx, operation);
+				const run = runnerFor(resource);
+				let result = await withFreshNames(client, async () => await run(ctx, operation));
 				if (toolMode) {
 					if (result.length === 0)
 						result = [{ json: { ...NOTHING_FOUND }, pairedItem: { item: i } }];

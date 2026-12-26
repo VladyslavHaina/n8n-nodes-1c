@@ -1,4 +1,4 @@
-import { MAX_LITERAL_LENGTH } from '../constants';
+import { MAX_LIMIT, MAX_LITERAL_LENGTH, MAX_OR_VALUES } from '../constants';
 import type { ActionContext, FilterRow, ODataModel } from '../types';
 import { uuidFromKey } from '../uuid';
 import { invalid, isRow } from './errors';
@@ -32,18 +32,30 @@ export async function linkKey(
 			`${label}: give the key (Ref_Key) of the record, a GUID. 1C does not say where it links to.`,
 		);
 	}
-	const cache = found.get(ctx.fn) ?? new Map<string, string>();
-	found.set(ctx.fn, cache);
-	const id = `${ctx.creds.cacheKey}\n${set}\n${link === 'Parent'}\n${JSON.stringify(value)}`;
-	const known = cache.get(id);
+	const folder = link === 'Parent';
+	const known = cacheOf(ctx).get(cacheId(ctx, set, folder, value));
 	if (known !== undefined) return known;
-	const key = await findKey(ctx, model, set, link === 'Parent', value, label);
-	// A record that only this item creates is not there for the next item if 1C refuses this one.
-	if (!expected.get(ctx.fn)?.has(key)) cache.set(id, key);
+	const key = await findKey(ctx, model, set, folder, value, label);
+	remember(ctx, set, folder, value, key);
 	return key;
 }
 
+function cacheOf(ctx: ActionContext): Map<string, string> {
+	const cache = found.get(ctx.fn) ?? new Map<string, string>();
+	found.set(ctx.fn, cache);
+	return cache;
+}
+
+function cacheId(ctx: ActionContext, set: string, folder: boolean, value: unknown): string {
+	return `${ctx.creds.cacheKey}\n${set}\n${folder}\n${JSON.stringify(value)}`;
+}
+
 const expected = new WeakMap<object, Set<string>>();
+
+function remember(ctx: ActionContext, set: string, folder: boolean, value: unknown, key: string) {
+	// A record that only this item creates is not there for the next item if 1C refuses this one.
+	if (!expected.get(ctx.fn)?.has(key)) cacheOf(ctx).set(cacheId(ctx, set, folder, value), key);
+}
 
 /** Tells which records the current item creates in the same transaction as the links to them. */
 export function expectRecords(ctx: ActionContext, keys: string[]): void {
@@ -93,27 +105,135 @@ async function findKey(
 	const conditions = isRow(value)
 		? byFields(ctx, fields, value, label)
 		: byText(fields, value, label);
-	if (fields.has('DeletionMark')) conditions.push('DeletionMark eq false');
-	// A folder can only be a parent, and only a folder can be one.
-	if (fields.has('IsFolder')) conditions.push(`IsFolder eq ${folder}`);
-	const rows = await fetchRows(
-		ctx.client,
-		entityPath(set),
-		[
-			['$select', 'Ref_Key'],
-			['$filter', conditions.map((condition) => `(${condition})`).join(' and ')],
-			['$orderby', 'Ref_Key asc'],
-		],
-		2,
-	);
+	const query = lookup(fields, folder, conditions);
+	const rows = await fetchRows(ctx.client, entityPath(set), query, 2);
 	if (rows.length !== 1 || typeof rows[0].Ref_Key !== 'string') {
 		throw invalid(
 			rows.length === 0
-				? `${label}: 1C has no record in ${set} for ${shown}. Create it first, or give its key.`
+				? `${label}: 1C has no record in ${set} for ${shown}${isRow(value) ? '' : ' by name or code'}. Create it first, or give its key.`
 				: `${label}: more than one record in ${set} matches ${shown}. Give its key, or fields that only one has.`,
 		);
 	}
 	return rows[0].Ref_Key.toLowerCase();
+}
+
+/** The query for records that meet the conditions and can be linked to. */
+function lookup(
+	fields: Map<string, string>,
+	folder: boolean,
+	conditions: string[],
+	more: string[] = [],
+): Array<[string, string]> {
+	const all = [...conditions];
+	if (fields.has('DeletionMark')) all.push('DeletionMark eq false');
+	// A folder can only be a parent, and only a folder can be one.
+	if (fields.has('IsFolder')) all.push(`IsFolder eq ${folder}`);
+	return [
+		['$select', ['Ref_Key', ...more].join(',')],
+		['$filter', all.map((condition) => `(${condition})`).join(' and ')],
+		['$orderby', 'Ref_Key asc'],
+	];
+}
+
+interface Wanted {
+	set: string;
+	folder: boolean;
+	names: string[];
+	/** Each value once, as it was given and as the text to find. */
+	values: Map<string, { value: unknown; text: string }>;
+}
+
+/**
+ * Finds the links of many records with one request for about ten of them, so that linkKey knows them already. What is
+ * not found exactly once stays with linkKey, which says what is wrong. `set` is the object that `data` is for.
+ */
+export async function findLinks(
+	ctx: ActionContext,
+	model: ODataModel,
+	records: Array<{ set: string; data: Record<string, unknown> }>,
+): Promise<void> {
+	const groups = new Map<string, Wanted>();
+	for (const { set, data } of records) collect(ctx, model, set, data, groups);
+	for (const { set, folder, names, values } of groups.values()) {
+		const fields = new Map(entityTypeOf(model, set).properties.map((p) => [p.name, p.type]));
+		const all = [...values.values()];
+		const size = Math.floor(MAX_OR_VALUES / names.length);
+		// linkKey asks for a single one just as well.
+		for (let at = 0; at < all.length && all.length > 1; at += size) {
+			const some = all.slice(at, at + size);
+			const rows = await findTexts(ctx, set, fields, folder, names, some).catch(() => []);
+			const matches = some.map(({ text }) =>
+				rows.filter((row) => names.some((name) => sameText(row[name], text))),
+			);
+			// 1C can find a text equal that is not equal here, such as е and ё. Then linkKey asks for each.
+			const clear = rows.every((row) => matches.some((match) => match.includes(row)));
+			if (!clear || rows.length === MAX_LIMIT) continue;
+			some.forEach(({ value }, i) => {
+				const [row, ...others] = matches[i];
+				if (typeof row?.Ref_Key === 'string' && others.length === 0) {
+					remember(ctx, set, folder, value, row.Ref_Key.toLowerCase());
+				}
+			});
+		}
+	}
+}
+
+function sameText(stored: unknown, text: string): boolean {
+	return typeof stored === 'string' && stored.trim().toLowerCase() === text.toLowerCase();
+}
+
+async function findTexts(
+	ctx: ActionContext,
+	set: string,
+	fields: Map<string, string>,
+	folder: boolean,
+	names: string[],
+	wanted: Array<{ text: string }>,
+): Promise<Array<Record<string, unknown>>> {
+	const condition = wanted
+		.flatMap(({ text }) => {
+			const literal = stringLiteral(text, MAX_LITERAL_LENGTH);
+			return names.map((name) => `${name} eq ${literal}`);
+		})
+		.join(' or ');
+	const query = lookup(fields, folder, [condition], names);
+	return await fetchRows(ctx.client, entityPath(set), query, MAX_LIMIT);
+}
+
+/** The links in `data` given as a text, or as an object with one text field, by the object and fields to look in. */
+function collect(
+	ctx: ActionContext,
+	model: ODataModel,
+	owner: string,
+	data: Record<string, unknown>,
+	groups: Map<string, Wanted>,
+): void {
+	for (const [name, value] of Object.entries(data)) {
+		if (Array.isArray(value)) {
+			for (const row of value.filter(isRow)) collect(ctx, model, `${owner}_${name}`, row, groups);
+			continue;
+		}
+		const link = name.replace(/_Key$/, '');
+		const set = navigationTargetSet(model, owner, link);
+		if (set === undefined) continue;
+		const fields = new Map(entityTypeOf(model, set).properties.map((p) => [p.name, p.type]));
+		const [names, text] = isRow(value)
+			? [Object.keys(value), Object.values(value)[0]]
+			: [textFields(fields), typeof value === 'number' ? String(value) : value];
+		if (names.length === 0 || names.some((field) => fields.get(field) !== 'Edm.String')) continue;
+		if (isRow(value) && names.length > 1) continue;
+		if (typeof text !== 'string' || text === '' || text !== text.trim() || isGuid(text)) continue;
+		const folder = link === 'Parent';
+		if (cacheOf(ctx).has(cacheId(ctx, set, folder, value))) continue;
+		const id = `${set}\n${folder}\n${names.join()}`;
+		const group = groups.get(id) ?? { set, folder, names, values: new Map() };
+		groups.set(id, group);
+		group.values.set(JSON.stringify(value), { value, text });
+	}
+}
+
+function textFields(fields: Map<string, string>): string[] {
+	return ['Code', 'Number', 'Description'].filter((name) => fields.get(name) === 'Edm.String');
 }
 
 function byText(fields: Map<string, string>, value: unknown, label: string): string[] {
@@ -123,9 +243,7 @@ function byText(fields: Map<string, string>, value: unknown, label: string): str
 		);
 	}
 	const literal = stringLiteral(String(value).trim(), MAX_LITERAL_LENGTH);
-	const names = ['Code', 'Number', 'Description'].filter(
-		(name) => fields.get(name) === 'Edm.String',
-	);
+	const names = textFields(fields);
 	if (names.length === 0) throw invalid(`${label}: give the key (Ref_Key) of the record, a GUID.`);
 	return [names.map((name) => `${name} eq ${literal}`).join(' or ')];
 }

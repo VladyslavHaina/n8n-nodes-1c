@@ -10,9 +10,15 @@ export const RETRY_MAX_ATTEMPTS = 3;
 export const TOOL_RETRY_MAX_ATTEMPTS = 2;
 export const RETRY_DELAYS_MS: readonly number[] = [1000, 3000];
 export const BUSY_FIRST_DELAY_MS = 100;
+// The pauses before a write that met the lock of another user is sent again.
+export const LOCKED_DELAYS_MS: readonly number[] = [300, 1000, 2000];
 export const RETRY_AFTER_MAX_MS = 10000;
 export const MAX_PARALLEL_PER_CREDENTIAL = 2;
 export const PAGE_SIZE = 500;
+export const MAX_PAGE_SIZE = 5000;
+export const PAGE_BYTES = 16 * 1024 * 1024;
+export const PAGE_MS = 15000;
+export const MAX_LIST_BYTES = 200 * 1024 * 1024;
 export const MAX_LIMIT = 1000;
 export const MAX_TOTAL_ROWS = 100000;
 export const TOOL_DEFAULT_LIMIT = 10;

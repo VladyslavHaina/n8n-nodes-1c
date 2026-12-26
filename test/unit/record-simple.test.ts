@@ -7,6 +7,7 @@ import { runRecord } from '../../nodes/OneC/actions/record';
 import { OneC } from '../../nodes/OneC/OneC.node';
 import { PAGE_SIZE } from '../../nodes/shared/constants';
 import { MESSAGES, OneCError } from '../../nodes/shared/odata/errors';
+import type { ActionContext, EdmProperty } from '../../nodes/shared/types';
 import { uuidFromKey } from '../../nodes/shared/uuid';
 import { createActionContext } from '../helpers/action-context';
 import type { ExecuteContextOptions, FakeExecuteContext } from '../helpers/fake-context';
@@ -20,7 +21,8 @@ const CLIENTS = 'Catalog_Контрагенты';
 const ORDERS = 'Document_ЗаказКлиента';
 const STOCK = 'AccumulationRegister_ТоварыНаСкладах_RecordType';
 const DATE = '2026-11-24T10:15:00';
-const NOT_POSTED = /The document is saved in 1C but not posted\.$/;
+const NOT_POSTED = /The document is saved in 1C but not posted\./;
+const UNKNOWN = 'It is not known whether 1C did this. Running it again is safe.';
 const UNPOSTED = /is now unposted/;
 
 async function start(t: TestContext, options: MockODataOptions = {}): Promise<MockOData> {
@@ -87,9 +89,12 @@ function fails(code: string, message?: RegExp) {
 	};
 }
 
-/** Requests other than $metadata. */
+// This 1C has no extension, and answers the question for it with 404.
+const NOT_DATA = /\$metadata|\/hs\//;
+
+/** Requests to OData other than $metadata. */
 function dataLog(mock: MockOData): RequestLog[] {
-	return mock.log.filter((entry) => !entry.path.endsWith('$metadata'));
+	return mock.log.filter((entry) => !NOT_DATA.test(entry.path));
 }
 
 function writes(mock: MockOData): RequestLog[] {
@@ -121,7 +126,7 @@ function stored(mock: MockOData, set: string, key: unknown): IDataObject {
 
 type Answer = { status: number; body?: unknown } | Error;
 
-/** Lets `answer` reply in place of 1C to the request number n (from 1), without $metadata. */
+/** Lets `answer` reply in place of 1C to the request number n (from 1) of dataLog. */
 function intercept(
 	fn: FakeExecuteContext,
 	answer: (n: number, method: string, url: string) => Answer | undefined,
@@ -130,7 +135,7 @@ function intercept(
 	let n = 0;
 	fn.helpers.httpRequestWithAuthentication = (async (...args: Parameters<typeof send>) => {
 		const url = decodeURIComponent(String(args[1].url));
-		const reply = url.includes('$metadata') ? undefined : answer(++n, args[1].method ?? 'GET', url);
+		const reply = NOT_DATA.test(url) ? undefined : answer(++n, args[1].method ?? 'GET', url);
 		if (reply instanceof Error) throw reply;
 		if (reply === undefined) return (await send.apply(fn, args)) as unknown;
 		const text = typeof reply.body === 'string' ? reply.body : JSON.stringify(reply.body ?? '');
@@ -188,21 +193,92 @@ test('a wrong table or field on the form is refused and nothing is written', T, 
 			idempotencyKey: 'web-2',
 			columns: columns as IDataObject,
 		});
-	const cases: Array<[unknown, RegExp]> = [
+	const cases: Array<[unknown, RegExp, string?]> = [
 		[form({ Товары: '[{"Количество": 1' }), /^Data field Товары is a tabular section: give it as/],
 		[form({ Товары: '{"Количество": 1}' }), /give it as a list of row objects/],
 		[form({ Товары: ['Tricou'] }), /give it as a list of row objects/],
 		[form({ Товары: [{ Количество: 'două' }] }), /^Data field Товары\.Количество: Numbers must/],
-		[form({ Товары: [{ Cantitate: 1 }] }), /Товары\.Cantitate\. Use field names/],
-		[form({ Цвет: 'roșu' }), /cannot be written to Document_ЗаказКлиента: Цвет\./],
+		[form({ Товары: [{ Cantitate: 1 }] }), /Товары\.Cantitate\. Use field names/, 'NAME_NOT_FOUND'],
+		[
+			form({ Цвет: 'roșu' }),
+			/cannot be written to Document_ЗаказКлиента: Цвет\./,
+			'NAME_NOT_FOUND',
+		],
 		[form({ Posted: true }), /: Posted\. .*To post a document use the Post operation/],
 		[form({ СуммаДокумента: '12,5' }), /^Data field СуммаДокумента: Numbers must be written/],
 		['Description', /^Fields must be filled in the form\.$/],
 	];
-	for (const [columns, message] of cases) {
-		await assert.rejects(create(columns), fails('INVALID_INPUT', message));
+	for (const [columns, message, code = 'INVALID_INPUT'] of cases) {
+		await assert.rejects(create(columns), fails(code, message));
 	}
 	assert.equal(writes(mock).length, 0);
+});
+
+test('the error for a wrong name lists the right ones, at most 30', T, async (t) => {
+	const mock = await start(t);
+	const create = (data: IDataObject) => {
+		return run(mock, 'create', { entitySet: ORDERS, idempotencyKey: 'names', ...json(data) });
+	};
+	const columns = 'Товары takes Номенклатура_Key, Количество, Цена, Сумма.';
+	await assert.rejects(create({ Date: DATE, Товары: [{ Товар: 'Tricou' }] }), (err: unknown) => {
+		const { message } = err as OneCError;
+		assert.ok(message.includes(`${ORDERS}: Товары.Товар. `), message);
+		assert.ok(message.includes(columns), message);
+		assert.doesNotMatch(message, /ЗаказКлиента takes/);
+		return true;
+	});
+	await assert.rejects(
+		create({ Сума: 1 }),
+		fails('NAME_NOT_FOUND', /ЗаказКлиента takes Number, Date, .*СуммаДокумента, .*Товары\. /),
+	);
+	const { ctx } = context(mock, {
+		parameters: { entitySet: CLIENTS, idempotencyKey: 'n', ...json({ X: 1 }) },
+	});
+	const properties = Array.from({ length: 35 }, (_, i) => field(`Поле${i + 1}`, 'Edm.String'));
+	await withType(ctx, CLIENTS, properties);
+	await assert.rejects(
+		runRecord(ctx, 'create'),
+		fails(
+			'NAME_NOT_FOUND',
+			/takes Поле1, .*Поле30 and 5 more, which Metadata > Describe Object lists\./,
+		),
+	);
+});
+
+const field = (name: string, type: string) => ({ name, type, nullable: false });
+
+/** Gives the 1C base one more object, or another set of fields. */
+async function withType(ctx: ActionContext, set: string, properties: EdmProperty[]) {
+	const model = await ctx.model();
+	const type = { name: set, keys: ['Ref_Key'], properties, navigation: [] };
+	const changed = {
+		...model,
+		entitySets: new Map([...model.entitySets, [set, set]]),
+		entityTypes: new Map([...model.entityTypes, [set, type]]),
+	};
+	ctx.model = async () => changed;
+}
+
+test('the state of a process or a task cannot be written, a field so named can', T, async (t) => {
+	const mock = await start(t);
+	const key = IDS.alfaTrade;
+	for (const [entitySet, name, refused] of [
+		['BusinessProcess_Задание', 'Started', true],
+		['BusinessProcess_Задание', 'Completed', true],
+		['Task_ЗадачаИсполнителя', 'Executed', true],
+		[CLIENTS, 'Completed', false],
+	] as Array<[string, string, boolean]>) {
+		const parameters = { entitySet, key, ...json({ [name]: true }) };
+		const { ctx } = context(mock, { parameters });
+		await withType(ctx, entitySet, [field('Ref_Key', 'Edm.Guid'), field(name, 'Edm.Boolean')]);
+		const written = writes(mock).length;
+		const result = runRecord(ctx, 'update');
+		if (refused) {
+			const message = /Started, Completed and Executed change when a user starts the process/;
+			await assert.rejects(result, fails('INVALID_INPUT', message));
+		} else await result;
+		assert.equal(writes(mock).length, written + (refused ? 0 : 1), name);
+	}
 });
 
 test('rows read by this node can be put into the table of a form', T, async (t) => {
@@ -280,12 +356,12 @@ test(
 		const row = { Номенклатура_Key: IDS.samsung, Количество: 1 };
 		await assert.rejects(
 			update({ Комментарий: 'x', Товары: [row, { ...row, Колличество: 5 }] }),
-			fails('INVALID_INPUT', /cannot be written to Document_ЗаказКлиента: Товары\.Колличество\./),
+			fails('NAME_NOT_FOUND', /cannot be written to Document_ЗаказКлиента: Товары\.Колличество\./),
 		);
 		// A name that belongs to no link of the row is a mistake too, not a name this node added.
 		await assert.rejects(
 			update({ Товары: [{ ...row, Размер_Name: 'M' }] }),
-			fails('INVALID_INPUT', /Товары\.Размер_Name\./),
+			fails('NAME_NOT_FOUND', /Товары\.Размер_Name\./),
 		);
 		assert.equal(writes(mock).length, 0);
 		const extra = { Posted: true, DeletionMark: true, DataVersion: 'x', phone: '022', tags: ['a'] };
@@ -347,7 +423,7 @@ test('broken or wrong JSON is refused before any request for data', T, async (t)
 	}
 	await assert.rejects(
 		update({ Ref_Key: IDS.samsung, Контрагент_Name: 'x', IsFolder: true }),
-		fails('INVALID_INPUT', /: Ref_Key, Контрагент_Name, IsFolder\. Use field names/),
+		fails('NAME_NOT_FOUND', /: Ref_Key, Контрагент_Name, IsFolder\. Use field names/),
 	);
 	await assert.rejects(
 		update({ Комментарий: { text: 'x' } }),
@@ -692,6 +768,73 @@ test('a posting that lost its answer is not reported as "not posted"', T, async 
 	assert.doesNotMatch(message, NOT_POSTED);
 });
 
+const broken = (message: string, code: string) => {
+	return new AxiosError(message, code, { method: 'POST', url: '', headers: {} });
+};
+
+test('a write whose answer is lost says so, and that a second run is safe', T, async (t) => {
+	const change = { entitySet: CLIENTS, key: IDS.alfaTrade, ...json({ Description: 'Alfa' }) };
+	const draft = { entitySet: ORDERS, key: IDS.orderDraft };
+	const cases: Array<[string, IDataObject]> = [
+		['update', change],
+		['setDeletionMark', { ...change, mark: true }],
+		['post', draft],
+		['unpost', { entitySet: ORDERS, key: IDS.orderPosted }],
+	];
+	const answers: Array<[Answer, string]> = [
+		[broken('socket hang up', 'ECONNRESET'), 'The connection to 1C broke.'],
+		[broken('timeout of 60000ms exceeded', 'ECONNABORTED'), MESSAGES.TIMEOUT],
+		[{ status: 504, body: '<html>Gateway</html>' }, MESSAGES.UNAVAILABLE],
+	];
+	const mock = await start(t);
+	for (const [operation, parameters] of cases) {
+		for (const [answer, reason] of answers) {
+			const { ctx, fn } = context(mock, { parameters });
+			intercept(fn, (_n, method) => (method === 'GET' ? undefined : answer));
+			await assert.rejects(runRecord(ctx, operation), (err: unknown) => {
+				assert.ok(err instanceof OneCError);
+				assert.equal(err.message, `${reason} ${UNKNOWN}`, operation);
+				return true;
+			});
+		}
+	}
+	// Before the write nothing can have changed, so the error is the usual one.
+	const { ctx, fn } = context(mock, { parameters: change });
+	intercept(fn, () => broken('no route', 'EHOSTUNREACH'));
+	await assert.rejects(runRecord(ctx, 'update'), (err: unknown) => {
+		assert.equal((err as OneCError).message, MESSAGES.UNREACHABLE);
+		return true;
+	});
+});
+
+test('Create finds its record after a proxy gave up, or says that it is unknown', T, async (t) => {
+	const mock = await start(t);
+	for (const saved of [true, false]) {
+		const parameters = {
+			entitySet: CLIENTS,
+			idempotencyKey: `gateway-${saved}`,
+			...json({ Description: 'Gateway SRL' }),
+		};
+		const { ctx, fn } = context(mock, { parameters });
+		const send = fn.helpers.httpRequestWithAuthentication;
+		fn.helpers.httpRequestWithAuthentication = (async (...args: Parameters<typeof send>) => {
+			if (args[1].method !== 'POST') return (await send.apply(fn, args)) as unknown;
+			if (saved) await send.apply(fn, args);
+			return { statusCode: 504, headers: {}, body: Buffer.from('Gateway Timeout') };
+		}) as typeof send;
+		if (saved) {
+			const [{ json: client }] = await runRecord(ctx, 'create');
+			assert.deepEqual([client.Description, client._replayed], ['Gateway SRL', true]);
+		} else {
+			const { UNAVAILABLE } = MESSAGES;
+			await assert.rejects(runRecord(ctx, 'create'), (err: unknown) => {
+				assert.equal((err as OneCError).message, `${UNAVAILABLE} ${UNKNOWN}`);
+				return true;
+			});
+		}
+	}
+});
+
 // ---- Update with Post Again ----
 
 const POSTED = { entitySet: ORDERS, key: IDS.orderPosted };
@@ -841,7 +984,7 @@ test(
 			});
 			assert.deepEqual(result, {
 				code: 'UNREACHABLE',
-				message: MESSAGES.UNREACHABLE,
+				message: `The connection to 1C broke. ${UNKNOWN}`,
 				state: [true, comment],
 			});
 		}
@@ -855,15 +998,150 @@ test(
 		const mock = await start(t);
 		// Step 3 is Unpost: the node hears nothing, and 1C still shows the document as posted.
 		const result = await repost(mock, (n) => (n === 3 ? { status: 503, body: '' } : undefined));
-		assert.match(result.message, /may now be unposted/);
+		assert.equal(
+			result.message,
+			`${MESSAGES.UNAVAILABLE} It is not known whether 1C did this. The document may now be unposted in 1C. Check it. Post it yourself before you run this again.`,
+		);
 	},
 );
+
+/** Runs the update while a colleague posts the document just before the change reaches 1C. */
+async function postedMeanwhile(mock: MockOData, key: string, options: IDataObject) {
+	const parameters = { entitySet: ORDERS, key, ...json({ Комментарий: 'nou' }), options };
+	const { ctx, fn } = context(mock, { parameters });
+	intercept(fn, (_n, method) => {
+		if (method === 'PATCH') stored(mock, ORDERS, key).Posted = true;
+		return undefined;
+	});
+	return (await runRecord(ctx, 'update'))[0].json;
+}
+
+test(
+	'Post Again posts once more when a colleague posted the document before the change',
+	T,
+	async (t) => {
+		for (const key of [IDS.orderPosted, IDS.orderDraft]) {
+			const mock = await start(t);
+			const order = await postedMeanwhile(mock, key, { repost: true });
+			assert.deepEqual([order.Posted, order._warnings], [true, undefined]);
+			assert.deepEqual(
+				steps(mock).filter((step) => step.startsWith('P')),
+				[
+					...(key === IDS.orderPosted ? ['POST Unpost'] : []),
+					`PATCH ${ORDERS}`,
+					'POST Unpost',
+					'POST Post',
+				],
+			);
+		}
+	},
+);
+
+test('an Update that another save overtakes is sent again, but not for ever', T, async (t) => {
+	for (const [times, patches] of [
+		[2, 3],
+		[9, 4],
+	]) {
+		const mock = await start(t, { ifMatch: 'enforce' });
+		const parameters = { entitySet: ITEMS, key: IDS.xiaomi, ...json({ Артикул: 'nou' }) };
+		const { ctx, fn } = context(mock, { parameters });
+		let sent = 0;
+		intercept(fn, (_n, method) => {
+			if (method === 'PATCH' && ++sent <= times) {
+				stored(mock, ITEMS, IDS.xiaomi).DataVersion = `AAAAAAAAA${sent}8=`;
+			}
+			return undefined;
+		});
+		const update = runRecord(ctx, 'update');
+		if (times < 4) await update;
+		else await assert.rejects(update, fails('CONFLICT'));
+		assert.equal(sent, patches);
+		assert.equal(stored(mock, ITEMS, IDS.xiaomi).Артикул === 'nou', times < 4);
+	}
+});
+
+test('after a lock an Update looks at the record again before it changes it', T, async (t) => {
+	const LOCK = { status: 500, body: said('-1', 'Конфликт блокировок при выполнении транзакции:') };
+	const overtaken = async (
+		step: RegExp,
+		key: string,
+		theirs: IDataObject,
+		options: IDataObject,
+	) => {
+		const mock = await start(t);
+		const row = stored(mock, ORDERS, key);
+		const expectedDataVersion = options.expectedDataVersion === true ? row.DataVersion : '';
+		const parameters = { entitySet: ORDERS, key, ...json({ Комментарий: 'n8n' }) };
+		const { ctx, fn } = context(mock, {
+			parameters: { ...parameters, options: { ...options, expectedDataVersion } },
+		});
+		let met = 0;
+		intercept(fn, (_n, method, url) => {
+			if (!step.test(`${method} ${url}`) || ++met > 1) return undefined;
+			// The save of a colleague, which our request waited for.
+			Object.assign(row, { DataVersion: 'AAAAAAAAACA=', ...theirs });
+			return LOCK;
+		});
+		const error = await runRecord(ctx, 'update').then(
+			() => undefined,
+			(e: unknown) => e as OneCError,
+		);
+		return [error?.message, met, stored(mock, ORDERS, key).Комментарий];
+	};
+	const expected = { expectedDataVersion: true };
+	const theirs = { Комментарий: 'colleague' };
+	assert.deepEqual(await overtaken(/^PATCH/, IDS.orderDraft, theirs, expected), [
+		MESSAGES.CONFLICT,
+		1,
+		'colleague',
+	]);
+	assert.deepEqual(
+		await overtaken(/\/Unpost\?/, IDS.orderPosted, theirs, { ...expected, repost: true }),
+		['Another user or job holds this record. Nothing was saved. Run it again.', 1, 'colleague'],
+	);
+	const [message, patches, comment] = await overtaken(
+		/^PATCH/,
+		IDS.orderDraft,
+		{ Posted: true, ...theirs },
+		{},
+	);
+	assert.match(String(message), /^The document is posted\. Turn on the option Post Again/);
+	assert.deepEqual([patches, comment], [1, 'colleague']);
+	assert.deepEqual(await overtaken(/^PATCH/, IDS.orderDraft, theirs, {}), [undefined, 2, 'n8n']);
+});
+
+test('a posting whose confirmation meets a lock is not called unsaved', T, async (t) => {
+	const LOCK = { status: 500, body: said('-1', 'Конфликт блокировок при выполнении транзакции:') };
+	const mock = await start(t);
+	const { ctx, fn } = context(mock, { parameters: { entitySet: ORDERS, key: IDS.orderDraft } });
+	let posted = false;
+	intercept(fn, (_n, _method, url) => {
+		if (posted) return LOCK;
+		posted = /\/Post\?/.test(url);
+		return undefined;
+	});
+	await assert.rejects(runRecord(ctx, 'post'), {
+		message:
+			'1C has posted the document, but another user or job holds it, so it could not be read afterwards. Running it again is safe.',
+	});
+	assert.equal(stored(mock, ORDERS, IDS.orderDraft).Posted, true);
+});
+
+test('an Update that met a posting says that the registers show the old data', T, async (t) => {
+	const mock = await start(t);
+	const said =
+		/^The change is saved, but somebody posted .* Unpost the document and post it again\.$/;
+	await assert.rejects(postedMeanwhile(mock, IDS.orderDraft, {}), fails('CONFLICT', said));
+	assert.equal(stored(mock, ORDERS, IDS.orderDraft).Комментарий, 'nou');
+});
 
 test('when 1C refuses to post again, the error says that the change is saved', T, async (t) => {
 	for (const step of [6, 7]) {
 		const mock = await start(t);
 		const result = await repost(mock, (n) => (n === step ? REFUSAL : undefined));
 		assert.match(result.message, NOT_POSTED);
+		// A second run would find the document unposted and leave it so.
+		assert.match(result.message, /Post it yourself before you run this again\.$/);
 		assert.deepEqual(result.state, [false, 'nou'], `step ${step}`);
 	}
 	// The same from 1C itself: more goods than the warehouse has.
@@ -878,6 +1156,48 @@ test('when 1C refuses to post again, the error says that the change is saved', T
 	const row = stored(mock, ORDERS, IDS.orderPosted);
 	assert.deepEqual([row.Posted, (row.Товары as IDataObject[])[0].Количество], [false, 100]);
 });
+
+test(
+	'a lock met by a later step does not say that nothing was saved',
+	{ timeout: 90_000 },
+	async (t) => {
+		const LOCK = {
+			status: 500,
+			body: said('-1', 'Конфликт блокировок при выполнении транзакции:'),
+		};
+		const HOLDS = 'Another user or job holds this record.';
+		// Steps 7 to 10 are Post, sent four times. 1C holds the change then, and a second run would leave the document unposted.
+		const mock = await start(t);
+		const last = await repost(mock, (n) => (n >= 7 && n <= 10 ? LOCK : undefined));
+		assert.equal(
+			last.message,
+			`${HOLDS} The document is saved in 1C but not posted. Post it yourself before you run this again.`,
+		);
+		// The change and the posting after it both fail.
+		const both = await repost(await start(t), (n) => (n >= 5 ? LOCK : undefined));
+		assert.equal(
+			both.message,
+			`${HOLDS} The document may now be unposted in 1C. Check it. Post it yourself before you run this again.`,
+		);
+		// The change alone, which is sent once while the document is unposted: it is as it was before.
+		const change = await repost(await start(t), (n) => (n === 5 ? LOCK : undefined));
+		assert.equal(change.message, `${HOLDS} Nothing was saved. Run it again.`);
+		assert.deepEqual(change.state, [true, '']);
+
+		const parameters = {
+			entitySet: ORDERS,
+			idempotencyKey: 'locked',
+			...json({ Date: DATE }),
+			options: { postDocument: true },
+		};
+		const { ctx, fn } = context(mock, { parameters });
+		intercept(fn, (_n, _method, url) => (/\/Post\?/.test(url) ? LOCK : undefined));
+		await assert.rejects(runRecord(ctx, 'create'), {
+			// Here a second run posts the document that it finds.
+			message: `${HOLDS} Run it again. The document is saved in 1C but not posted.`,
+		});
+	},
+);
 
 test(
 	'when neither the change nor the posting after it works, the error says that it is unposted',
@@ -942,7 +1262,7 @@ test('Return All after Skip goes on from the row it stopped at', T, async (t) =>
 	assert.equal(new Set(rows.map((item) => item.json.Ref_Key)).size, PAGE_SIZE + 7);
 	assert.deepEqual(
 		dataLog(mock).map((entry) => param(entry, '$skip')),
-		['5', String(PAGE_SIZE + 5)],
+		['5', '5', String(PAGE_SIZE - 95)],
 	);
 });
 

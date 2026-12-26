@@ -12,6 +12,7 @@ import {
 	TIMEOUT_METADATA_MS,
 } from '../../nodes/shared/constants';
 import { normalizeCredentials } from '../../nodes/shared/credentials';
+import { totalsDimensions } from '../../nodes/OneC/actions/register';
 import { OneCError } from '../../nodes/shared/odata/errors';
 import {
 	compositeFields,
@@ -24,7 +25,6 @@ import {
 	isTabularSection,
 	navigationTargetSet,
 	parseMetadata,
-	registerDimensions,
 	registerRecordSet,
 	setKind,
 	tabularSections,
@@ -32,7 +32,7 @@ import {
 import type { ClientContext, EdmFunction, ODataModel } from '../../nodes/shared/types';
 import { createExecuteContext } from '../helpers/fake-context';
 import { edmx } from '../mock/odata-edmx';
-import { MODEL } from '../mock/odata-model';
+import { EMPTY_MODEL, MODEL } from '../mock/odata-model';
 import type { MockOData, MockODataOptions } from '../mock/odata-server';
 import { startMockOData, TRADE_BASE } from '../mock/odata-server';
 
@@ -112,7 +112,7 @@ test('the mock $metadata parses into the model it was generated from', () => {
 		const dimensions = register.dimensions.map((d) => d.replace(/_Key$/, ''));
 		for (const name of ['Balance', 'Turnovers', 'BalanceAndTurnovers']) {
 			const result = findFunction(model, register.set, name);
-			if (result) assert.deepEqual(registerDimensions(model, register.set, result.fn), dimensions);
+			if (result) assert.deepEqual(totalsDimensions(model, register.set, result.fn), dimensions);
 		}
 	}
 
@@ -282,25 +282,14 @@ test('register dimensions drop resources, _Type companions and platform fields',
 		'КоличествоBalance',
 		'Партия_Type',
 	]);
-	assert.deepEqual(registerDimensions(model, 'AccumulationRegister_Остатки_2', balance), [
+	assert.deepEqual(totalsDimensions(model, 'AccumulationRegister_Остатки_2', balance), [
 		'Товар',
 		'Партия',
-	]);
-	// Without a function: the record set's type, where resources are not marked.
-	assert.deepEqual(registerDimensions(model, 'AccumulationRegister_Остатки_2'), [
-		'Товар',
-		'Партия',
-		'Количество',
-	]);
-	assert.deepEqual(registerDimensions(model, 'InformationRegister_пр_Очередь_11_0'), [
-		'Идентификатор',
-		'Состояние',
 	]);
 	// With a single recorder type the platform publishes Recorder_Key, not Recorder and Recorder_Type.
 	const output = 'AccumulationRegister_Выпуск_1';
 	const outputTurnovers = found(model, output, 'Turnovers').fn;
-	assert.deepEqual(registerDimensions(model, output, outputTurnovers), ['Изделие']);
-	assert.deepEqual(registerDimensions(model, output), ['Изделие', 'Количество']);
+	assert.deepEqual(totalsDimensions(model, output, outputTurnovers), ['Изделие']);
 	const turnovers = found(model, 'AccumulationRegister_Остатки_2', 'Turnovers').fn;
 	assert.throws(() => functionFields(model, turnovers), failsWith('NAME_NOT_FOUND', /Turnovers/));
 	const post = found(model, 'Document_Заказ_1', 'Post').fn;
@@ -380,11 +369,11 @@ test('the real-shaped Trade Management fixture resolves its register shapes', ()
 		'ВРезервеСоСкладаBalance',
 	]);
 	const dimensions = ['Номенклатура', 'Характеристика', 'Склад'];
-	assert.deepEqual(registerDimensions(model, stock, balance.fn), dimensions);
+	assert.deepEqual(totalsDimensions(model, stock, balance.fn), dimensions);
 	for (const name of ['Turnovers', 'BalanceAndTurnovers']) {
 		const fn = found(model, stock, name);
 		assert.equal(fn.set, stock);
-		assert.deepEqual(registerDimensions(model, stock, fn.fn), dimensions, name);
+		assert.deepEqual(totalsDimensions(model, stock, fn.fn), dimensions, name);
 	}
 
 	const slice = found(model, prices, 'SliceLast');
@@ -404,7 +393,7 @@ test('the real-shaped Trade Management fixture resolves its register shapes', ()
 		ledgerBalance.fn.params.map((p) => p.name),
 		['AccountCondition', 'Condition', 'Dimensions', 'ExtraDimensions', 'Period'],
 	);
-	assert.deepEqual(registerDimensions(model, ledger, ledgerBalance.fn), ['Организация', 'Валюта']);
+	assert.deepEqual(totalsDimensions(model, ledger, ledgerBalance.fn), ['Организация', 'Валюта']);
 	const ledgerFields = names(functionFields(model, ledgerBalance.fn));
 	assert.ok(ledgerFields.includes('ExtDimension1') && ledgerFields.includes('КоличествоBalanceDr'));
 
@@ -503,6 +492,19 @@ test(
 		assert.equal(metadataRequests(mock), METADATA_CACHE_ENTRIES + 1);
 		await getModel(contexts[1].ctx);
 		assert.equal(metadataRequests(mock), METADATA_CACHE_ENTRIES + 2);
+	},
+);
+
+test(
+	'a description without any object is not kept: somebody is about to publish them',
+	T,
+	async (t) => {
+		const mock = await start(t, { failNext: { status: 200, body: edmx(EMPTY_MODEL) } });
+		const { ctx } = clientFor(mock, 'empty');
+		assert.equal((await getModel(ctx)).entitySets.size, 0);
+		assert.ok((await getModel(ctx)).entitySets.has('Catalog_Номенклатура'));
+		await getModel(ctx);
+		assert.equal(metadataRequests(mock), 2);
 	},
 );
 

@@ -5,7 +5,7 @@ import type { IDataObject } from 'n8n-workflow';
 import { runRecord } from '../../nodes/OneC/actions/record';
 import { OneC } from '../../nodes/OneC/OneC.node';
 import { OneCError } from '../../nodes/shared/odata/errors';
-import { linkKey } from '../../nodes/shared/odata/links';
+import { findLinks, linkKey } from '../../nodes/shared/odata/links';
 import type { ODataModel } from '../../nodes/shared/types';
 import { uuidFromKey } from '../../nodes/shared/uuid';
 import { createActionContext } from '../helpers/action-context';
@@ -194,7 +194,7 @@ test('a link to nothing says where and what, and nothing is written', T, async (
 		create(mock, { Контрагент: 'Ștefan și Fiii SRL' }),
 		fails(
 			'INVALID_INPUT',
-			/^Data field Контрагент: 1C has no record in Catalog_Контрагенты for "Ștefan și Fiii SRL"\. Create it first, or give its key\.$/,
+			/^Data field Контрагент: 1C has no record in Catalog_Контрагенты for "Ștefan și Fiii SRL" by name or code\. Create it first, or give its key\.$/,
 		),
 	);
 	const rows = [{ Номенклатура: 'Tricou din bumbac' }, { Номенклатура: { Артикул: 'НЕТ-1' } }];
@@ -489,6 +489,53 @@ test('the same link is looked up once in an execution, for all rows and items', 
 	assert.equal(lookups(mock).length, 4);
 });
 
+test('the links of many records are found ten at a time', T, async (t) => {
+	const mock = await start(t);
+	const goods = Array.from({ length: 20 }, (_, i) =>
+		mock.addRow(ITEMS, { Code: `V${i}`, Description: `Marfă ${i}`, Артикул: `ART-${i}` }),
+	);
+	mock.addRow(ITEMS, { Code: 'W', Description: 'V7' });
+	const { ctx } = context(mock, {});
+	const model = await ctx.model();
+	const byCode = goods.map(({ Code }) => ({ Номенклатура: Code }));
+	const byArticle = goods.map((row) => ({ Номенклатура_Key: { Артикул: row.Артикул } }));
+	const wrong = [{ Номенклатура: 'V99' }, { Номенклатура: goods[0].Ref_Key }, { Количество: 1 }];
+	const rows = [...byCode, ...byCode, ...byArticle, ...wrong];
+	const records = [
+		{ set: ORDERS, data: { Контрагент: 'Alfa-Trade SRL', Товары: rows.slice(0, 30) } },
+		{ set: ORDERS, data: { Контрагент: 'Alfa-Trade SRL', Товары: rows.slice(30) } },
+	];
+	await findLinks(ctx, model, records);
+	// Twenty-one codes with two conditions each, and twenty articles. One client alone is not worth a request here.
+	assert.equal(lookups(mock).length, 5 + 2);
+	mock.log.length = 0;
+
+	const find = async (value: unknown) =>
+		await linkKey(ctx, model, `${ORDERS}_Товары`, 'Номенклатура', value, 'Marfa');
+	for (const [i, { Ref_Key: key }] of goods.entries()) {
+		assert.equal(await find({ Артикул: `ART-${i}` }), key);
+		if (i !== 7) assert.equal(await find(`V${i}`), key);
+	}
+	assert.equal(lookups(mock).length, 0);
+	// One name is the code of another record, and one record does not exist: the messages stay as they were.
+	await assert.rejects(find('V7'), fails('INVALID_INPUT', /^Marfa: more than one record/));
+	await assert.rejects(find('V99'), fails('INVALID_INPUT', /^Marfa: 1C has no record/));
+});
+
+test('Create looks up the links of its rows in one request', T, async (t) => {
+	const mock = await start(t);
+	const goods = Array.from({ length: 5 }, (_, i) =>
+		mock.addRow(ITEMS, { Code: `V${i}`, Description: `Marfă ${i}` }),
+	);
+	await create(mock, { Товары: goods.map(({ Code }) => ({ Номенклатура: Code })) });
+	assert.equal(lookups(mock).length, 1);
+	const rows = lastBody(mock).Товары as IDataObject[];
+	assert.deepEqual(
+		rows.map((row) => row.Номенклатура_Key),
+		goods.map((row) => row.Ref_Key),
+	);
+});
+
 test('a failed lookup is not remembered for the next item', T, async (t) => {
 	const mock = await start(t);
 	const data = { Контрагент: 'Client nou SRL' };
@@ -599,7 +646,7 @@ test('one item with a bad link does not stop the others, and says why', T, async
 	assert.deepEqual(rest, []);
 	assert.deepEqual(unknown.json, {
 		error:
-			'Data field Контрагент: 1C has no record in Catalog_Контрагенты for "Client necunoscut". Create it first, or give its key.',
+			'Data field Контрагент: 1C has no record in Catalog_Контрагенты for "Client necunoscut" by name or code. Create it first, or give its key.',
 	});
 	assert.match(String(two.json.error), /more than one record in Catalog_Контрагенты matches/);
 	assert.deepEqual([order.json.Контрагент_Key, order.pairedItem], [IDS.alfaTrade, { item: 2 }]);
@@ -612,7 +659,10 @@ test('version 1 takes only keys and never looks a link up', T, async (t) => {
 	const unknown = (names: RegExp) => fails('INVALID_INPUT', names);
 	await assert.rejects(
 		v1({ Контрагент: 'Alfa-Trade SRL', Товары: [{ Номенклатура: IDS.samsung }] }),
-		unknown(/cannot be written to Document_ЗаказКлиента: Контрагент, Товары\.Номенклатура\./),
+		fails(
+			'NAME_NOT_FOUND',
+			/cannot be written to Document_ЗаказКлиента: Контрагент, Товары\.Номенклатура\./,
+		),
 	);
 	const notKey = /^Data field Контрагент_Key: Not a valid GUID/;
 	await assert.rejects(v1({ Контрагент_Key: 'Alfa-Trade SRL' }), unknown(notKey));

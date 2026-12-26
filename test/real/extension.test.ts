@@ -39,9 +39,10 @@ const TOOL = { nodeType: 'oneCTool' as const };
 
 const NOT_INSTALLED = /^This needs the Polidataverse extension in 1C, and 1C did not answer/;
 const NO_ROLE =
-	'The 1C user may not use the extension. Give the user the role "Access to the n8n service" (n8n_Доступ).';
+	'The 1C user may not use the extension. Give the user the role "Access to the n8n service" (n8n_Доступ). A user with full rights needs it too.';
 const SAFE_MODE =
 	'The extension runs in safe mode. An administrator can clear Safe mode for it in Configuration extensions.';
+const PARTLY = / Until then 1C may refuse /;
 const LOGGED = /(?:^| )Request [0-9a-f-]{36} in 1C's event log\.$/;
 
 // The tests write to the base and load the extension, so the base is rebuilt before and after (12 seconds each).
@@ -67,7 +68,7 @@ const headers = (user: string) => ({
 	Accept: 'application/json',
 });
 
-/** The last step of extension.sh: the role for reader, limited and bigorders, and Safe mode on or off. */
+/** The last step of extension.sh: the role for all five users, and Safe mode on or off. */
 async function setSafeMode(mode: 'safe' | 'unsafe'): Promise<void> {
 	const request = { method: 'POST', headers: headers('n8n'), body: mode };
 	assert.equal((await fetch(`${BASE}/hs/setup/extension`, request)).status, 204);
@@ -152,6 +153,12 @@ async function other(method: string, address: string, body?: IDataObject): Promi
 	assert.ok(response.ok, `${method} ${address}: ${response.status} ${text}`);
 	return (text === '' ? {} : JSON.parse(text)) as IDataObject;
 }
+/** A call of the extension without the node, which may not know a new field yet. */
+async function extension(action: string, body: IDataObject, user = 'n8n') {
+	const request = { method: 'POST', headers: headers(user), body: JSON.stringify(body) };
+	const response = await fetch(`${BASE}/hs/n8n-polidataverse/v1/${action}`, request);
+	return { status: response.status, json: (await response.json()) as IDataObject };
+}
 const at = (set: string, key: unknown) => `${set}(guid'${String(key)}')`;
 
 const ALL_EVENTS = ['created', 'saved', 'posted', 'unposted', 'marked', 'deleted'];
@@ -171,11 +178,18 @@ const COMPARE = {
 interface Poll {
 	user?: string;
 	mode?: 'manual';
+	/** Collects the failed executions that a poll reports while it goes on. */
+	gaps?: string[];
 }
 
-async function poll(state: IDataObject, parameters: IDataObject, { user, mode }: Poll = {}) {
+async function poll(state: IDataObject, parameters: IDataObject, { user, mode, gaps }: Poll = {}) {
 	const options = { credentials: credentials(user), parameters, staticData: state, mode };
-	const items = await new OneCTrigger().poll.call(createPollContext(options));
+	const fn = createPollContext(options);
+	fn.__emitError = (error) => {
+		if (gaps === undefined) throw error;
+		gaps.push(error.message);
+	};
+	const items = await new OneCTrigger().poll.call(fn);
 	return items === null ? [] : items[0].map((item) => item.json);
 }
 
@@ -213,7 +227,9 @@ test('without the extension, all that needs it says how to get it', T, async () 
 });
 
 test('Check Connection counts the published objects, and says why the rest is off', T, async () => {
-	const [{ extension, ...checked }] = await run(CHECK, { access: 'read' });
+	const [{ extension, problems, nodeVersion, ...checked }] = await run(CHECK, { access: 'read' });
+	assert.match(String(nodeVersion), /^\d+\.\d+\.\d+$/);
+	assert.match((problems as string[])[0], /^Queries, reports, .* do not work\./);
 	assert.deepEqual(checked, {
 		access: 'read',
 		publishedObjects: {
@@ -323,14 +339,15 @@ test(
 	{ ...T, timeout: 120_000 },
 	async () => {
 		install();
-		for (const user of ['reader', 'limited', 'bigorders']) {
+		// Also a user with full rights: the extension runs in the mode of old configurations, 8.3.11.
+		for (const user of ['reader', 'limited', 'bigorders', 'n8n']) {
 			assert.equal((await failure(run(query('ВЫБРАТЬ 1 КАК A'), { user }))).message, NO_ROLE, user);
 		}
 		const [{ extension }] = await run(CHECK, { user: 'reader' });
 		assert.equal((extension as IDataObject).reason, NO_ROLE);
 		assert.equal((await failure(poll({}, EVENTS, { user: 'reader' }))).message, NO_ROLE);
+		await setSafeMode('safe');
 		assert.equal((await failure(poll({}, EVENTS))).message, SAFE_MODE);
-		// Full rights include those of the extension.
 		assert.deepEqual(await run(query('ВЫБРАТЬ 1 КАК A')), [{ A: 1 }]);
 		await setSafeMode('unsafe');
 		assert.deepEqual(await run(query('ВЫБРАТЬ 1 КАК A'), { user: 'reader' }), [{ A: 1 }]);
@@ -343,12 +360,16 @@ test('Check Connection says what works in this base, and why the rest does not',
 	assert.deepEqual(rest, {
 		installed: true,
 		api: 1,
-		version: '1.0.0',
+		version: '1.1.0',
 		safeMode: false,
 		configuration: 'Торговля',
 		configurationVersion: '',
+		compatibilityMode: 'none',
 		library: null,
 		user: 'Интеграция',
+		userInList: null,
+		objects: { published: 21, readable: 21, writable: 21 },
+		distributed: { extensionsInExchange: false, usedInDistributed: false },
 	});
 	assert.match(String(time), /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/);
 	assert.match(String(platform), /^8\.3\.27\./);
@@ -364,9 +385,21 @@ test('Check Connection says what works in this base, and why the rest does not',
 		},
 		files: { available: false, reason: 'This 1C configuration has no standard file subsystem.' },
 	});
-	assert.equal(pdf.available, false);
-	assert.match(String(pdf.reason), /в учебной версии недоступны/);
+	// The full platform saves PDF files, the Training version refuses.
+	if (pdf.available !== true) assert.match(String(pdf.reason), /в учебной версии недоступны/);
 });
+
+test(
+	'Check Connection says what this user may read and change, and which right is missing',
+	T,
+	async () => {
+		const [{ extension: info }] = await run(CHECK, { user: 'limited' });
+		const { objects, capabilities } = info as IDataObject;
+		assert.deepEqual(objects, { published: 21, readable: 1, writable: 0 });
+		const { pdf } = capabilities as Record<string, IDataObject>;
+		assert.match(String(pdf.reason), /^The 1C user lacks the right Output \(Вывод\)/);
+	},
+);
 
 test('reports, print forms and files say what this base does not have', T, async () => {
 	assert.deepEqual(await run({ resource: 'report', operation: 'getMany' }), []);
@@ -687,6 +720,17 @@ test('Query shows each user only what the roles allow', T, async () => {
 	assert.deepEqual(await run(query(`ВЫБРАТЬ ${orders}`), { user: 'limited', ...TOOL }), [told]);
 });
 
+test(
+	'a link to an object that the user may not read is a missing right, not a wrong query',
+	T,
+	async () => {
+		const units = 'ВЫБРАТЬ Т.ЕдиницаИзмерения.Наименование КАК N ИЗ Справочник.Номенклатура КАК Т';
+		const { message, description } = await failure(run(query(units), { user: 'limited' }));
+		assert.match(message, /^The 1C user has no right to this data\./);
+		assert.match(String(description), /"Справочник\.ЕдиницыИзмерения"/);
+	},
+);
+
 test('the queue of the trigger is closed to users without full rights', T, async () => {
 	for (const table of ['n8n_Подписки', 'n8n_Очередь']) {
 		const read = query(`ВЫБРАТЬ Т.Подписка ИЗ РегистрСведений.${table} КАК Т`);
@@ -821,6 +865,19 @@ test('Save Several Together: when a later record fails, none of the list stays',
 	assert.deepEqual(await snapshot(), before);
 });
 
+test("a refusal of the configuration's own code is no lock, whatever its words", T, async () => {
+	const Description = 'Сейф уже заблокирован, already locked, blocat deja';
+	const goods = [{ Номенклатура: { sourceId: 'ext-safe-box' }, Количество: 1 }];
+	const order = { Склад: '000000001', Товары: goods };
+	const list = [
+		{ object: ITEMS, sourceId: 'ext-safe-box', data: { Description, ВидНоменклатуры: 'Товар' } },
+		{ object: ORDERS, sourceId: 'ext-safe-order', post: true, data: order },
+	];
+	const { message, description } = await failure(run(together(list)));
+	assert.equal(message, `Record 2 (${ORDERS}): 1C refused the operation.`);
+	assert.ok(String(description).startsWith(`Не хватает товара "${Description}"`));
+});
+
 test('Save Several Together posts a document that an earlier run saved unposted', T, async () => {
 	const goods = [{ Номенклатура: '000000011', Количество: 1, Цена: 100, Сумма: 100 }];
 	const data = { Контрагент: 'Alfa-Trade SRL', Склад: '000000001', Товары: goods };
@@ -902,6 +959,27 @@ test('Save Several Together posts, posts again after a change, and unposts', T, 
 	assert.deepEqual(await change({ post: 'true', data: {} }), ['updated', true, 15]);
 	assert.deepEqual(await change({ post: false }), ['updated', false, 16]);
 });
+
+test(
+	'a change that expects another version of the record is refused and saves nothing',
+	T,
+	async () => {
+		const { Ref_Key: id, DataVersion: version } = await other('POST', CLIENTS, {
+			Description: 'V',
+		});
+		const change = (Description: string) => {
+			const item = { type: CLIENTS, id, mode: 'update', version, data: { Description } };
+			return extension('batch', { items: [item] });
+		};
+		assert.equal((await change('First')).status, 200);
+		const second = await change('Second');
+		const { code, retry, message } = second.json.error as IDataObject;
+		assert.deepEqual([second.status, code, retry], [409, 'conflict', undefined]);
+		assert.match(String(message), /^Record 1 .*: The record changed in 1C since /);
+		const [client] = await run(record('get', CLIENTS, { key: id }));
+		assert.equal(client.Description, 'First');
+	},
+);
 
 test("Save Several Together refuses what 1C cannot keep, with the field's name", T, async () => {
 	const before = await snapshot();
@@ -1174,12 +1252,8 @@ test('events that n8n did not confirm come again; confirmed ones leave the queue
 	assert.equal(items.length, 1);
 	// n8n stopped before it stored the state of that poll.
 	assert.deepEqual(await poll({ ...state, received: [] }, EVENTS), items);
-	const text =
-		'ВЫБРАТЬ КОЛИЧЕСТВО(*) КАК N ИЗ РегистрСведений.n8n_Очередь КАК Т ГДЕ Т.Подписка = &S';
-	const queue = query(text, [{ name: 'S', value: state.subscription }]);
-	assert.deepEqual(await run(queue), [{ N: 1 }]);
 	assert.deepEqual(await poll(state, EVENTS), []);
-	assert.deepEqual(await run(queue), [{ N: 0 }]);
+	assert.deepEqual(await poll({ ...state, received: [] }, EVENTS), []);
 });
 
 test('a save that 1C takes back leaves no event', T, async () => {
@@ -1195,7 +1269,7 @@ test('a save that 1C takes back leaves no event', T, async () => {
 	assert.deepEqual(events(await poll(state, EVENTS)), ['saved new']);
 });
 
-test('600 changes arrive in two polls, each once', T, async () => {
+test('600 changes arrive in one poll, each once', T, async () => {
 	const state: IDataObject = {};
 	const keysOnly = { ...EVENTS, includeRecord: false };
 	await poll(state, keysOnly);
@@ -1210,9 +1284,8 @@ test('600 changes arrive in two polls, each once', T, async () => {
 	}
 	const first = await poll(state, keysOnly);
 	const second = await poll(state, keysOnly);
-	assert.deepEqual([saved.size, first.length, second.length], [600, 500, 100]);
-	assert.deepEqual(new Set([...first, ...second].map((item) => item.Ref_Key)), saved);
-	assert.deepEqual(await poll(state, keysOnly), []);
+	assert.deepEqual([saved.size, first.length, second.length], [600, 600, 0]);
+	assert.deepEqual(new Set(first.map((item) => item.Ref_Key)), saved);
 });
 
 test('the trigger follows a new choice of objects at once', T, async () => {
@@ -1289,16 +1362,10 @@ test(
 
 test('the trigger warns when 1C no longer has its subscription, and goes on', T, async () => {
 	const state = { subscribed: BASE, subscription: randomUUID(), received: [randomUUID()] };
-	const fn = createPollContext({
-		credentials: credentials(),
-		parameters: EVENTS,
-		staticData: state,
-	});
-	assert.equal(await new OneCTrigger().poll.call(fn), null);
-	assert.deepEqual(
-		fn.logs.map(({ level, message }) => [level, message.slice(0, 56)]),
-		[['warn', '1C had dropped the subscription of this trigger, because']],
-	);
+	const gaps: string[] = [];
+	assert.deepEqual(await poll(state, EVENTS, { gaps }), []);
+	assert.equal(gaps.length, 1);
+	assert.match(gaps[0], /^1C no longer knew this trigger\./);
 	await other('POST', CLIENTS, { Description: 'After the gap' });
 	assert.deepEqual(events(await poll(state, EVENTS)), ['saved new']);
 });
@@ -1338,13 +1405,16 @@ test(
 		await poll(state, EVENTS);
 		const { Ref_Key: queued } = await other('POST', CLIENTS, { Description: 'Before Safe mode' });
 		await setSafeMode('safe');
-		const kept = structuredClone(state);
+		const gaps: string[] = [];
+		assert.deepEqual(await poll(state, EVENTS, { gaps }), []);
+		assert.deepEqual(gaps, [SAFE_MODE]);
 		assert.equal((await failure(poll(state, EVENTS))).message, SAFE_MODE);
-		assert.deepEqual(state, kept);
 		const [{ extension }] = await run(CHECK);
 		const { safeMode, capabilities } = extension as IDataObject;
 		const { query: queries, batch, events: queue } = capabilities as IDataObject;
-		assert.deepEqual([safeMode, queries, batch], [true, { available: true }, { available: true }]);
+		assert.deepEqual([safeMode, queries], [true, { available: true }]);
+		assert.equal((batch as IDataObject).available, true);
+		assert.match(String((batch as IDataObject).reason), PARTLY);
 		assert.deepEqual(queue, { available: false, reason: SAFE_MODE });
 
 		// The handlers of the extension run with every save, so they must not stop one.
@@ -1355,8 +1425,9 @@ test(
 		assert.equal(own._warnings, undefined);
 
 		await setSafeMode('unsafe');
-		const items = await poll(state, EVENTS);
+		const items = await poll(state, EVENTS, { gaps });
 		assert.deepEqual([items.length, items[0].Ref_Key], [1, queued]);
+		assert.match(gaps[1], /^1C answered without the extension for a while\./);
 	},
 );
 
@@ -1459,17 +1530,17 @@ test('a link by name must mean one record that can be used there', T, async () =
 		[
 			ORDERS,
 			goods('Чайник электрический Tefal'),
-			`Data field Товары.Номенклатура: 1C has no record in ${ITEMS} for "Чайник электрический Tefal". ${none}`,
+			`Data field Товары.Номенклатура: 1C has no record in ${ITEMS} for "Чайник электрический Tefal" by name or code. ${none}`,
 		],
 		[
 			ORDERS,
 			goods('Телефоны'),
-			`Data field Товары.Номенклатура: 1C has no record in ${ITEMS} for "Телефоны". ${none}`,
+			`Data field Товары.Номенклатура: 1C has no record in ${ITEMS} for "Телефоны" by name or code. ${none}`,
 		],
 		[
 			ITEMS,
 			{ Description: 'x', Parent: '000000011' },
-			`Data field Parent: 1C has no record in ${ITEMS} for "000000011". ${none}`,
+			`Data field Parent: 1C has no record in ${ITEMS} for "000000011" by name or code. ${none}`,
 		],
 	];
 	const before = await snapshot();
@@ -1501,10 +1572,14 @@ test('Record > Create says that a document stays saved when its posting fails', 
 test(
 	'Record > Update with Post Again changes a posted order and never leaves it unposted in silence',
 	T,
-	async () => {
+	async (t) => {
 		const [{ Ref_Key: key }] = await run(create(ORDERS, 'ext-repost', {}, { postDocument: true }));
-		const update = (data: IDataObject, options: IDataObject = { repost: true }) => {
-			return run(record('update', ORDERS, { key, dataMode: 'json', data, options }));
+		const update = (
+			data: IDataObject,
+			options: IDataObject = { repost: true },
+			call: Call = {},
+		) => {
+			return run(record('update', ORDERS, { key, dataMode: 'json', data, options }), call);
 		};
 		const state = async () => {
 			const [order] = await run(record('get', ORDERS, { key }));
@@ -1516,15 +1591,25 @@ test(
 		assert.deepEqual([changed.Posted, changed['Контрагент_Key']], [true, IDS.alfaTrade]);
 		assert.deepEqual(await state(), [true, 'schimbat']);
 
-		// 1C refuses the change itself: the order goes back to posted.
+		// Without Safe mode it is one transaction: what 1C refuses changes nothing.
 		const kind = { ДокументОснование: IDS.orderDraft, ДокументОснование_Type: 'StandardODATA.Нет' };
-		const refused = await failure(update({ Комментарий: 'refused', ...kind }));
+		const tooMany = { Склад: '000000001', Товары: [{ Номенклатура: '000000018', Количество: 50 }] };
+		await failure(update({ Комментарий: 'refused', ...kind }));
+		const atOnce = await failure(update({ Комментарий: 'too many', ...tooMany }));
+		assert.equal(atOnce.message, `Record 1 (${ORDERS}): 1C refused the operation.`);
+		assert.deepEqual(await state(), [true, 'schimbat']);
+
+		// In Safe mode the steps go one by one. 1C refuses the change itself: the order goes back to posted.
+		t.after(() => setSafeMode('unsafe'));
+		await setSafeMode('safe');
+		const inSteps = { user: 'Интеграция' };
+		const again = { repost: true };
+		const refused = await failure(update({ Комментарий: 'refused', ...kind }, again, inSteps));
 		assert.equal(refused.message, MESSAGES.INVALID_VALUE);
 		assert.deepEqual(await state(), [true, 'schimbat']);
 		// 1C takes the change and refuses the posting: the message says how the order was left.
-		const tooMany = { Склад: '000000001', Товары: [{ Номенклатура: '000000018', Количество: 50 }] };
-		const unposted = await failure(update({ Комментарий: 'too many', ...tooMany }));
-		assert.match(unposted.message, /The document is saved in 1C but not posted\.$/);
+		const unposted = await failure(update({ Комментарий: 'too many', ...tooMany }, again, inSteps));
+		assert.match(unposted.message, /The document is saved in 1C but not posted\. Post it yourself/);
 		assert.deepEqual(await state(), [false, 'too many']);
 		// An order that was not posted stays so.
 		const [draft] = await update({ Комментарий: 'draft' });
@@ -1673,7 +1758,7 @@ test('1C refuses a trigger beyond the hundredth, and the others go on', T, async
 			refused = error;
 		});
 	}
-	assert.match(String(refused?.message), /^1C already serves 100 event triggers\./);
+	assert.match(String(refused?.message), /^1C already serves 100 event triggers, /);
 	await other('POST', CLIENTS, { Description: 'With a hundred triggers' });
 	assert.deepEqual(events(await poll(state, EVENTS)), ['saved new']);
 });

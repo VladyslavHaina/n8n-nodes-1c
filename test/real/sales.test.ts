@@ -262,11 +262,7 @@ test('T1: the lists of the node fill from the real base', T, async () => {
 	};
 	const documents = ['Document_SalesInvoice', 'Document_SupplierInvoice'];
 	assert.deepEqual(await names('getDocumentSets', {}), documents);
-	assert.deepEqual(await names('getRegisterSets', {}), [
-		STOCK,
-		'Constant_PriceCurrency',
-		PRICES,
-	]);
+	assert.deepEqual(await names('getRegisterSets', {}), [STOCK, 'Constant_PriceCurrency', PRICES]);
 	const stock = { stockRegister: STOCK, stockWarehouseDimension: 'Warehouse' };
 	const warehouses = ['Bălți Depot', 'Chișinău Central', 'Warehouse_1', 'Warehouse_2'];
 	assert.deepEqual(await names('getWarehouses', stock), warehouses);
@@ -492,15 +488,19 @@ test('T8: a stale Expected Data Version is a conflict and writes nothing', T, as
 test('the node refuses unknown and misspelled fields and a fraction itself', T, async () => {
 	const create = { ...SUPPLIES, operation: 'create', idempotencyKey: 'real:refused' };
 	const row = { Product_Key: HAMMER, Quantity: 1, Price: 1, Amount: 1 };
-	const cases: Array<[IDataObject, RegExp]> = [
+	const cases: Array<[IDataObject, RegExp, string?]> = [
 		[{ Date: '2026-11-20', Nope: 1 }, /cannot be written to Document_SupplierInvoice: Nope\./],
 		[{ Date: '2026-11-20', Warehous: CENTRAL }, /: Warehous\./],
 		[{ Date: '2026-11-20', Products: [{ ...row, Qty: 1 }] }, /: Products\.Qty\./],
-		[{ Date: '2026-11-20', Products: [{ ...row, Quantity: 2.5 }] }, /Expected a whole number/],
+		[
+			{ Date: '2026-11-20', Products: [{ ...row, Quantity: 2.5 }] },
+			/Expected a whole number/,
+			'INVALID_INPUT',
+		],
 	];
-	for (const [data, message] of cases) {
+	for (const [data, message, code = 'NAME_NOT_FOUND'] of cases) {
 		const refused = await failure({ ...create, data });
-		assert.equal(refused.code, 'INVALID_INPUT');
+		assert.equal(refused.code, code);
 		assert.match(refused.message, message);
 		assert.ok(refused.sent.every((request) => request === 'GET $metadata'));
 	}
@@ -648,9 +648,10 @@ test('T9: without the read right ACCESS_DENIED, and the product check stops', T,
 	const limited = { user: 'limited' };
 	const denied = await failure({ ...WAREHOUSES, operation: 'getMany' }, limited);
 	assert.deepEqual(
-		[denied.code, denied.status, denied.message, denied.description],
-		['ACCESS_DENIED', '401', MESSAGES.ACCESS_DENIED, '1C error code 20: Доступ запрещен'],
+		[denied.code, denied.status, denied.description],
+		['ACCESS_DENIED', '401', '1C error code 20: Доступ запрещен'],
 	);
+	assert.match(denied.message, /, or only to some of its records\. .* add a filter/);
 	// The user may read the catalog, but not the stock register.
 	const stopped = await failure({ ...PRODUCT, searchText: 'hammer' }, limited);
 	assert.equal(stopped.code, 'ACCESS_DENIED');
@@ -756,12 +757,11 @@ test('T16: Return All reads all 2,000 records of the Training limit, none twice'
 	const { items = [], sent } = await attempt(all);
 	assert.equal(items.length, 2000);
 	assert.equal(new Set(column(items, 'Ref_Key')).size, 2000);
-	// Four full pages, and an empty one that shows the end.
-	const pages = sent.filter((request) => request.includes('$top=500'));
-	assert.deepEqual(
-		pages.map((request) => /\$skip=\d+/.exec(request)?.[0]),
-		['$skip=0', '$skip=500', '$skip=1000', '$skip=1500', '$skip=2000'],
-	);
+	// A page of 500, the keys of the whole list, and the rest in larger pages.
+	const [first, keys, ...rest] = sent.filter((request) => request.includes('Manufacturers'));
+	assert.match(first, /\$top=500&\$skip=0&/);
+	assert.match(keys, /\$select=Ref_Key&\$top=100001&/);
+	assert.ok(rest.length >= 1 && rest.length <= 2, rest.join('\n'));
 	const full = await failure({
 		...MANUFACTURERS,
 		operation: 'create',

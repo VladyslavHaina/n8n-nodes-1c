@@ -17,13 +17,14 @@ import {
 	isTabularSection,
 	setKind,
 	tabularSections,
+	withFreshNames,
 } from '../shared/odata/metadata';
 import type { ODataModel } from '../shared/odata/metadata';
 import { fetchRows } from '../shared/odata/paging';
 import { entityPath, selectList } from '../shared/odata/url';
 import { cleanRecord } from '../shared/output';
 import type { ClientContext } from '../shared/types';
-import { pollByComparing, pollExtension } from './changes';
+import { allRenewed, pollByComparing, pollExtension } from './changes';
 
 const STATE_VERSION = 1;
 const ALWAYS_FIELDS = ['Ref_Key', 'DataVersion', 'Number', 'Date', 'Posted', 'DeletionMark'];
@@ -172,7 +173,7 @@ function documentKey(
 // state object there. n8n 3 gives each poll its own and abandons one after 45 seconds: that one must block nothing.
 const running = new WeakSet<object>();
 
-async function pollOnce(fn: IPollFunctions): Promise<INodeExecutionData[] | OneCError> {
+async function pollOnce(fn: IPollFunctions): Promise<INodeExecutionData[]> {
 	if (fn.getMode() === 'manual') return await poll(fn);
 	const state = fn.getWorkflowStaticData('node');
 	if (running.has(state)) return [];
@@ -184,17 +185,27 @@ async function pollOnce(fn: IPollFunctions): Promise<INodeExecutionData[] | OneC
 	}
 }
 
-async function poll(fn: IPollFunctions): Promise<INodeExecutionData[] | OneCError> {
+async function poll(fn: IPollFunctions): Promise<INodeExecutionData[]> {
 	const client: ClientContext = { fn, creds: await readCredentials(fn), toolMode: false };
-	const model = await getModel(client);
-	switch (fn.getNodeParameter('watch', 'dates')) {
-		case 'compare':
-			return await pollByComparing(fn, client, model);
-		case 'extension':
-			return await pollExtension(fn, client, model);
-		default:
-			return await pollDocuments(fn, client, model);
-	}
+	return await withFreshNames(client, async () => {
+		const model = await getModel(client);
+		switch (fn.getNodeParameter('watch', 'dates')) {
+			case 'compare':
+				return await pollByComparing(fn, client, model);
+			case 'extension':
+				return await pollExtension(fn, client, model);
+			default: {
+				const outcome = await pollDocuments(fn, client, model);
+				if (outcome instanceof OneCError) throw outcome;
+				return outcome;
+			}
+		}
+	});
+}
+
+/** A save only raises the version of a document; after a backup was restored into a file base it starts low again. */
+function isLower(version: string, before: string): boolean {
+	return Buffer.compare(Buffer.from(version, 'base64'), Buffer.from(before, 'base64')) < 0;
 }
 
 async function pollDocuments(
@@ -293,7 +304,9 @@ async function pollDocuments(
 		rows.length = POLL_MAX_ROWS;
 		next = last.date;
 	}
-	const items: INodeExecutionData[] = [];
+	let items: INodeExecutionData[] = [];
+	let met = 0;
+	let lowered = 0;
 	let anchor = state.anchor;
 	// A document read twice, as after a new query, is handled once, where it was first read, with its last read.
 	for (const row of new Map(rows.map((r) => [r.Ref_Key, r])).values()) {
@@ -303,11 +316,19 @@ async function pollDocuments(
 		// The baseline emits nothing: those documents existed before the trigger was activated.
 		if (state.baselined) {
 			if (known === undefined) items.push(toItem(row, 'new'));
-			else if (settings.emitChanges && known[0] !== key.version) items.push(toItem(row, 'changed'));
+			else if (settings.emitChanges && known[0] !== key.version) {
+				items.push(toItem(row, 'changed'));
+				if (isLower(key.version, known[0])) lowered++;
+			}
+			if (known !== undefined) met++;
 		}
 		state.seen.set(key.ref, [key.version, key.date]);
 		// A future anchor ends the window at now, so an outage longer than Look Back loses its backlog.
 		if (key.date <= now && (anchor === null || key.date > anchor)) anchor = key.date;
+	}
+
+	if (allRenewed(fn, settings.set, lowered, met)) {
+		items = items.filter((item) => item.json._event === 'new');
 	}
 
 	// Until a document is seen, the first poll is the anchor, so an outage before the first order is caught up too.
@@ -375,7 +396,7 @@ export class OneCTrigger implements INodeType {
 			},
 			{
 				displayName:
-					'This needs the free Polidataverse extension in 1C with its Safe mode off. <a href="https://github.com/VladyslavHaina/n8n-nodes-1c#the-1c-extension" target="_blank">How to install it</a>. A test run shows records that exist already and does not check the extension.',
+					'This needs the free Polidataverse extension in 1C with its Safe mode off. <a href="https://github.com/VladyslavHaina/n8n-nodes-1c#the-1c-extension" target="_blank">How to install it</a>. A test run checks the extension and shows records that exist already.',
 				name: 'extensionNotice',
 				type: 'notice',
 				default: '',
@@ -410,7 +431,8 @@ export class OneCTrigger implements INodeType {
 					{ name: 'Unposted', value: 'unposted' },
 				],
 				default: ['created', 'posted'],
-				description: 'What starts the workflow',
+				description:
+					'What starts the workflow. A document that is saved first and posted later gives an event for each. For one run per document choose Posted alone.',
 				displayOptions: { show: { watch: ['extension'] } },
 			},
 			{
@@ -521,14 +543,11 @@ export class OneCTrigger implements INodeType {
 	methods = { loadOptions: { getDocumentSets, getFields, getObjectSets } };
 
 	async poll(this: IPollFunctions): Promise<INodeExecutionData[][] | null> {
-		let failure: unknown;
 		try {
-			const outcome = await pollOnce(this);
-			if (!(outcome instanceof OneCError)) return outcome.length > 0 ? [outcome] : null;
-			failure = outcome;
+			const items = await pollOnce(this);
+			return items.length > 0 ? [items] : null;
 		} catch (error) {
-			failure = error;
+			throw toNodeError(this, error, 0, false);
 		}
-		throw toNodeError(this, failure, 0, false);
 	}
 }

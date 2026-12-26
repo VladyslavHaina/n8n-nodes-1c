@@ -163,6 +163,11 @@ function dispatch(
 			return answer('failure\nToo many failed logins', 429);
 		}
 		recordFailure(state, key, req.now);
+		if (state.failures.get(key)?.count === LOGIN_FAILURES_MAX) {
+			warnings.push(
+				`${LOGIN_FAILURES_MAX} wrong exchange logins from ${address}: locked for a while.`,
+			);
+		}
 		return wrongLogin();
 	}
 	if (mode === 'checkauth') {
