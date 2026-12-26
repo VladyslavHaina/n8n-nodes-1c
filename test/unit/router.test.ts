@@ -357,6 +357,40 @@ test(
 	},
 );
 
+test(
+	'a field that is new in 1C can be written, once the description is a minute old',
+	T,
+	async (t) => {
+		t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+		const mock = await start(t);
+		const reads = () => mock.log.filter((entry) => entry.path.endsWith('/$metadata')).length;
+		const old = edmx(MODEL).replace(/<Property Name="Комментарий"[^>]*\/>/g, '');
+		mock.set({ failNext: { status: 200, body: old } });
+		const write = async (data: IDataObject) =>
+			await run(
+				context(mock, {
+					parameters: {
+						resource: 'record',
+						operation: 'update',
+						entitySet: 'Document_ЗаказКлиента',
+						key: IDS.orderDraft,
+						data,
+					},
+					access: 'readWrite',
+				}),
+			);
+		const refused = /cannot be written to Document_ЗаказКлиента: Комментарий\./;
+		await assert.rejects(write({ Комментарий: 'nou' }), refused);
+		assert.equal(reads(), 1);
+		t.mock.timers.tick(60_000);
+		// A field that the description has and nobody can write is no reason to read it again.
+		await assert.rejects(write({ Posted: true }), /use the Post operation/);
+		assert.equal(reads(), 1);
+		assert.equal((await write({ Комментарий: 'nou' }))[0].json.Комментарий, 'nou');
+		assert.equal(reads(), 2);
+	},
+);
+
 test('an action that has sent a write does not run again for a fresh name', T, async (t) => {
 	t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
 	const mock = await start(t);

@@ -416,6 +416,7 @@ async function prepare(
 		lookUp || types.has(name) ? fieldFor(types, name) : undefined;
 	const refused = new Set<string>();
 	const places = new Set<string>();
+	let unknown = false;
 	for (const [name, value] of Object.entries(data)) {
 		const rowFields = t.sections.get(name);
 		const field = fieldIn(t.fields, name);
@@ -423,6 +424,7 @@ async function prepare(
 			if (field === undefined || !writable(t, field) || (field !== name && field in data)) {
 				refused.add(name);
 				places.add(t.set);
+				unknown ||= field === undefined;
 			}
 		} else if (Array.isArray(value)) {
 			for (const row of value.filter(isRow)) {
@@ -432,6 +434,7 @@ async function prepare(
 					if ((column === undefined && cell !== 'Ref_Key') || twice) {
 						refused.add(`${name}.${cell}`);
 						places.add(name);
+						unknown ||= column === undefined;
 					}
 				}
 			}
@@ -441,9 +444,10 @@ async function prepare(
 		const state = [...refused].some((name) => PROCESS_STATE.has(name) && t.fields.has(name))
 			? ' Started, Completed and Executed change when a user starts the process or completes the task in 1C.'
 			: '';
-		throw invalid(
-			`Data has fields that cannot be written to ${t.set}: ${[...refused].join(', ').slice(0, 300)}. Use field names from the 1C metadata. ${[...places].map((place) => namesFor(t, place)).join(' ')} 1C sets Ref_Key, DataVersion, Predefined and PredefinedDataName itself.${state} To post a document use the Post operation, not Posted, and for DeletionMark use Set Deletion Mark. IsFolder can be written only on catalogs.`,
-		);
+		// A name that the kept description lacks may be new in 1C: with this code the description is read again.
+		throw oneCError(unknown ? 'NAME_NOT_FOUND' : 'INVALID_INPUT', {
+			message: `Data has fields that cannot be written to ${t.set}: ${[...refused].join(', ').slice(0, 300)}. Use field names from the 1C metadata. ${[...places].map((place) => namesFor(t, place)).join(' ')} 1C sets Ref_Key, DataVersion, Predefined and PredefinedDataName itself.${state} To post a document use the Post operation, not Posted, and for DeletionMark use Set Deletion Mark. IsFolder can be written only on catalogs.`,
+		});
 	}
 	if (lookUp) await findLinks(ctx, await ctx.model(), [{ set: t.set, data }]);
 	const body: Row = {};

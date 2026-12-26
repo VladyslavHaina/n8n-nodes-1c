@@ -659,7 +659,10 @@ test('version 1 takes only keys and never looks a link up', T, async (t) => {
 	const unknown = (names: RegExp) => fails('INVALID_INPUT', names);
 	await assert.rejects(
 		v1({ Контрагент: 'Alfa-Trade SRL', Товары: [{ Номенклатура: IDS.samsung }] }),
-		unknown(/cannot be written to Document_ЗаказКлиента: Контрагент, Товары\.Номенклатура\./),
+		fails(
+			'NAME_NOT_FOUND',
+			/cannot be written to Document_ЗаказКлиента: Контрагент, Товары\.Номенклатура\./,
+		),
 	);
 	const notKey = /^Data field Контрагент_Key: Not a valid GUID/;
 	await assert.rejects(v1({ Контрагент_Key: 'Alfa-Trade SRL' }), unknown(notKey));

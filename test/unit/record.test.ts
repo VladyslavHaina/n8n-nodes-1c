@@ -523,7 +523,7 @@ test(
 			run(mock, 'create', { entitySet, idempotencyKey: 'k-1', data: data as IDataObject });
 		await assert.rejects(
 			create(ORDERS, { Комментарий: 'x', Цвет: 'red', Товары: [{ Размер: 'M' }] }),
-			fails('INVALID_INPUT', /Цвет, Товары\.Размер\./),
+			fails('NAME_NOT_FOUND', /Цвет, Товары\.Размер\./),
 		);
 		await assert.rejects(
 			create(ORDERS, { Posted: true, DeletionMark: false, DataVersion: 'x' }),

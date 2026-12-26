@@ -193,19 +193,23 @@ test('a wrong table or field on the form is refused and nothing is written', T, 
 			idempotencyKey: 'web-2',
 			columns: columns as IDataObject,
 		});
-	const cases: Array<[unknown, RegExp]> = [
+	const cases: Array<[unknown, RegExp, string?]> = [
 		[form({ Товары: '[{"Количество": 1' }), /^Data field Товары is a tabular section: give it as/],
 		[form({ Товары: '{"Количество": 1}' }), /give it as a list of row objects/],
 		[form({ Товары: ['Tricou'] }), /give it as a list of row objects/],
 		[form({ Товары: [{ Количество: 'două' }] }), /^Data field Товары\.Количество: Numbers must/],
-		[form({ Товары: [{ Cantitate: 1 }] }), /Товары\.Cantitate\. Use field names/],
-		[form({ Цвет: 'roșu' }), /cannot be written to Document_ЗаказКлиента: Цвет\./],
+		[form({ Товары: [{ Cantitate: 1 }] }), /Товары\.Cantitate\. Use field names/, 'NAME_NOT_FOUND'],
+		[
+			form({ Цвет: 'roșu' }),
+			/cannot be written to Document_ЗаказКлиента: Цвет\./,
+			'NAME_NOT_FOUND',
+		],
 		[form({ Posted: true }), /: Posted\. .*To post a document use the Post operation/],
 		[form({ СуммаДокумента: '12,5' }), /^Data field СуммаДокумента: Numbers must be written/],
 		['Description', /^Fields must be filled in the form\.$/],
 	];
-	for (const [columns, message] of cases) {
-		await assert.rejects(create(columns), fails('INVALID_INPUT', message));
+	for (const [columns, message, code = 'INVALID_INPUT'] of cases) {
+		await assert.rejects(create(columns), fails(code, message));
 	}
 	assert.equal(writes(mock).length, 0);
 });
@@ -225,7 +229,7 @@ test('the error for a wrong name lists the right ones, at most 30', T, async (t)
 	});
 	await assert.rejects(
 		create({ Сума: 1 }),
-		fails('INVALID_INPUT', /ЗаказКлиента takes Number, Date, .*СуммаДокумента, .*Товары\. /),
+		fails('NAME_NOT_FOUND', /ЗаказКлиента takes Number, Date, .*СуммаДокумента, .*Товары\. /),
 	);
 	const { ctx } = context(mock, {
 		parameters: { entitySet: CLIENTS, idempotencyKey: 'n', ...json({ X: 1 }) },
@@ -235,7 +239,7 @@ test('the error for a wrong name lists the right ones, at most 30', T, async (t)
 	await assert.rejects(
 		runRecord(ctx, 'create'),
 		fails(
-			'INVALID_INPUT',
+			'NAME_NOT_FOUND',
 			/takes Поле1, .*Поле30 and 5 more, which Metadata > Describe Object lists\./,
 		),
 	);
@@ -352,12 +356,12 @@ test(
 		const row = { Номенклатура_Key: IDS.samsung, Количество: 1 };
 		await assert.rejects(
 			update({ Комментарий: 'x', Товары: [row, { ...row, Колличество: 5 }] }),
-			fails('INVALID_INPUT', /cannot be written to Document_ЗаказКлиента: Товары\.Колличество\./),
+			fails('NAME_NOT_FOUND', /cannot be written to Document_ЗаказКлиента: Товары\.Колличество\./),
 		);
 		// A name that belongs to no link of the row is a mistake too, not a name this node added.
 		await assert.rejects(
 			update({ Товары: [{ ...row, Размер_Name: 'M' }] }),
-			fails('INVALID_INPUT', /Товары\.Размер_Name\./),
+			fails('NAME_NOT_FOUND', /Товары\.Размер_Name\./),
 		);
 		assert.equal(writes(mock).length, 0);
 		const extra = { Posted: true, DeletionMark: true, DataVersion: 'x', phone: '022', tags: ['a'] };
@@ -419,7 +423,7 @@ test('broken or wrong JSON is refused before any request for data', T, async (t)
 	}
 	await assert.rejects(
 		update({ Ref_Key: IDS.samsung, Контрагент_Name: 'x', IsFolder: true }),
-		fails('INVALID_INPUT', /: Ref_Key, Контрагент_Name, IsFolder\. Use field names/),
+		fails('NAME_NOT_FOUND', /: Ref_Key, Контрагент_Name, IsFolder\. Use field names/),
 	);
 	await assert.rejects(
 		update({ Комментарий: { text: 'x' } }),
