@@ -403,7 +403,7 @@ tries it and saves nothing.
   alone gives one total. Accounting totals always come with their account. 1C promises no order: add a Sort. It cannot
   filter a total, such as debts above 1,000: put a Filter node after this one.
 - **Save Row and Delete Row** work only for registers that people fill in by hand; else create the document that fills
-  it. The same key replaces the row. An empty number stops Save Row: write `?? 0` only where 0 is right.
+  it. The same key replaces the row. A number that gets nothing stops Save Row: write `?? 0` only where 0 is right.
 - **In a currency rate** fill in Кратность (Multiplier): 1, or the nominal of the bank. With 0 in it 1C cannot count.
 
 ### Products
