@@ -651,6 +651,12 @@ const FILLED_BY_1C = new Set(['Number', 'Code']);
 // Contacts and added fields have entries of their own, and 1C itself keeps the translations.
 const LIBRARY_TABLES = new Set([...ADDED_TABLES, 'Представления', 'Presentations']);
 
+/**
+ * n8n shows the last notice it got also in place of the fields that Map Automatically hides, and an empty one does not
+ * replace it. So a form with fields has one that is true there.
+ */
+const AUTOMATIC = 'Name the input fields as Map Each Column Manually shows them.';
+
 /** n8n takes away a form whose list failed without a word, so what went wrong stands in its place. */
 async function mapped(
 	fn: ILoadOptionsFunctions,
@@ -813,7 +819,8 @@ const getRecordColumns: Mapping = async function () {
 				'columns',
 				fields.map((one) => ({ ...one, displayName: names.get(one) as string })),
 			),
-			emptyFieldsNotice: 'This object has no fields that can be written.',
+			emptyFieldsNotice:
+				fields.length === 0 ? 'This object has no fields that can be written.' : AUTOMATIC,
 		};
 	});
 };
@@ -850,7 +857,10 @@ async function rowFields(
 				...(isKey(one) && isSwitch(one) ? { type: 'options', options: YES_NO } : {}),
 			}),
 		);
-		return { fields: untouched(fn, onlyKeys ? 'rowKeys' : 'rowColumns', fields) };
+		return {
+			fields: untouched(fn, onlyKeys ? 'rowKeys' : 'rowColumns', fields),
+			emptyFieldsNotice: AUTOMATIC,
+		};
 	});
 }
 

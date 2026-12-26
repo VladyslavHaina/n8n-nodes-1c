@@ -453,8 +453,30 @@ test('the form of a register row requires its keys', T, async (t) => {
 	const stock = await form(mock, 'getRowColumns', { register: picked(STOCK) });
 	assert.deepEqual(stock, {
 		fields: [],
-		emptyFieldsNotice: 'This register gets its rows from documents, so it cannot be written to.',
+		emptyFieldsNotice:
+			'This register gets its rows from documents, so it cannot be written to.',
 	});
+});
+
+test('the notice of a form with fields is true for Map Automatically', T, async (t) => {
+	const mock = await start(t);
+	for (const [method, parameters] of [
+		['getRecordColumns', { operation: 'create', object: picked(ORDER) }],
+		['getRecordColumns', { operation: 'createOrUpdate', object: picked(ORDER) }],
+		['getRecordColumns', { operation: 'update', object: picked(ORDER) }],
+		['getRowColumns', { register: picked(RATES) }],
+		['getRowKeys', { register: picked(RATES) }],
+	] as Array<[keyof typeof resourceMapping, IDataObject]>) {
+		const { fields, emptyFieldsNotice } = await form(mock, method, parameters);
+		assert.ok(fields.length > 0);
+		assert.equal(
+			emptyFieldsNotice,
+			'Name the input fields as Map Each Column Manually shows them.',
+			method,
+		);
+	}
+	const { emptyFieldsNotice } = await form(mock, 'getRecordColumns', { operation: 'create' });
+	assert.equal(emptyFieldsNotice, 'Choose the object first.');
 });
 
 test('Found in This 1C fills in what is sure and asks the rest', T, async (t) => {
