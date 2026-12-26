@@ -7,12 +7,15 @@ import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
+import { runMetadata } from '../../nodes/OneC/actions/metadata';
 import { OneCConnectorTrigger } from '../../nodes/OneCConnectorTrigger/OneCConnectorTrigger.node';
 import type { Reply } from '../../nodes/shared/connector';
 import { Connector, frame, roleKey, roleOf, unframe } from '../../nodes/shared/connector';
 import { normalizeCredentials } from '../../nodes/shared/credentials';
 import { hsRequest } from '../../nodes/shared/odata/client';
 import { OneCError } from '../../nodes/shared/odata/errors';
+import { nowLocal } from '../../nodes/shared/odata/literals';
+import { createActionContext } from '../helpers/action-context.cjs';
 import { pressTest } from '../helpers/credential-test.cjs';
 import { createExecuteContext, createWebhookContext } from '../helpers/fake-context.cjs';
 
@@ -103,6 +106,31 @@ test('a cancelled request leaves the queue', async () => {
 	gone.abort();
 	await asked;
 	assert.equal(word(await c['1c']({ poll: 'p', wait: 0.1 }, NONE, live())), 'none');
+});
+
+test('what n8n waits for no more never goes to 1C, and leaves the memory', async (t) => {
+	t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+	const c = new Connector();
+	const poll = async (head: object) => word(await c['1c']({ wait: 0.05, ...head }, NONE, live()));
+	const gone = new AbortController();
+	const asked = c.n8n(call('a', { timeout: 60 }), Buffer.from('a login'), gone.signal);
+	assert.equal(await poll({ poll: 'p', last: '' }), 'call');
+	gone.abort();
+	await asked;
+	t.mock.timers.tick(61_000);
+	// It got lost on the way to 1C, but by now nobody waits for it.
+	assert.equal(await poll({ poll: 'p', last: 'the one before' }), 'none');
+	t.mock.timers.tick(30_000);
+	await poll({ poll: 'p' });
+	const { bytes, calls } = c as unknown as { bytes: number; calls: Map<string, unknown> };
+	assert.deepEqual([bytes, calls.size], [0, 0]);
+
+	const waiting = new AbortController();
+	const late = c.n8n(call('b', { timeout: 60 }), NONE, waiting.signal);
+	t.mock.timers.tick(61_000);
+	assert.equal(await poll({ poll: 'q' }), 'none');
+	waiting.abort();
+	assert.equal(word(await late), 'busy');
 });
 
 test('no answer, a second base, an answer above the limit', async () => {
@@ -349,6 +377,22 @@ test('an AI agent does not learn how 1C is connected', TIMEOUT, async (t) => {
 	);
 	const agent = await failure(hsRequest(node(site.url, true), request));
 	assert.equal(agent.message, '1C rejected the user name or password.');
+});
+
+test('Check Connection works through a connector without a web server', TIMEOUT, async (t) => {
+	const site = await startSite(t);
+	startOneC(t, site.url, ({ path }) => {
+		const info = String(path).endsWith('/info');
+		const json = { version: '1.2.0', time: nowLocal('Europe/Chisinau'), capabilities: {} };
+		return info ? Buffer.from(JSON.stringify(json)) : { error: 'no web server', code: 'no-web' };
+	});
+	const raw = { ...CREDENTIAL, baseUrl: site.url, password: '', timeZone: 'Europe/Chisinau' };
+	const { ctx } = createActionContext({ credentials: { oneCODataApi: raw } });
+	const [{ json }] = await runMetadata(ctx, 'checkConnection');
+	assert.equal(json.connection, 'connector');
+	const [problem, ...others] = json.problems as string[];
+	assert.match(problem, /^Records, registers and products do not work\. This 1C has no web server/);
+	assert.deepEqual(others, []);
 });
 
 test('Test of the credential asks the extension, and says what is wrong', TIMEOUT, async (t) => {

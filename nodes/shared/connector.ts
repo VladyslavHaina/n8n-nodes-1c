@@ -166,6 +166,8 @@ function connectorCode(answer: unknown): unknown {
 	return (answer as { headers?: Head } | undefined)?.headers?.[CONNECTOR_HEADER];
 }
 
+/** n8n waits for it no more, so 1C must not run it either. */
+const isOver = ({ expires }: Call) => expires <= Date.now();
 const isPart = (head: Head) => Number(head.part ?? 1) < Number(head.parts ?? 1);
 
 async function hold(waiter: { wake?: () => void }, ms: number, gone: AbortSignal): Promise<void> {
@@ -213,7 +215,7 @@ export class Connector {
 			this.drop(id);
 			return call.answer;
 		}
-		const expired = Date.now() >= call.expires;
+		const expired = isOver(call);
 		if (!expired && call.takenBy) return problem(202, 'wait');
 		if (!expired && this.online() && !gone.aborted) return problem(202, 'wait');
 		this.drop(id);
@@ -231,6 +233,7 @@ export class Connector {
 		if (!head.poll) return this.checked();
 		this.base = base;
 		this.seen = Date.now();
+		this.sweep();
 		this.accept(head, body);
 		const wait = Math.min(Number(head.wait) * 1000 || 0, HOLD_MS);
 		if (wait <= 0) return problem(204, 'ok');
@@ -238,16 +241,15 @@ export class Connector {
 		// A loop names the last request it received. One that went to it after that got lost on the way, so it may go out again.
 		for (const call of this.calls.values()) {
 			if (call.takenBy !== loop || call.answer || typeof head.last !== 'string') continue;
-			if (head.last === call.head.id) continue;
+			if (head.last === call.head.id || isOver(call)) continue;
 			call.takenBy = '';
 			this.queue.unshift(call);
 		}
 
 		const poll: Poll = { loop, wake: () => undefined };
 		this.polls.push(poll);
-		const next = this.queue.shift();
-		if (next) this.give(next);
-		else {
+		while (!poll.call && this.queue.length > 0) this.give(this.queue.shift() as Call);
+		if (!poll.call) {
 			await hold(poll, wait, gone);
 			const at = this.polls.indexOf(poll);
 			if (at >= 0) this.polls.splice(at, 1);
@@ -276,17 +278,19 @@ export class Connector {
 		return (
 			this.polls.length > 0 ||
 			Date.now() - this.seen < SEEN_MS ||
-			[...this.calls.values()].some(
-				(call) => call.takenBy && !call.answer && call.expires > Date.now(),
-			)
+			[...this.calls.values()].some((call) => call.takenBy && !call.answer && !isOver(call))
 		);
 	}
 
-	private add(id: string, head: Head): Call | undefined {
-		// Whatever became of the node that asked, its request leaves the memory.
-		for (const [old, { expires }] of this.calls) {
-			if (Date.now() > expires + HOLD_MS) this.drop(old);
+	/** Whatever became of the node that asked, its request leaves the memory, with the login in it. */
+	private sweep(): void {
+		for (const [id, { expires }] of this.calls) {
+			if (Date.now() > expires + HOLD_MS) this.drop(id);
 		}
+	}
+
+	private add(id: string, head: Head): Call | undefined {
+		this.sweep();
 		if (this.calls.size >= MAX_CALLS) return undefined;
 		const timeout = Math.min(Number(head.timeout) || 60, MAX_TIMEOUT_S) * 1000;
 		const call: Call = {
@@ -328,6 +332,7 @@ export class Connector {
 	}
 
 	private give(call: Call): void {
+		if (isOver(call)) return;
 		// The newest call of 1C: an older one may hang on a connection that is long dead.
 		const poll = this.polls.pop();
 		if (!poll) {
