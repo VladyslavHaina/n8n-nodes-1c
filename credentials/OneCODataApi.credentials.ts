@@ -177,6 +177,10 @@ export class OneCODataApi implements ICredentialType {
 			throw outside;
 		}
 		const url = new URL(target);
+		// After a 401 n8n signs the same options once more, and these already go to the connector.
+		if (creds.connectorKey !== undefined && target === creds.origin + creds.basePath) {
+			return requestOptions;
+		}
 		const insidePublication =
 			url.pathname.startsWith(`${creds.basePath}/odata/standard.odata/`) ||
 			url.pathname.startsWith(`${creds.basePath}/hs/`);
