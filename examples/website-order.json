@@ -1,0 +1,219 @@
+{
+	"name": "1C: website order with customer",
+	"nodes": [
+		{
+			"name": "Set Up",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [-20, -320],
+			"parameters": {
+				"content": "## Website order with customer\n1. In both 1C nodes choose your credential (Access: Read and write) and your own objects. Another object empties the form: fill it again. The same object: press the round arrow beside Values to Send.\n2. In the webhook choose a Header Auth credential, and give its name and value to the website.\n3. The website sends one order as `{\"order_number\": \"1042\", \"customer\": {\"name\", \"fiscal_code\"}, \"items\": [{\"sku\", \"quantity\", \"price\"}]}`.\n4. `[0]` in a table column stands for every row. The node counts no sums and no VAT: give them.\n5. The order is saved as a draft. Turn on Post Document when the figures are right.",
+				"width": 800,
+				"height": 270
+			}
+		},
+		{
+			"name": "Order from the Website",
+			"type": "n8n-nodes-base.webhook",
+			"typeVersion": 2.1,
+			"position": [0, 0],
+			"webhookId": "0c6a4a55-5a0f-4a0e-9b1e-3f6f1f0f6c11",
+			"parameters": {
+				"httpMethod": "POST",
+				"path": "shop-order",
+				"authentication": "headerAuth",
+				"responseMode": "responseNode",
+				"options": {}
+			}
+		},
+		{
+			"name": "Customer",
+			"type": "@polidataverse/n8n-nodes-1c.oneC",
+			"typeVersion": 3,
+			"position": [260, 0],
+			"parameters": {
+				"resource": "record",
+				"operation": "createOrUpdate",
+				"object": {
+					"__rl": true,
+					"mode": "list",
+					"value": "Catalog_Контрагенты"
+				},
+				"columns": {
+					"mappingMode": "defineBelow",
+					"value": {
+						"Description": "={{ $json.body.customer.name }}",
+						"КодФискальный": "={{ $json.body.customer.fiscal_code }}"
+					},
+					"matchingColumns": ["КодФискальный"],
+					"schema": [
+						{
+							"id": "Description",
+							"displayName": "Наименование *",
+							"required": false,
+							"defaultMatch": false,
+							"canBeUsedToMatch": true,
+							"display": true,
+							"type": "string",
+							"removed": false
+						},
+						{
+							"id": "КодФискальный",
+							"displayName": "Фискальный код",
+							"required": false,
+							"defaultMatch": false,
+							"canBeUsedToMatch": true,
+							"display": true,
+							"type": "string",
+							"removed": false
+						}
+					],
+					"attemptToConvertTypes": false,
+					"convertFieldsToString": false
+				},
+				"options": {}
+			}
+		},
+		{
+			"name": "Order",
+			"type": "@polidataverse/n8n-nodes-1c.oneC",
+			"typeVersion": 3,
+			"position": [520, 0],
+			"parameters": {
+				"resource": "record",
+				"operation": "create",
+				"object": {
+					"__rl": true,
+					"mode": "list",
+					"value": "Document_ЗаказКлиента"
+				},
+				"startFrom": "empty",
+				"sourceId": "=shop-order-{{ $('Order from the Website').item.json.body.order_number }}",
+				"columns": {
+					"mappingMode": "defineBelow",
+					"value": {
+						"Контрагент": "={{ $json.Ref_Key }}",
+						"СуммаДокумента": "={{ $('Order from the Website').item.json.body.items.reduce((sum, row) => sum + row.quantity * row.price, 0) }}",
+						"Товары.Номенклатура": "={{ $('Order from the Website').item.json.body.items[0].sku }}",
+						"Товары.Количество": "={{ $('Order from the Website').item.json.body.items[0].quantity }}",
+						"Товары.Цена": "={{ $('Order from the Website').item.json.body.items[0].price }}",
+						"Товары.Сумма": "={{ $('Order from the Website').item.json.body.items[0].quantity * $('Order from the Website').item.json.body.items[0].price }}"
+					},
+					"matchingColumns": [],
+					"schema": [
+						{
+							"id": "Контрагент",
+							"displayName": "Клиент (name or code) *",
+							"required": false,
+							"defaultMatch": false,
+							"canBeUsedToMatch": true,
+							"display": true,
+							"type": "string",
+							"removed": false
+						},
+						{
+							"id": "СуммаДокумента",
+							"displayName": "Сумма документа",
+							"required": false,
+							"defaultMatch": false,
+							"canBeUsedToMatch": true,
+							"display": true,
+							"type": "number",
+							"removed": false
+						},
+						{
+							"id": "Товары.Номенклатура",
+							"displayName": "Товары › Номенклатура (name or code)",
+							"required": false,
+							"defaultMatch": false,
+							"canBeUsedToMatch": false,
+							"display": true,
+							"removed": false
+						},
+						{
+							"id": "Товары.Количество",
+							"displayName": "Товары › Количество",
+							"required": false,
+							"defaultMatch": false,
+							"canBeUsedToMatch": false,
+							"display": true,
+							"removed": false
+						},
+						{
+							"id": "Товары.Цена",
+							"displayName": "Товары › Цена",
+							"required": false,
+							"defaultMatch": false,
+							"canBeUsedToMatch": false,
+							"display": true,
+							"removed": false
+						},
+						{
+							"id": "Товары.Сумма",
+							"displayName": "Товары › Сумма",
+							"required": false,
+							"defaultMatch": false,
+							"canBeUsedToMatch": false,
+							"display": true,
+							"removed": false
+						}
+					],
+					"attemptToConvertTypes": false,
+					"convertFieldsToString": false
+				},
+				"post": false,
+				"options": {}
+			}
+		},
+		{
+			"name": "Answer the Website",
+			"type": "n8n-nodes-base.respondToWebhook",
+			"typeVersion": 1.5,
+			"position": [780, 0],
+			"parameters": {
+				"respondWith": "json",
+				"responseBody": "={{ { order: $json.Number, key: $json.Ref_Key, repeated: $json._replayed === true } }}",
+				"options": {}
+			}
+		}
+	],
+	"connections": {
+		"Order from the Website": {
+			"main": [
+				[
+					{
+						"node": "Customer",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Customer": {
+			"main": [
+				[
+					{
+						"node": "Order",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Order": {
+			"main": [
+				[
+					{
+						"node": "Answer the Website",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		}
+	},
+	"settings": {
+		"executionOrder": "v1"
+	},
+	"pinData": {}
+}

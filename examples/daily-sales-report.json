@@ -1,0 +1,97 @@
+{
+	"name": "1C: daily sales report",
+	"nodes": [
+		{
+			"name": "Set Up",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [-20, -270],
+			"parameters": {
+				"content": "## Daily sales report\n1. In 1C open the sales report, set it up as you like it and save the settings (Сохранить вариант отчета).\n2. In the 1C node choose your credential, the report and these settings. It needs the 1C extension.\n3. In Send Email choose your mail credential, the sender and who gets it.\n4. Press Execute once, then Publish. In Settings of the workflow check the time zone: it runs at 8:00 there.",
+				"width": 640,
+				"height": 220
+			}
+		},
+		{
+			"name": "Every Morning",
+			"type": "n8n-nodes-base.scheduleTrigger",
+			"typeVersion": 1.2,
+			"position": [0, 0],
+			"parameters": {
+				"rule": {
+					"interval": [
+						{
+							"field": "days",
+							"triggerAtHour": 8
+						}
+					]
+				}
+			}
+		},
+		{
+			"name": "Sales of Yesterday",
+			"type": "@polidataverse/n8n-nodes-1c.oneC",
+			"typeVersion": 3,
+			"position": [260, 0],
+			"parameters": {
+				"resource": "report",
+				"operation": "run",
+				"report": {
+					"__rl": true,
+					"mode": "list",
+					"value": ""
+				},
+				"settings": "",
+				"period": "yesterday",
+				"format": "pdf",
+				"binaryPropertyName": "data"
+			}
+		},
+		{
+			"name": "Send Email",
+			"type": "n8n-nodes-base.emailSend",
+			"typeVersion": 2.1,
+			"position": [520, 0],
+			"parameters": {
+				"fromEmail": "reports@example.com",
+				"toEmail": "owner@example.com",
+				"subject": "=Sales of {{ $now.minus({ days: 1 }).toFormat('dd.MM.yyyy') }}",
+				"emailFormat": "text",
+				"text": "The report is attached.",
+				"options": {
+					"appendAttribution": false,
+					"attachments": "data"
+				}
+			}
+		}
+	],
+	"connections": {
+		"Every Morning": {
+			"main": [
+				[
+					{
+						"node": "Sales of Yesterday",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Sales of Yesterday": {
+			"main": [
+				[
+					{
+						"node": "Send Email",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		}
+	},
+	"settings": {
+		"executionOrder": "v1",
+		"timezone": "Europe/Chisinau"
+	},
+	"pinData": {}
+}
