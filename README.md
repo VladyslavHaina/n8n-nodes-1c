@@ -198,8 +198,9 @@ File: [`website-order.json`](examples/website-order.json). Access: Read and writ
 3. **1C: Record > Get Many.** Object: customers. Filters: the fiscal code Equals
    `{{ String($json.body.customer.fiscal_code).trim() }}`. In the node's Settings turn on Always Output Data.
 4. **If** `{{ $json.Ref_Key }}` is not empty, go to step 6. Else:
-5. **1C: Record > Create** the customer. Source ID: `shop-customer-` and the trimmed fiscal code, or, without a code,
-   `shop-customer-order-` and the order number. Fields: name and trimmed fiscal code.
+5. **1C: Record > Create** the customer. Source ID, with `code` for the trimmed fiscal code:
+   `{{ code ? 'shop-customer-' + code : 'shop-customer-order-' + … .order_number }}`. Fields: name and trimmed fiscal
+   code. The file has the full expressions.
 6. **1C: Record > Create** the order.
    - Source ID: `shop-order-{{ … .order_number }}`. A second run with the same ID returns the first order.
    - Drag `Ref_Key` of the customer onto the field Клиент (Customer).
@@ -667,7 +668,7 @@ all versions run side by side. Nobody has to move. To move a step, add the node 
 
 **Tested for 0.5.0**
 - More than 1,100 unit tests against a simulated 1C, on every push, and n8n's strict lint.
-- Real 1C 8.3.27 on Linux with Apache 2.4: 187 automatic tests. By hand also prints, files, reports, contacts, commands
+- Real 1C 8.3.27 on Linux with Apache 2.4: 193 automatic tests. By hand also prints, files, reports, contacts, commands
   and saves, in file bases and on a 1C server with PostgreSQL, with Safe mode on and off, and with the library 3.1.12
   (international).
 - Real n8n 3.7.6 with real 1C: orders with customers, products, the tools of an agent, the trigger while n8n was killed
