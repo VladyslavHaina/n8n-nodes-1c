@@ -1435,6 +1435,18 @@ test(
 	},
 );
 
+test('one trigger may watch every object of a large configuration', T, async () => {
+	const ask = (count: number) => ({
+		subscription: 'every-object-of-a-large-one',
+		types: Array.from({ length: count }, (_, i) => (i % 2 ? ORDERS : CLIENTS)),
+		confirm: [],
+		limit: 1,
+	});
+	assert.equal((await extension('events', ask(5000))).status, 200);
+	const tooMany = [400, 'bad_request', 'At most 5000 types in one request.'];
+	assert.deepEqual(await refusal('events', ask(5001)), tooMany);
+});
+
 test('events that n8n did not confirm come again; confirmed ones leave the queue', T, async () => {
 	const state: IDataObject = {};
 	await poll(state, EVENTS);
