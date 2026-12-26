@@ -1,5 +1,5 @@
 import type { IDataObject, INodeExecutionData } from 'n8n-workflow';
-import { MAX_LIMIT } from '../../shared/constants';
+import { MAX_LIMIT, MAX_OR_VALUES } from '../../shared/constants';
 import type { ObjectInfo } from '../../shared/describe';
 import { objectInfo, refuseAddedTables } from '../../shared/describe';
 import { batchVersion, requireExtension, saveBatch } from '../../shared/extension';
@@ -24,7 +24,7 @@ import { keysByRows } from '../../shared/rowQuery';
 import type { ActionContext, ODataModel } from '../../shared/types';
 import { uuidFromKey } from '../../shared/uuid';
 import type { Row } from '../actions/common';
-import { limitsOf, readRows, textOf } from '../actions/common';
+import { chunks, limitsOf, readRows, textOf } from '../actions/common';
 import { runPrintForm } from '../actions/file';
 import {
 	findTogether,
@@ -470,6 +470,8 @@ export const create: Operation = async (ctx) => {
 	const data = dated(ctx, o, form.data);
 	const values = { ...writing(o, ctx, form, more), data, newKey: key, base };
 	const items = await withReason(ctx, o.set, key, runOld(ctx, runRecord, 'create', values));
+	const [{ json }] = items;
+	if (json._replayed === true && json.DeletionMark === true) throw deleted(json, sourceId !== '');
 	return saved(items, o.info, form.rows);
 };
 
@@ -480,6 +482,17 @@ function nameOf(row: Row): string {
 	const more = [code || date.slice(0, 10), row.DeletionMark === true ? 'marked for deletion' : ''];
 	const inside = more.filter(Boolean).join(', ');
 	return `${name || number || String(row.Ref_Key)}${inside ? ` (${inside})` : ''}`;
+}
+
+/** A second run would answer with a record that somebody has deleted, and the data of this run would be lost. */
+function deleted(row: Row, hasId: boolean, place = ''): OneCError {
+	const name = nameOf({ ...row, DeletionMark: false });
+	const which = hasId
+		? `This Source ID belongs to ${name}, which`
+		: `${name}, made from the same source record before,`;
+	return invalid(
+		`${place}${which} is marked for deletion in 1C. Remove the mark, or use another Source ID.`,
+	);
 }
 
 /**
@@ -701,8 +714,33 @@ export const saveTogether: Operation = async (ctx) => {
 			);
 		}
 	});
+	await refuseDeleted(ctx, records, items);
 	return await sendTogether(ctx, records, items);
 };
+
+/** 1C answers only that such a record is there, and saves the others. */
+async function refuseDeleted(ctx: ActionContext, records: Row[], items: Row[]): Promise<void> {
+	const made = items.filter(({ mode }) => mode === 'create');
+	for (const set of new Set(made.map(({ type }) => textOf(type)))) {
+		const types = fieldTypes(await ctx.model(), set);
+		if (!types.has('DeletionMark')) continue;
+		const select = selectList(['Ref_Key', ...SHOWN.filter((name) => types.has(name))]);
+		const keys = made.filter(({ type }) => type === set).map(({ id }) => textOf(id));
+		for (const group of chunks([...new Set(keys)], MAX_OR_VALUES)) {
+			const some = group.map((key) => `Ref_Key eq ${guidLiteral(key)}`).join(' or ');
+			const query: Array<[string, string]> = [
+				['$select', select],
+				['$filter', `(${some}) and DeletionMark eq true`],
+				['$orderby', 'Ref_Key asc'],
+			];
+			const [row] = await fetchRows(ctx.client, entityPath(set), query, 1);
+			if (row === undefined) continue;
+			const key = textOf(row.Ref_Key).toLowerCase();
+			const i = items.findIndex(({ type, id }) => type === set && id === key);
+			throw deleted(row, records[i].sourceId !== undefined, `Record ${i + 1}: `);
+		}
+	}
+}
 
 /** One entry of Save Several Together as the extension takes it. */
 async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<Row> {

@@ -628,6 +628,8 @@ async function create(ctx: ActionContext): Promise<INodeExecutionData[]> {
 		: more === null
 			? await createOnce(ctx, t, key, data)
 			: await createFilled(ctx, t, key, data, more);
+	// Version 3 says itself that somebody has deleted the record since.
+	if (newKey !== null && existing?.DeletionMark === true) return [{ json }];
 	// createOnce also finds what this run itself has saved, after an answer that got lost.
 	const earlier = existing !== undefined || (more !== null && json._replayed === true);
 	return [{ json: post ? { ...json, ...(await postSaved(ctx, t, key, earlier)) } : json }];
