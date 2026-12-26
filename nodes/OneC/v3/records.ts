@@ -22,11 +22,12 @@ import { fetchRows } from '../../shared/odata/paging';
 import type { FieldPath } from '../../shared/odata/path';
 import { fieldPath, resolveFilters } from '../../shared/odata/path';
 import { entityPath, selectList } from '../../shared/odata/url';
+import { inOrder } from '../../shared/output';
 import { keysByRows } from '../../shared/rowQuery';
 import type { ActionContext, ODataModel } from '../../shared/types';
 import { uuidFromKey } from '../../shared/uuid';
 import type { Row } from '../actions/common';
-import { chunks, inOrder, limitsOf, readRows, textOf } from '../actions/common';
+import { chunks, limitsOf, readRows, textOf } from '../actions/common';
 import { runPrintForm } from '../actions/file';
 import {
 	findTogether,

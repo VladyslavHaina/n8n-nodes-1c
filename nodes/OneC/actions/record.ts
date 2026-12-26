@@ -51,7 +51,7 @@ import {
 	searchFilter,
 	selectList,
 } from '../../shared/odata/url';
-import { cleanRecord } from '../../shared/output';
+import { cleanRecord, inOrder } from '../../shared/output';
 import type { ActionContext, ActionRunner, OneCErrorCode } from '../../shared/types';
 import { uuidFromKey } from '../../shared/uuid';
 import type { Row } from './common';
@@ -59,7 +59,6 @@ import {
 	chosenFields,
 	chunks,
 	filterOf,
-	inOrder,
 	isSimple,
 	limitsOf,
 	namesIfPossible,
@@ -231,7 +230,7 @@ function output(row: Row, t: Target, toolMode: boolean, keep?: Set<string>): IDa
 		const lines = named[name];
 		// 1C gives a table row the Ref_Key of its object in a list, and not when the object is read or written by key.
 		if (Array.isArray(lines)) {
-			named[name] = inOrder(lines).map((line) =>
+			named[name] = lines.map((line: unknown) =>
 				isRow(line) ? { Ref_Key: row.Ref_Key, ...withNames(line, types) } : line,
 			);
 		}

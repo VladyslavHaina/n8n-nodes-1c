@@ -55,12 +55,6 @@ export function readRows(ctx: ActionContext, name: string, key: string, label: s
 	return rows;
 }
 
-/** The rows of a table as the document has them. A 1C server can give those of a changed document in any order. */
-export function inOrder(lines: unknown[]): unknown[] {
-	const numberOf = (line: unknown) => Number(isRow(line) ? line.LineNumber : 0);
-	return [...lines].sort((a, b) => numberOf(a) - numberOf(b));
-}
-
 export function chunks<T>(list: T[], size: number): T[][] {
 	return Array.from({ length: Math.ceil(list.length / size) }, (_, i) =>
 		list.slice(i * size, (i + 1) * size),

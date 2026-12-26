@@ -62,6 +62,8 @@ test('the rows of a table come in the order of the document', T, async (t) => {
 		};
 		const compare = { watch: 'compare', compareSet: ORDERS, compareEvents: ['new'] };
 		assert.deepEqual(await sample(1, compare), [1, 2, 10]);
+		const dates = { watch: 'dates', documentType: ORDERS, fields: ['Number', 'Товары'] };
+		assert.deepEqual(await sample(1, dates), [1, 2, 10]);
 		const watch = { objects: [ORDERS], events: ['created'], options: { watch: 'compare' } };
 		assert.deepEqual(await sample(2, watch), [1, 2, 10]);
 	}
