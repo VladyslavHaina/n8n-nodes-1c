@@ -31,7 +31,8 @@ export class OneCV3 implements INodeType {
 	constructor(baseDescription: INodeTypeBaseDescription) {
 		this.description = {
 			...baseDescription,
-			version: 3,
+			// A list: to a default version that is a number n8n adds Custom API Call, which our credential refuses.
+			version: [3],
 			subtitle: '={{ $parameter["operation"] + ": " + $parameter["resource"] }}',
 			defaults: { name: '1C:Enterprise' },
 			usableAsTool: true,
