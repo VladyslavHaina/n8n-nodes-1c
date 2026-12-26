@@ -1,13 +1,15 @@
 // Mock of the HTTP service of our 1C extension (extension/src) at /trade/hs/n8n-polidataverse/v1/<action>, in front
 // of the OData simulator: every other request goes on to the simulator. Statuses, codes, texts and shapes are those of
 // n8n_Сервис, n8n_Данные, n8n_Отчеты and n8n_Библиотека. Like the simulator it imports nothing from nodes/.
-// It does not run queries or reports: they return `table`, cut at the limit as 1C cuts it. POST events is not here.
+// It does not run queries or reports: they return `table`, cut at the limit as 1C cuts it. POST events is not here but
+// in trigger-changes.test. What extension 1.2.0 adds answers only when `version` is that.
 
 /// <reference types="node" />
 
 import { randomBytes, randomUUID } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { describedObject, describedObjects, publish } from './extension-describe.cjs';
 import type { MockOData } from './odata-server.cjs';
 import { IDS, PDF, startMockOData, TRADE_BASE } from './odata-server.cjs';
 
@@ -38,6 +40,10 @@ export interface ExtensionSettings {
 	cells?: unknown;
 	/** What the configuration's own code tells the user while it saves. */
 	messages?: string[];
+	/** The user is no administrator, so POST publish is refused. */
+	notAdmin?: boolean;
+	/** How many times GET result says that the report is not ready yet, after POST report?wait=1. Default: no job. */
+	jobAnswers?: number;
 	/** Answers the next request with this, text and buffers as they are and objects as JSON. */
 	failNext?: {
 		status: number;
@@ -77,8 +83,12 @@ export interface MockExtension {
 	log: ExtensionLog[];
 	odata: MockOData;
 	files: MockFile[];
-	/** What Save Several Together stored, by type and key. */
+	/** What Save Several Together stored, by type and key; a register row by its type and data. */
 	saved: Map<string, Row>;
+	/** What POST publish added. */
+	published: Set<string>;
+	/** The commands that ran: the body of each POST command. */
+	commands: Row[];
 	set(settings: ExtensionSettings): void;
 	/** Refuses the next request as the extension does. */
 	refuseNext(status: number, code: string, message: string, messages?: string[]): void;
@@ -146,6 +156,44 @@ const REPORTS: Record<
 	// It has no data composition schema: its own code draws the table.
 	ОборотнаяВедомость: { title: 'Balanță de verificare' },
 };
+/** The kinds of a parameter or filter field, which 1.2.0 sends beside the words of 1C. */
+const TYPES: Record<string, string[]> = {
+	'Справочник ссылка: Валюты': ['Catalog_Валюты'],
+	'Справочник ссылка: Склады': ['Catalog_Склады'],
+	Строка: ['text'],
+};
+
+const NEW_IN_12 = new Set([
+	'GET describe',
+	'POST publish',
+	'GET commands',
+	'POST command',
+	'GET eventlog',
+	'GET result',
+]);
+export const ADDED_REPORT = '5f0c1f5e-7a52-4a7e-9d0c-5b1f0a7c9e55';
+export const COMMAND = '6f0c1f5e-7a52-4a7e-9d0c-5b1f0a7c9e66/SendReminder';
+const LOG: Row[] = [
+	{
+		time: '2026-12-25T10:20:00',
+		level: 'error',
+		event: '_$Data$_.Post',
+		user: 'Мария',
+		comment: 'Не хватает товара на складе',
+		data: 'Заказ 000000001',
+	},
+	{
+		time: '2026-12-25T10:15:00',
+		level: 'information',
+		event: '_$Data$_.Update',
+		user: 'n8n',
+		comment: '',
+		data: 'Alfa-Trade SRL',
+	},
+];
+const NOT_ADMIN =
+	'Only a 1C administrator can publish objects for OData. Run this once with the login of an administrator (the right Data administration).';
+const isGuid = (text: string) => /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(text);
 
 class Refusal extends Error {
 	constructor(
@@ -222,6 +270,34 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 		},
 	];
 	const saved = new Map<string, Row>();
+	const published = new Set<string>();
+	const commands: Row[] = [];
+	const jobs = new Map<string, { left: number; report: () => Answer }>();
+	const is12 = () => settings.version === '1.2.0';
+
+	/** The key of a record, which since 1.2.0 may also be given by its number, code or name. */
+	function keyOf(type: string, text: string): string {
+		if (!is12() || isGuid(text) || !OBJECTS.has(type)) return text;
+		const known = [...RECORDS, ...saved].filter(([key]) => key.startsWith(`${type}/`));
+		const rows = [
+			...known.map(([key, row]) => ({ ...row, Ref_Key: key.slice(type.length + 1) }) as Row),
+			...(odata.state.rows.get(type) ?? []),
+		].filter((row) => [row.name, row.Number, row.Code, row.Description].includes(text));
+		const keys = [...new Set(rows.map((row) => String(row.Ref_Key)))];
+		if (keys.length === 1) return keys[0];
+		const many = keys.length === 0 ? 'no record' : 'more than one record';
+		return refuse(
+			404,
+			'not_found',
+			`1C has ${many} of ${type} with the number, code or name "${text}". Give its key.`,
+		);
+	}
+
+	const atMost = (list: unknown, max: number, what: string) => {
+		if (is12() && Array.isArray(list) && list.length > max) {
+			refuse(400, 'bad_request', `At most ${max} ${what} in one request.`);
+		}
+	};
 
 	const cut = (limit: unknown): Row => {
 		if (typeof limit !== 'number') return refuse(400, 'bad_request', 'The limit is missing.');
@@ -240,6 +316,7 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 		const given = parameters as Row[];
 		for (const { type } of given) {
 			if (['text', 'number', 'boolean', 'date'].includes(String(type))) continue;
+			if (type === undefined && is12()) continue;
 			if (!OBJECTS.has(String(type)))
 				refuse(404, 'name_not_found', `1C has no object ${String(type)}.`);
 		}
@@ -252,6 +329,7 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 	}
 
 	function batch(body: Row): Row {
+		atMost(body.items, 200, 'records');
 		const written = new Map(saved);
 		const items = (body.items as Row[]).map((item, i) => {
 			try {
@@ -280,7 +358,14 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 
 	function save(item: Row, written: Map<string, Row>): Row {
 		const type = String(item.type);
-		const data = (item.data ?? {}) as Row;
+		let data = (item.data ?? {}) as Row;
+		if (is12() && item.mode === 'save') {
+			if (describedObject(type)?.update !== true || !type.startsWith('InformationRegister_')) {
+				refuse(400, 'bad_request', `${type} is written by documents only.`);
+			}
+			written.set(`${type}/${JSON.stringify(data)}`, data);
+			return { type, result: 'saved' };
+		}
 		const key = `${type}/${String(item.id)}`;
 		if (!OBJECTS.has(type)) refuse(404, 'name_not_found', `1C has no object ${type}.`);
 		const existing = written.get(key) ?? RECORDS.get(key);
@@ -303,6 +388,7 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 			return describe(row, 'posted');
 		}
 		if (!creating && !existing) refuse(404, 'not_found', `1C has no record ${String(item.id)}.`);
+		if (is12()) data = { ...filledFrom(type, item), ...data, ...addedTo(type, item.added) };
 		const now = creating ? undefined : odataRow(item);
 		if (isNew() && item.version !== undefined && item.version !== now?.DataVersion) {
 			refuse(409, 'conflict', 'The record changed in 1C since it was read.');
@@ -322,6 +408,35 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 		return describe(row, creating ? 'created' : 'updated');
 	}
 
+	/** What Create Based On or Copy fills in; `data` wins over it. */
+	function filledFrom(type: string, { basedOn, copyOf }: Row): Row {
+		if (copyOf !== undefined) return find(type, keyOf(type, String(copyOf)), saved);
+		if (basedOn === undefined) return {};
+		const { type: source, id } = basedOn as Row;
+		const { basedOn: allowed = [] } = describedObject(type) as { basedOn?: unknown[] };
+		if (!allowed.includes(source)) {
+			refuse(400, 'bad_request', `${type} cannot be based on ${String(source)}.`);
+		}
+		const row = find(String(source), keyOf(String(source), String(id)), saved);
+		if (source === type) return { ...row, Posted: false };
+		return refuse(
+			422,
+			'refused',
+			'1C filled nothing from this record. Choose Empty Record and fill in the fields yourself.',
+		);
+	}
+
+	function addedTo(type: string, added: unknown): Row {
+		if (added === undefined) return {};
+		const { added: known = [] } = describedObject(type) as { added?: Row[] };
+		for (const key of Object.keys(added as Row)) {
+			if (known.every((one) => one.key !== key)) {
+				refuse(400, 'bad_value', `${type} has no added field ${key}.`);
+			}
+		}
+		return { added };
+	}
+
 	const table = (title: string, format: unknown, limit?: number): Answer => {
 		const cells = settings.cells ?? [['Итого', '', '2598']];
 		if (format === 'cells') {
@@ -333,10 +448,50 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 		return format === 'xlsx' ? fileAnswer(XLSX, `${title}.xlsx`) : fileAnswer(PDF, `${title}.pdf`);
 	};
 
+	const reports = (): typeof REPORTS =>
+		is12()
+			? { ...REPORTS, [ADDED_REPORT]: { ...REPORTS['СписокСкладов'], title: 'Datorii (partener)' } }
+			: REPORTS;
+
 	function reportOf(name: unknown) {
 		return (
-			REPORTS[String(name)] ?? refuse(404, 'name_not_found', `1C has no report ${String(name)}.`)
+			reports()[String(name)] ?? refuse(404, 'name_not_found', `1C has no report ${String(name)}.`)
 		);
+	}
+
+	/** With ?wait=1 a job makes the report, and GET result asks for it. */
+	function reportOrJob({ query: asked }: ExtensionLog, body: Row): Answer {
+		if (!is12() || asked.wait === undefined || settings.jobAnswers === undefined) {
+			return report(body);
+		}
+		const job = randomUUID();
+		jobs.set(job, { left: settings.jobAnswers, report: () => report(body) });
+		return json({ job }, 202);
+	}
+
+	function result(id: string, cancel: boolean): Answer {
+		const job =
+			jobs.get(id) ?? refuse(404, 'not_found', '1C no longer has this job. Run the report again.');
+		if (cancel) {
+			jobs.delete(id);
+			return json({ cancelled: true });
+		}
+		if (job.left === 0) return job.report();
+		job.left--;
+		return json({ job: id }, 202);
+	}
+
+	function runCommand(body: Row): Row {
+		if (body.id !== COMMAND) {
+			refuse(404, 'name_not_found', `1C has no command ${String(body.id)}.`);
+		}
+		const records = (body.records ?? []) as Row[];
+		atMost(records, 200, 'records');
+		for (const { type, id } of records) {
+			find(String(type), keyOf(String(type), String(id)), saved);
+		}
+		commands.push(body);
+		return { result: { Sent: records.length }, messages: settings.messages ?? [] };
 	}
 
 	function report(body: Row): Answer {
@@ -396,8 +551,9 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 		const command =
 			forms.find(({ id }) => id === form) ??
 			refuse(404, 'name_not_found', `${String(type)} has no print form ${String(form)}.`);
+		atMost(ids, 100, 'records');
 		const records = (ids as string[]).map((id) => {
-			const row = find(String(type), id, saved);
+			const row = find(String(type), keyOf(String(type), id), saved);
 			if (command.posted && row.Posted !== true) {
 				refuse(
 					422,
@@ -456,6 +612,14 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 						'The extension runs in safe mode. An administrator can clear Safe mode for it in Configuration extensions.',
 				},
 				pdf: yes,
+				...(is12()
+					? {
+							describe: yes,
+							publish: settings.notAdmin ? { available: false, reason: NOT_ADMIN } : yes,
+							commands: library('additional reports and data processors'),
+							eventLog: yes,
+						}
+					: {}),
 			},
 		};
 	}
@@ -477,36 +641,88 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 			}
 			return parsed as Row;
 		};
-		if (settings.knows === undefined || settings.knows.includes(name)) {
+		const known = is12() || !NEW_IN_12.has(name);
+		if (known && (settings.knows === undefined || settings.knows.includes(name))) {
 			switch (name) {
 				case 'GET info':
 					return json(info());
+				case 'GET describe': {
+					const { name: object } = entry.query;
+					if (!object) return json({ objects: describedObjects() });
+					const text = `1C has no object ${object} that this user may read.`;
+					return json(describedObject(object) ?? refuse(404, 'name_not_found', text));
+				}
+				case 'POST publish': {
+					if (settings.notAdmin) refuse(403, 'access_denied', NOT_ADMIN);
+					const { objects, dryRun } = body() as { objects: string[]; dryRun?: boolean };
+					const done = publish(objects, published, dryRun !== false);
+					if (typeof done === 'object') return json(done);
+					return refuse(404, 'name_not_found', `1C has no object ${done}.`);
+				}
+				case 'GET commands':
+					needLibrary('additional reports and data processors');
+					return json({
+						commands: [{ id: COMMAND, title: 'Reminders: Send a reminder', onRecords: true }],
+					});
+				case 'POST command':
+					return json(runCommand(body()));
+				case 'GET eventlog': {
+					const { from = '', errors, event, user, limit = '50' } = entry.query;
+					const entries = LOG.filter(
+						(row) =>
+							String(row.time) >= from &&
+							(errors !== '1' || row.level === 'error') &&
+							(!event || row.event === event) &&
+							(!user || row.user === user),
+					);
+					return json({ entries: entries.slice(0, Number(limit)) });
+				}
+				case 'GET result':
+					return result(need('job'), entry.query.cancel === '1');
 				case 'POST query':
 					return json(query(body()));
 				case 'POST batch':
 					return json(batch(body()));
 				case 'GET reports':
 					return json({
-						reports: Object.entries(REPORTS).map(([key, { title }]) => ({ name: key, title })),
+						reports: Object.entries(reports()).map(([key, { title }]) => ({ name: key, title })),
 					});
 				case 'GET report': {
 					const key = need('name');
 					const found = reportOf(key);
 					const { variants, parameters, filterFields } =
 						'variants' in found ? found : { variants: [], parameters: [], filterFields: [] };
-					return json({ name: key, variants, parameters, filterFields });
+					const typed = (list: Row[]) =>
+						list.map((one) =>
+							is12() ? { ...one, types: TYPES[String(one.type)] ?? ['other'] } : one,
+						);
+					return json({
+						name: key,
+						variants,
+						parameters: typed(parameters),
+						filterFields: typed(filterFields),
+					});
 				}
 				case 'POST report':
-					return report(body());
+					return reportOrJob(entry, body());
 				case 'GET printforms':
 					return json({
 						printForms: printForms(need('type')).map(({ id, title }) => ({ id, title })),
+						...(is12()
+							? {
+									languages: [
+										{ code: 'ru', title: 'Русский' },
+										{ code: 'ro', title: 'Română' },
+									],
+								}
+							: {}),
 					});
 				case 'POST print':
 					return print(body());
 				case 'GET files': {
 					needLibrary('file');
-					const [type, id] = [need('type'), need('id')];
+					const type = need('type');
+					const id = keyOf(type, need('id'));
 					find(type, id, saved);
 					const own = files.filter(({ owner }) => owner === `${type}/${id}`);
 					return json({ files: own.map(describeFile) });
@@ -521,7 +737,8 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 				}
 				case 'POST file': {
 					needLibrary('file');
-					const [type, id, fileName] = [need('type'), need('id'), need('name')];
+					const [type, fileName] = [need('type'), need('name')];
+					const id = keyOf(type, need('id'));
 					find(type, id, saved);
 					const key = isNew() ? entry.query.key : undefined;
 					const there = files.find(({ Ref_Key }) => Ref_Key === key);
@@ -631,6 +848,8 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 		odata,
 		files,
 		saved,
+		published,
+		commands,
 		set: (changes) => {
 			Object.assign(settings, changes);
 		},
