@@ -569,7 +569,7 @@ test('what a report cannot do is told in the words of the extension', T, async (
 		[
 			{ report: 'СписокСкладов', reportEnd: '2026-12-31' },
 			'422',
-			"The end of the report's period cannot be set here. Set its dates under Parameters or Filters.",
+			'This report takes no period here. Choose Period: As in the Settings, and set dates under Filters.',
 		],
 		[
 			{ reportParameters: { parameters: [{ name: 'Курс', value: '1' }] } },

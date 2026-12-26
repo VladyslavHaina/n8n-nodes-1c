@@ -517,7 +517,7 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 			refuse(
 				422,
 				'not_supported_here',
-				`The ${body.periodStart ? 'start' : 'end'} of the report's period cannot be set here. Set its dates under Parameters or Filters.`,
+				'This report takes no period here. Choose Period: As in the Settings, and set dates under Filters.',
 			);
 		}
 		for (const { name } of body.parameters as Row[]) {
