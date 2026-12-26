@@ -18,12 +18,13 @@ New in the node, version 3:
 
 - **Lists with 1C's own titles,** which can be searched. A record is named by its key, number, code, exact name or a
   link copied in 1C. Filters also take columns of tables and fields of linked records. A day in Filters is the whole
-  day.
+  day, and an empty value stops the node: Is Empty finds the records without one.
 - **One form for all fields,** with the rows of tables: drag the first row of your input onto the columns. Contacts and
   fields that your firm has added are in it too.
-- **Create or Update** finds a record by the fields you choose. **Create** can start from another record, as Create
-  Based On in 1C, or from a copy. **Change State** posts, unposts, marks, starts a process or completes a task.
-  **Update** changes a posted document and posts it again in one step.
+- **Create or Update** finds a record by the fields you choose, and two runs at the same moment make one record.
+  **Create** can start from another record, as Create Based On in 1C, or from a copy. **Change State** posts, unposts,
+  marks, starts a process or completes a task. **Update** changes a posted document and posts it again in one step, and
+  stops when the new rows of a table would lose the items of the old ones.
 - **Product: Get Many** finds by itself where your 1C keeps stock, prices, price types and companies, and asks where
   two answers fit. It can return the whole price list.
 - **Register: Get Rows** reads balances, turnovers, latest values, rows and accounting entries with one form and one
@@ -49,20 +50,36 @@ New around it:
 
 What changes for the workflows you have, without any change of their fields:
 
-- **Reports run as jobs of 1C** with extension 1.2.0, so a slow one no longer stops after three minutes.
+- **Reports run as jobs of 1C** with extension 1.2.0, so a slow one no longer stops after three minutes. In a file base
+  behind a web server with several processes three minutes stay the limit.
+- **A contract, a bank account or a characteristic by name or code** is taken only from the owner in the same data or in
+  the record, such as the client of the order. If only another owner has it, version 2 stops. Before, it saved the
+  document with the contract of another client.
+- **Numbers and dates as text** are taken by extension 1.2.0 only as 12.5 and 2026-01-02. `5,5`, `1 200`, `30 zile` and
+  `2026-1-2T10:00:00` are now refused in the settings and filters of a report, in query parameters and in added fields.
+  Before, 1C cut the numbers to 5, 1 and 30 without a word.
+- **Calculated numbers** are rounded to 15 significant digits, so 10.1 + 20.2 is 30.3, also in filters. The refusal
+  "cannot store … without changing it" and the false warning "1C stored a different value" are gone for them.
+- **The period of a report** with extension 1.2.0 also works where the report has a begin and an end date of its own, so
+  such a report can give other rows than before. A report that takes no period says so.
 - **`null` in JSON data** empties a text, a number or a yes/no field. Before, it was an error.
 - **A link in Data** also takes a link copied in 1C, a numeric code, dotted field names and, with extension 1.2.0, what
   1C itself searches by. `{{ $today }}` in the date of such a link means the whole day.
 - **Errors say more:** a record that is not found by name comes with the names that are close, also of records marked
   for deletion, and with all matches when there are several. Contains on a field with a list of values says to use
   Equals.
-- **Other texts:** "Unknown operation." for an operation that the version does not have, and new texts for posting and
-  marking through Data and for unknown field names. Workflows that compare error texts need a look.
+- **Call HTTP Service** with POST, PUT, PATCH or DELETE that gets no answer now says "It is not known whether 1C did
+  this. Check in 1C before you run it again."
+- **Other texts,** for workflows that compare them: "Unknown operation." for an operation that the version does not have;
+  "Key is empty." in place of "No OData service at this address"; "1C shows no objects yet" for an OData without objects.
+  A refused posting says when an earlier run had saved the document, and that the data of this run was not used. A record
+  that is not found comes with an example of naming it by a field. New texts also for posting and marking through Data,
+  for unknown field names, and for links whose objects are not published.
 - **Check Connection** has the new key `connection`. When only the extension answers, it no longer fails: `problems`
   says why OData does not work.
 - **Plain http works inside your own network,** such as `http://192.168.1.10/trade` or `http://server/trade`. The
   password then travels unencrypted. Outside addresses still need https. The Exchange Trigger accepts http straight
-  from the own network too, but not through a proxy or under a public name.
+  from the own network too, but not through a proxy, under a public name, or when `WEBHOOK_URL` is public or https.
 - **The Test button** of the credential says more about 403, 404 and 503.
 - **Every write needs Access: Read and write,** now checked once more just before anything is sent.
 
@@ -71,11 +88,12 @@ New in the extension 1.2.0:
 - It describes the base for the lists: titles, required fields, lists of values, contacts and added fields.
 - Documents based on another record or as a copy, never posted by themselves. Contacts, added fields and rows of
   independent registers in one transaction with other records.
-- Publishing objects for OData, with a preview; nothing is ever removed. Partners' reports and commands, the event log,
-  languages, signature and stamp of print forms. A record may be given by its number, code or name.
+- Publishing objects for OData, with a preview; nothing is ever removed. Partners' reports and commands, the event log
+  with the newest entry first, languages, signature and stamp of print forms. A record may be given by its number, code
+  or name.
 - Connection to n8n, a form for administrators. An administrator needs the role Access to the n8n service to open it.
 - Limits of its own: 200 records in one save, 100 in one print, 200 for a command, 100 MB for a file, 1,000 lines of
-  the event log, 10,000 events in one poll.
+  the event log, 10,000 events in one poll, 5,000 objects in one trigger.
 
 ## 0.4.0
 

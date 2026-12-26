@@ -26,7 +26,9 @@ website](#exchange-with-a-website) · [From versions 1 and 2 to 3](#from-version
 not](#tested-expected-not-possible) · [Development](#development)
 
 **1C's words:** a *catalog* is a list, such as items or customers. A *register* is a table of stock, prices or
-movements. To *post* a document is to make it count: it then moves stock and money. *Designer* is 1C's Конфигуратор.
+movements. To *post* a document is to make it count: it then moves stock and money. *Designer* is 1C's Конфигуратор. In
+the lists customers are Контрагенты (Counterparties), items Номенклатура (Products), an order Заказ клиента (Sales
+order), and a warehouse Склад (Warehouse).
 
 ## Choose your way
 
@@ -77,8 +79,8 @@ The direct way: n8n opens the address of 1C. OData is 1C's own web interface for
 **The n8n user:**
 1. Create the credential **1C:Enterprise OData API**. Connection: Direct. Publication URL: the address, such as
    `https://1c.example.md/trade`. Fill in Username, Password and 1C Time Zone, such as `Europe/Chisinau`. Access: Read
-   only, or Read and write if n8n shall change something. *You see* "Connection tested successfully", or that OData
-   "publishes no objects" yet. Then step 3 helps.
+   only, or Read and write if n8n shall change something. *You see* "Connection tested successfully", or that 1C "shows
+   no objects yet". Then step 3 helps.
 2. Add the node **1C:Enterprise**, choose **System > Check Connection** and press **Execute step**. *You see* a list
    `problems`. Each line says what is wrong and what to do. An empty list means that all is well.
 3. A new 1C shows no objects to OData. Choose **System > Publish Objects**, then All Catalogs, All Documents and All
@@ -130,7 +132,8 @@ The direct way: n8n opens the address of 1C. OData is 1C's own web interface for
 
 **The 1C administrator, second half:**
 1. In the same form paste the address into **Адрес из узла 1C Connector** (Address from the 1C Connector node).
-2. Choose the user in **Пользователь 1С для n8n** (1C user for n8n).
+2. Choose the user in **Пользователь 1С для n8n** (1C user for n8n). Whoever has the key can act as this user, so take
+   one with only the rights that n8n needs.
 3. Fill in **Адрес этой базы на веб-сервере, если он есть** (Address of this base on the web server, if there is one),
    such as `http://localhost/trade`. Publish it as in [Set up 1C for OData](#set-up-1c-for-odata), steps 1 and 3.
    Without a web server leave it empty.
@@ -149,8 +152,11 @@ see* "Connection tested successfully", at the latest after two minutes. Go on wi
 - **Before an update of 1C** press **Выключить** (Switch off) or block new sessions: else 1C refuses exclusive mode.
 - A copy or a moved base switches the connector off by itself, and the form asks whether this is the working base. In a
   file base this also happens once for each computer that opens the base by another path.
-- n8n needs https, and so does a proxy in front of it. Plain `http` works only straight from your own network, when 1C
-  calls n8n by a private name or address. 1C checks the certificate of n8n against the list of its operating system.
+- **n8n needs https,** and 1C checks its certificate against the list of its operating system. A proxy in front of n8n
+  serves https only and passes `X-Forwarded-For`. Plain `http` works only straight from your own network, when 1C calls
+  n8n by a private name or address and n8n's own webhook address (`WEBHOOK_URL`) is a private `http` one too.
+- When 1C is cut off while it works on a request, the request ends at the node's time limit, up to three minutes, with
+  "not known". After you change the web address, 1C uses the old one for some seconds.
 - n8n must have one process for webhooks. The connector starts no executions.
 
 ### Without the extension
@@ -174,7 +180,8 @@ If n8n asks about an AI tool, press Skip. Then do three things:
 
 - In each 1C node choose your credential.
 - Choose your own objects. The files use names that many trade configurations have, such as `Document_ЗаказКлиента`.
-  Another object empties the form: fill it again. For the same one press the round arrow beside **Values to Send**.
+  Another object empties the form: fill it again. For the same one press the round arrow beside **Values to Send**. If a
+  list shows an error after you chose another credential or object, close the node and open it again.
 - Open **⋯ > Settings** and set the time zone. The import does not take it from the file.
 
 ### 1. Website order with customer
@@ -187,25 +194,28 @@ File: [`website-order.json`](examples/website-order.json). Access: Read and writ
 ```
 
 1. **Webhook:** Method POST, Authentication: Header Auth. Without it anybody could send you orders.
-2. **1C: Record > Get Many.** Object: customers. Filters: the fiscal code Equals
-   `{{ $json.body.customer.fiscal_code }}`. In the node's Settings turn on Always Output Data.
-3. **If** `{{ $json.Ref_Key }}` is not empty, go to step 5. Else:
-4. **1C: Record > Create** the customer. Source ID: `shop-customer-` and the fiscal code. Fields: name and fiscal code.
-5. **1C: Record > Create** the order.
+2. **If** `{{ String($json.body.customer.fiscal_code ?? '').trim() }}` is empty, go to step 5.
+3. **1C: Record > Get Many.** Object: customers. Filters: the fiscal code Equals
+   `{{ String($json.body.customer.fiscal_code).trim() }}`. In the node's Settings turn on Always Output Data.
+4. **If** `{{ $json.Ref_Key }}` is not empty, go to step 6. Else:
+5. **1C: Record > Create** the customer. Source ID: `shop-customer-` and the trimmed fiscal code, or, without a code,
+   `shop-customer-order-` and the order number. Fields: name and trimmed fiscal code.
+6. **1C: Record > Create** the order.
    - Source ID: `shop-order-{{ … .order_number }}`. A second run with the same ID returns the first order.
    - Drag `Ref_Key` of the customer onto the field Клиент (Customer).
-   - Drag the fields of the *first* row of `items` onto the columns of the table: `sku`, `quantity`, `price`. n8n writes
-     `items[0].sku`. In a table column `[0]` stands for every row.
+   - Drag the fields of the *first* row of `items` onto the columns of the table: `quantity` and `price`. n8n writes
+     `items[0].price`. In a table column `[0]` stands for every row.
+   - Name the item by its article, with the name of that field in your 1C: `{{ { Артикул: … .items[0].sku } }}`. The sku
+     alone is enough only with the extension, and where 1C itself searches items by their article.
    - Post Document: off. The order is then a draft that a person can check.
-6. **Respond to Webhook** with the number of the order.
+7. **Respond to Webhook** with the number of the order.
 
-*You see* the order in 1C with all its rows, and their number in `_rows`. Three warnings:
+*You see* the order in 1C with all its rows, and their number in `_rows`. Two warnings:
 
 - **The node counts no sums, no VAT and no total,** as 1C's own window often does. The example gives the sum of each row
   and the total by expressions. Add what else you need, and compare the first order with one made by hand.
 - **Do not use Create or Update for a customer who comes from a website.** Anybody can type the fiscal code of a firm
-  and would so rename it in your 1C. The example changes no customer that 1C has, and keeps the typed name as a comment.
-- **Equals with an empty value finds the records where the field is empty.** So the example stops without a fiscal code.
+  and would so rename it in your 1C. The example keeps the typed name as a comment of the order.
 
 ### 2. Stock and price for a chat
 
@@ -213,9 +223,10 @@ File: [`stock-and-price-chat.json`](examples/stock-and-price-chat.json). Access:
 
 1. **Chat Trigger.** In its options Response Mode is "When Last Node Finishes".
 2. **1C: Product > Get Many.** Search Text: `{{ $json.chatInput }}`. Limit: 5. The field **Found in This 1C** fills
-   itself. A red field is a question: choose the price type, for example. Option Stock Display: In Stock or Out of
-   Stock, so that customers do not see quantities. In Settings turn on Always Output Data.
-3. **Edit Fields** makes one text of the products and returns it as `output`.
+   itself. A red field is a question: choose the price type, and type the currency, such as MDL. Option Stock Display:
+   In Stock or Out of Stock, so that customers do not see quantities. In Settings turn on Always Output Data.
+3. **Edit Fields** makes one text of all products and returns it as `output`. Take this node from the file: its
+   expression is long, and Execute Once is on in its Settings.
 
 *You see*, after **Open chat** and `samsung a15`: "Смартфон Samsung Galaxy A15, in stock, 2999 MDL". It understands a
 name, an article or a code, not a sentence. For sentences put an [AI agent](#ai-agent) between.
@@ -243,7 +254,8 @@ File: [`new-order-message.json`](examples/new-order-message.json). Access: Read 
    somebody corrects and posts again comes again; this lets each order through once.
 3. **Telegram: Send Message.** Text: number, customer and total. Parse Mode: HTML; replace `&`, `<` and `>` in names.
 
-*You see* the message within about a minute after an order is posted. The first poll reports nothing old.
+*You see* the message within about a minute after an order is posted. The first poll reports nothing old. Post the order
+as another 1C user than the one in the credential: the trigger leaves out what that user does.
 
 ### 5. Daily sales report
 
@@ -255,7 +267,7 @@ File: [`daily-sales-report.json`](examples/daily-sales-report.json). Access: Rea
 4. **Send Email** with the option Attachments: `data`.
 
 *You see* the report in your mailbox after you press **Execute**. A report that takes long runs as a job in 1C, up to
-one hour. Format: Rows gives data for a table or a chat instead of a file.
+one hour; [a file base](#limits) can allow less. Format: Rows gives data for a table or a chat instead of a file.
 
 ## Operations by task
 
@@ -287,12 +299,18 @@ Everything that may change 1C needs a credential with Access: Read and write.
 
 ### Naming a record
 
-A field Record, a link in a form, a filter or a parameter takes any of these. If not exactly one matches, the error
-names up to five.
+A field Record, a link in a form, a filter or a parameter takes any of these. If not exactly one matches, the node
+stops, and the error names up to five.
 
 - Its key, `Ref_Key` in the output of other 1C nodes, or a link copied in 1C (`e1cib/data/…`).
-- Its number, its code or its exact name. With the extension also what 1C itself searches by, such as an article.
-- Its fields: `{"Number": "ЗК00-000002", "Date": "2026-11-21"}`, or `{"sourceId": "shop-order-1042"}`.
+- Its number, its code or its exact name. With the extension also what 1C itself searches by, such as an article:
+  version 3 at once, version 2 only when nothing has this number, name or code.
+- Its fields: `{"Артикул": "SM-A155F"}` where 1C does not search by the article,
+  `{"Number": "ЗК00-000002", "Date": "2026-11-21"}`, or `{"sourceId": "shop-order-1042"}`.
+
+A contract, a bank account or a characteristic is looked for only among those of the client, firm or item in the same
+data, and the node stops if only another one has it. When two of them have one of that name, add the owner:
+`{"Description": "…", "Owner": "…"}`.
 
 ### Reading
 
@@ -300,8 +318,9 @@ names up to five.
   `Контрагент.ИНН`, or for a link that can hold several kinds `ДокументОснование.Document_ЗаказКлиента.Number`.
   `Товары.Количество` is a condition on the rows of a table; it finds at most 1,000 records.
 - **A day without a time is the whole day:** Less Than or Equal `2026-12-31` includes that day. `{{ $today }}` means the
-  day too. Dates of other time zones are turned into 1C's time.
-- **Not Equals** leaves out records where the field has no value. A long comment may allow only Contains.
+  day too. Dates of other time zones are turned into 1C's time. A report cannot leave out one day with Not Equals.
+- **An empty value stops the node.** To find records without a value choose Is Empty. Not Equals leaves them out. A long
+  comment may allow only Contains.
 - **Search Text** takes the first four words, with or without diacritics. `televizor LG` does not find `Телевизор LG`.
 - **Order:** documents come newest first. Folders and records marked for deletion come only with their option.
 - **Simplify** (on) puts names beside the keys and leaves out empty fields. Contacts come as `Contacts: {"Email": "…"}`,
@@ -317,13 +336,15 @@ names up to five.
   `1042`, the second order would never be made. A record deleted in 1C for good is made again.
 - **One order is one input item.** Two items with the same Source ID and different data stop the run before anything is
   saved. Do not use Split Out; join items with the Aggregate node.
-- **Rows of a table:** `[0]` stands for each row; for one value in every row write `.first()`. They replace the rows in
-  1C.
+- **Rows of a table:** `[0]` stands for each row; for one value in every row write `.first()`. An update replaces all
+  rows in 1C, so give all columns, not only the new price. The node stops when a link such as the item would be lost.
 - **Create or Update** looks for a record with the same Fields to Match On. None: it is created. One: it is updated, and
   the fields you give are overwritten. Several, or one marked for deletion: the node stops and names them.
 - **Update** changes a posted document and posts it again in one step. This needs the extension with Safe mode off.
   Without it use Change State: Unposted, then Update, then Change State: Posted.
 - **An empty field is left out.** To empty a field in 1C write `null` in More Fields (JSON). An empty date means now.
+- **Contacts and added fields** need the extension. Use the fields that begin with Contact: and Added:, never the rows
+  of their tables. In JSON: `{"contacts": {"Email": null}, "added": {"Credit days": 45}}`.
 - **1C checks no required fields over OData.** A star in the form shows what 1C requires. `_warnings` lists what it cut.
 - **A refused posting** leaves the document saved as a draft. With the extension the error has 1C's reason.
 - **A record that a colleague has open:** without the extension the change is saved, and the colleague's own save then
@@ -340,7 +361,8 @@ names up to five.
   { "object": "Catalog_Контрагенты", "sourceId": "shop-client-7", "data": { "Description": "Beta Test SRL" },
     "contacts": { "Email": "info@example.com" } },
   { "object": "Document_ЗаказКлиента", "sourceId": "shop-order-1042", "post": true,
-    "data": { "Контрагент": { "sourceId": "shop-client-7" }, "Товары": [{ "Номенклатура": "SM-A155F", "Количество": 2 }] } }
+    "data": { "Контрагент": { "sourceId": "shop-client-7" },
+      "Товары": [{ "Номенклатура": { "Артикул": "SM-A155F" }, "Количество": 2 }] } }
 ]
 ```
 
@@ -358,6 +380,8 @@ tries it and saves nothing.
   Group By says what is counted; 1C promises no order, so add a Sort.
 - **Save Row and Delete Row** work only for registers that people fill in by hand. A row with the same key fields is
   replaced. A key with a `/` can be added but not changed or deleted; on a 1C server the same is true for a `?`.
+- **In a currency rate** Кратность (Multiplier) is 1, or the nominal of the bank. Left empty it is saved as 0, with a
+  warning, and 1C cannot count with it.
 
 ### Products
 
@@ -490,7 +514,7 @@ Many, Record Get and Get Many, Register Get Rows, Report Run (rows) and System R
 3. Type the object, the fields, the filters' fields and all options in the node. The model may fill only: Record, Search
    Text, Limit, Period, Start, End, and the values of Filters and Parameters. Write
    `{{ $fromAI('text', 'what the customer asks for') }}` there. The node refuses anything else, and `$json` too.
-4. Choose **Field Names** on every tool. The agent sees only the key and these fields, never tables.
+4. Choose **Field Names** on Record and Register tools. The agent sees only the key and these fields, never tables.
 5. Say in the tool's description which languages the names in 1C have, so that the model tries both.
 
 **What protects you, and what does not:**
@@ -550,12 +574,14 @@ agreement with it and a line in your privacy notice. The agent's rules do not st
 
 ## Limits
 
-- **The extension:** 200 records in one save, 100 in one print, 200 for a command, 100 MB for a file, 1,000 log lines.
+- **The extension:** 200 records in one save, 100 in one print, 200 for a command, 100 MB for a file, 1,000 log lines,
+  5,000 objects in one trigger.
 - **The node:** 1,000 rows with Limit, 100,000 with Return All, 32 MB for one answer, 2 requests at a time for each
   credential. A report or a total that was cut has `truncated: true` in its last row.
 - **The connector:** 50 waiting requests, 5 minutes for one request, four at a time on a 1C server, one in a file base.
 - **A file base serves one request at a time.** One long request makes everybody wait, also colleagues in the browser.
-  Run big reads at night and post at most about 20 documents in one save.
+  Run big reads at night and post at most about 20 documents in one save. Behind a web server with several processes, as
+  Apache on Linux has by default, a report must be ready in 3 minutes. For a longer one use one process or a 1C server.
 - **A 1C that allows one session** (Training version, some free licences) refuses requests that come together. The node
   repeats a read. For a write turn on Retry On Fail; with a Source ID that is safe.
 - **Before 1C is updated or restored,** stop the workflows and restart the web server, also after a restore.
@@ -572,7 +598,7 @@ agreement with it and a line in your privacy notice. The agent's rules do not st
 |---|---|
 | 1C rejected the user name or password | Check both. A base without users rejects every name: create the user first. A wrong password counts as two failed logins in 1C |
 | No OData service at this address, or 1C answered, but OData is off | Check the name of the publication letter by letter. Turn on OData in it and restart the web server |
-| OData is on but publishes no objects | System > Publish Objects |
+| The connection works, but 1C shows no objects yet | System > Publish Objects |
 | … is not in the 1C metadata | Publish the object. The node reads new objects within a minute |
 | The 1C user may not use the extension | Give the role Доступ к сервису n8n, also to a user with full rights |
 | This needs version 1.2.0 of the 1C extension | [Update it](#update-it) |
@@ -595,9 +621,10 @@ CommerceML 2. The **1C:Enterprise Exchange Trigger** takes the place of the webs
    without waiting for the server to confirm the import): with it on, 1C never asks n8n to import. Export full offers.
 4. *You see* one execution for each file that 1C sends.
 
-- **https is required,** except straight from your own network. Behind a proxy set `N8N_PROXY_HOPS` to the number of
-  proxies, and let the proxy send `X-Forwarded-Proto` and `X-Forwarded-For`. Open n8n's port only to the proxy. In nginx
-  set `client_max_body_size 10m;`. Run one webhook process.
+- **https is required.** Plain `http` works only as for [the connector](#1c-without-a-public-address): straight from
+  your own network, with a private `WEBHOOK_URL`. A proxy serves https only and sends `X-Forwarded-Proto` and
+  `X-Forwarded-For`; set `N8N_PROXY_HOPS` to the number of proxies, and open n8n's port only to the proxy. In nginx set
+  `client_max_body_size 10m;`. Run one webhook process.
 - Each item has `kind` (group, product, property, priceType, warehouse, offer) and `fileKind`. In `offerChanges` an
   empty price list or a missing quantity means "not sent", not zero. Delete goods only on `deleted: true`.
 - 1C is told "success" before the workflow runs and does not send a file again. So turn on Retry On Fail.
@@ -630,7 +657,8 @@ all versions run side by side. Nobody has to move. To move a step, add the node 
 | Metadata: Check Connection; HTTP Service: Call | System: Check Connection, Call HTTP Service | |
 
 - **No doubles:** a record that version 2 made with an Idempotency Key is found by version 3 with the same Source ID.
-- **A day in Filters** is the whole day in version 3. In versions 1 and 2 it means midnight.
+- **In Filters** a day is the whole day in version 3, and an empty value stops the node. In versions 1 and 2 a day means
+  midnight, and an empty value finds the records without one.
 - **Stock** in version 3 takes off what is reserved to ship, where 1C has it. Before, you chose that yourself.
 - **The trigger:** a new one is version 2. Version 1 gives two items for an order that is saved and posted at once,
   version 2 one. A new trigger starts from now: publish it before you switch off the old one.
@@ -645,7 +673,7 @@ all versions run side by side. Nobody has to move. To move a step, add the node 
 - Real n8n 3.7.6 with real 1C: orders with customers, products, the tools of an agent, the trigger while n8n was killed
   and 1C was slow, and the connection without a public address, with and without a web server.
 - 50,010 products with stock and prices in 1.4 to 6 seconds. 106,000 orders.
-- The five examples: imported in the editor of n8n 3.7.6, set up as their steps say, and run against the simulated 1C.
+- The five examples: imported in the editor of n8n 3.7.6, set up as their steps say, and run against real 1C.
 
 **Expected to work, not tried**
 - 1C 8.3.17 to 8.3.26, Windows with IIS, Microsoft SQL Server, a bought licence.
