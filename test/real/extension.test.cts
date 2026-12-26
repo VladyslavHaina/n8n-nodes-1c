@@ -601,6 +601,9 @@ test('the event log gives the newest entries, and only to users with the right',
 		403,
 		'access_denied',
 	]);
+	const times = (await read('limit=1000')).map(({ time }) => String(time));
+	assert.ok(times[0] > times[times.length - 1]);
+	assert.deepEqual(times, [...times].sort().reverse());
 	const tooMany = [400, 'bad_request', 'At most 1000 entries in one request.'];
 	assert.deepEqual(await refusal('eventlog?limit=1001'), tooMany);
 });
