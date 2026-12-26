@@ -119,7 +119,7 @@ interface Column {
 	cells: unknown;
 	/** It is an expression, or a column of the input, so nothing in it means that the input lacks something. */
 	isExpression: boolean;
-	/** The list that its rows come from is not in the input. */
+	/** The list that its rows come from is not in the input, and the expression has no other value. */
 	isLost?: boolean;
 }
 
@@ -184,7 +184,7 @@ function eachRow(
 	);
 	// [0] of a text is its first letter.
 	if (length === 'string' && !isEmpty(evaluated)) return same;
-	if (typeof length !== 'number') return { ...same, isLost: true };
+	if (typeof length !== 'number') return { ...same, isLost: isEmpty(evaluated) };
 	// Only the builder's own expression is evaluated again, never input data.
 	const cells = Array.from({ length }, (_, n) =>
 		fn.evaluateExpression(raw.slice(1).replace(ROW_OF, `$1[${n}]`), item),

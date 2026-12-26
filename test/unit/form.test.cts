@@ -227,6 +227,26 @@ test('rows that cannot be told apart are refused, with what to do', () => {
 	);
 });
 
+test('a list that is not there leaves the columns that have a value all the same', () => {
+	const json = { sku: 'SM-A155F', qty: 2, price: 100 };
+	const row = (price: string, input: IDataObject) =>
+		table({ Номенклатура: '={{ $json.sku }}', Количество: '={{ $json.qty }}', Цена: price }, input);
+	const optional = '={{ $json.discounts ? $json.discounts[0].sum : $json.price }}';
+	const own = { Номенклатура: 'SM-A155F', Количество: 2 };
+	assert.deepEqual(row(optional, json).data.Товары, [{ ...own, Цена: 100 }]);
+	const reduced = { ...json, discounts: [{ sum: 80 }] };
+	assert.deepEqual(row(optional, reduced).data.Товары, [{ ...own, Цена: 80 }]);
+	const [first, second] = table(
+		{ Номенклатура: '={{ $json.items[0].sku }}', Цена: '={{ $json.discounts?.[0]?.sum ?? 5 }}' },
+		WEBHOOK,
+	).data.Товары as IDataObject[];
+	assert.deepEqual([first.Цена, second.Цена], [5, 5]);
+	// The other columns still lack the list of their rows.
+	const lost = table({ Номенклатура: '={{ $json.items[0].sku }}', Цена: optional }, { price: 5 });
+	assert.deepEqual([lost.data, [...lost.rowless]], [{}, [['Товары', 'lost']]]);
+	assert.deepEqual(row('={{ $json.discounts[0].sum }}', json).data, {});
+});
+
 test('a list without rows makes none, and the answer says so', () => {
 	const empty = table({ Количество: '={{ $json.items[0].qty }}' }, { items: [] });
 	assert.deepEqual([empty.data, empty.rows], [{ Товары: [] }, { Товары: 0 }]);
