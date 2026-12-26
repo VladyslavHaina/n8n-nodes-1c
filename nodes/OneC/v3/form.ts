@@ -41,8 +41,9 @@ export function refuseGap(ctx: ActionContext, raw: unknown, label: string, resul
 	for (const [part] of raw.matchAll(PARTS)) {
 		const value: unknown = ctx.fn.evaluateExpression(part, ctx.itemIndex);
 		if (textOf(value) !== '' && !Number.isNaN(value)) continue;
+		const shown = part.length > 200 ? `${part.slice(0, 200)}…` : part;
 		throw invalid(
-			`${label}: ${part.slice(0, 200)} gave nothing, so ${result}. Check that the input has this value.`,
+			`${label}: ${shown} gave nothing, so ${result}. Check that the input has this value.`,
 		);
 	}
 }
