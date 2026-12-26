@@ -329,6 +329,8 @@ export const TABLES: Readonly<Record<string, string>> = {
 	balance: 'Balance',
 	turnovers: 'Turnovers',
 	balanceAndTurnovers: 'BalanceAndTurnovers',
+	// Accounting entries with their analytics.
+	entries: 'RecordsWithExtDimensions',
 };
 
 export function setKind(set: string): SetKind {

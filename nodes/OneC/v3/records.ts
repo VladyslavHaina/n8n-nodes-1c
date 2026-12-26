@@ -663,9 +663,13 @@ function addedKeys(
 	const known = added.filter((one) => (one.contact === true) === contact);
 	return Object.fromEntries(
 		Object.entries(given).map(([name, value]) => {
-			const same = known.filter(
-				({ key, title }) => key === name || title.toLowerCase() === name.trim().toLowerCase(),
+			const wanted = name.trim().toLowerCase();
+			const exact = known.filter(
+				({ key, title }) => key === name || title.toLowerCase() === wanted,
 			);
+			// 1C puts the set of a field after its title, such as Credit days (Main).
+			const bare = (title: string) => title.toLowerCase().replace(/ \([^()]*\)$/, '');
+			const same = exact.length > 0 ? exact : known.filter(({ title }) => bare(title) === wanted);
 			if (same.length === 1) return [same[0].key, localTime(value, ctx.timeZone)];
 			const list = (same.length > 1 ? same : known).map(({ key, title }) => `${title} (${key})`);
 			throw invalid(

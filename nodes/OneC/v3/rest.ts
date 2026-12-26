@@ -282,8 +282,6 @@ async function listAll(ctx: ActionContext): Promise<INodeExecutionData[]> {
 	];
 }
 
-const VIEWS: Record<string, string> = { ...TABLES, entries: 'RecordsWithExtDimensions' };
-
 export const describe: Operation = async (ctx) => {
 	const name = textOf(field(ctx, 'object'));
 	if (name === '') return await listAll(ctx);
@@ -300,7 +298,7 @@ export const describe: Operation = async (ctx) => {
 			)
 		: [];
 	if (model?.entitySets.has(name)) {
-		const views = Object.keys(VIEWS).filter((view) => findFunction(model, name, VIEWS[view]));
+		const views = Object.keys(TABLES).filter((view) => findFunction(model, name, TABLES[view]));
 		const json = {
 			name,
 			kind,

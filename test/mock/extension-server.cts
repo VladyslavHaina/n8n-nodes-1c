@@ -62,7 +62,7 @@ export interface ExtensionLog {
 	action: string;
 	/** As received, still percent-encoded. */
 	url: string;
-	/** Decoded as a web form, so that a + sent as it is becomes a space, as in 1C. */
+	/** As 1C decodes it: a + stays a +. */
 	query: Record<string, string>;
 	headers: http.IncomingHttpHeaders;
 	body: Buffer;
@@ -657,7 +657,7 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 					const { objects, dryRun } = body() as { objects: string[]; dryRun?: boolean };
 					const done = publish(objects, published, dryRun !== false);
 					if (typeof done === 'object') return json(done);
-					return refuse(404, 'name_not_found', `1C has no object ${done}.`);
+					return refuse(404, 'name_not_found', `1C has no object ${done} that this user may read.`);
 				}
 				case 'GET commands':
 					needLibrary('additional reports and data processors');
@@ -818,7 +818,12 @@ export async function startMockExtension(settings: ExtensionSettings = {}): Prom
 				method: req.method ?? '',
 				action: url.pathname.slice(SERVICE.length),
 				url: req.url ?? '',
-				query: Object.fromEntries(url.searchParams),
+				query: Object.fromEntries(
+					url.search
+						.slice(1)
+						.split('&')
+						.map((pair) => pair.split('=').map(decodeURIComponent)),
+				),
 				headers: req.headers,
 				body: Buffer.concat(chunks),
 			};

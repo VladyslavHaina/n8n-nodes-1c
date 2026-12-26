@@ -50,6 +50,9 @@ test('describe, publish, commands and the event log answer from version 1.2.0 on
 		},
 	);
 	assert.equal((await call('describe?name=Catalog_Нет'))[0], 404);
+	// 1C reads a + in an address as a plus, not as a space.
+	const [, { error: unknown }] = await call('describe?name=a+b%20c');
+	assert.match((unknown as Json).message, /^1C has no object a\+b c that/);
 
 	const asked = { objects: ['Document_СчетНаОплатуПокупателю'] };
 	const [, preview] = await call('publish', { ...asked, dryRun: true });

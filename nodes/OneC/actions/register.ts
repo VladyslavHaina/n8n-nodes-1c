@@ -80,8 +80,8 @@ export interface TableArg extends FunctionArg {
 	parameter?: string;
 }
 
-/** Accounting entries with their analytics. Its own Order and Top do nothing in 1C, $orderby and $top work. */
-const ENTRIES = 'RecordsWithExtDimensions';
+/** Its own Order and Top do nothing in 1C, $orderby and $top work. */
+const ENTRIES = TABLES.entries;
 const ENTRY_ORDER = 'Period desc,Recorder asc,LineNumber asc';
 
 const ACCOUNT_CODE = /^[\p{L}\p{N}.]{1,20}$/u;
@@ -458,7 +458,7 @@ export const runRegister: ActionRunner = async (ctx, operation) => {
 	if (operation === 'getRecords') return await getRecords(ctx, model, register);
 	if (operation === 'saveRow') return await saveRow(ctx, model, register);
 	if (operation === 'deleteRow') return await deleteRow(ctx, model, register);
-	const name = operation === 'entries' ? ENTRIES : TABLES[operation];
+	const name = TABLES[operation];
 	if (name === undefined) throw oneCError('NOT_SUPPORTED');
 	const table = virtualTable(model, register, name);
 	const types = table.types;

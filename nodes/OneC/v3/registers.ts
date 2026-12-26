@@ -29,17 +29,17 @@ import {
 
 type Operation = (ctx: ActionContext) => Promise<INodeExecutionData[]>;
 
-const TOTALS = new Set(['balance', 'turnovers', 'balanceAndTurnovers']);
+export const TOTALS = new Set(['balance', 'turnovers', 'balanceAndTurnovers']);
 const FIRST_DAY = '0001-01-01T00:00:00';
 
 /** What Automatic reads: the balance where there is one, else the turnovers, the latest values or all rows. */
-function automaticView(model: ODataModel, register: string): string {
+export function automaticView(model: ODataModel, register: string): string {
 	const views = ['balance', 'turnovers', 'sliceLast'];
 	return views.find((view) => findFunction(model, register, TABLES[view])) ?? 'records';
 }
 
 function fieldsOf(model: ODataModel, register: string, view: string): Map<string, string> {
-	const table = view === 'entries' ? 'RecordsWithExtDimensions' : TABLES[view];
+	const table = TABLES[view];
 	const found = table === undefined ? undefined : findFunction(model, register, table);
 	return typesOf(
 		found

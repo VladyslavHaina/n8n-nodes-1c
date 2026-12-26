@@ -1,6 +1,7 @@
 // $metadata of the mock 1C server, generated from the model in the shape a real 1C publication serves.
 
 import type { MockModel, MockType } from './odata-model.cjs';
+import { MODEL } from './odata-model.cjs';
 
 const NS = 'StandardODATA';
 
@@ -102,4 +103,24 @@ export function edmx(model: MockModel, minBytes = 0): string {
 		size += filler.length + 1;
 	}
 	return head.concat(container).join('\n');
+}
+
+/** The metadata of the simulator with one more object, for kinds that it does not have. */
+export function edmxWith(name: string, fields: Record<string, string>): string {
+	const added: MockType = {
+		name,
+		keys: ['Ref_Key'],
+		properties: Object.entries({ Ref_Key: 'Edm.Guid', ...fields }).map(([field, type]) => ({
+			name: field,
+			type,
+			nullable: true,
+		})),
+		openType: false,
+		complex: false,
+	};
+	return edmx({
+		...MODEL,
+		types: new Map([...MODEL.types, [name, added]]),
+		sets: new Map([...MODEL.sets, [name, { name, kind: 'catalog' }]]),
+	});
 }

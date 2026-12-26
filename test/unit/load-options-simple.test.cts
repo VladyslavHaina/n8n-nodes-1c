@@ -8,8 +8,7 @@ import { METADATA_TTL_MS } from '../../nodes/shared/constants';
 import { MESSAGES } from '../../nodes/shared/odata/errors';
 import { createLoadOptionsContext } from '../helpers/fake-context.cjs';
 import { oneCTriggerV1, oneCV2 } from '../helpers/one-c.cjs';
-import { edmx } from '../mock/odata-edmx.cjs';
-import type { MockType } from '../mock/odata-model.cjs';
+import { edmx, edmxWith } from '../mock/odata-edmx.cjs';
 import { MODEL } from '../mock/odata-model.cjs';
 import type { MockOData, MockSettings } from '../mock/odata-server.cjs';
 import { IDS, startMockOData, TRADE_BASE } from '../mock/odata-server.cjs';
@@ -69,22 +68,7 @@ function linked(options: INodePropertyOptions[]): string[] {
 
 /** Publishes a catalog with these fields, which the simulator does not have. */
 function publish(mock: MockOData, name: string, fields: Record<string, string>): void {
-	const added: MockType = {
-		name,
-		keys: ['Ref_Key'],
-		properties: Object.entries({ Ref_Key: 'Edm.Guid', ...fields }).map(([field, type]) => ({
-			name: field,
-			type,
-			nullable: true,
-		})),
-		openType: false,
-		complex: false,
-	};
-	const body = edmx({
-		...MODEL,
-		types: new Map([...MODEL.types, [name, added]]),
-		sets: new Map([...MODEL.sets, [name, { name, kind: 'catalog' }]]),
-	});
+	const body = edmxWith(name, fields);
 	mock.set({ failNext: { status: 200, body, headers: { 'Content-Type': 'application/xml' } } });
 }
 

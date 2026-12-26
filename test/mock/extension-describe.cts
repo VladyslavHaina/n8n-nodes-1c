@@ -30,7 +30,7 @@ const OBJECTS: Record<string, Extra> = {
 		added: [
 			{
 				key: CREDIT_DAYS,
-				title: 'Credit days',
+				title: 'Credit days (Main)',
 				in: 'AdditionalAttributes',
 				by: 'Property',
 				value: 'Value',
@@ -78,7 +78,7 @@ const OBJECTS: Record<string, Extra> = {
 		},
 		tables: { Товары: { title: 'Товары', required: true } },
 	},
-	InformationRegister_пр_Очередь_11_0: { title: 'Очередь', technical: true },
+	InformationRegister_пр_Очередь_11_0: { title: 'Очередь', technical: true, readOnly: true },
 };
 
 const isRecords = (name: string) => /^(Catalog|Document|ChartOfAccounts)_/.test(name);
@@ -91,11 +91,14 @@ function titleAndFlags(name: string): Row {
 		title = UNPUBLISHED[name] ?? name.slice(name.indexOf('_') + 1),
 		technical,
 		off,
+		readOnly,
 	} = OBJECTS[name] ?? {};
+	const isOpenRegister = MODEL.registers.get(name)?.records === name;
 	return {
 		name,
 		title,
 		...(isRecords(name) ? { create: true, update: true } : {}),
+		...(isOpenRegister && !readOnly ? { update: true } : {}),
 		...(technical ? { technical } : {}),
 		...(off ? { off } : {}),
 	};
@@ -132,7 +135,7 @@ function fieldsOf(
 /** undefined for a name that 1C does not have. */
 export function describedObject(name: string): Row | undefined {
 	if (!MODEL.sets.has(name) && !(name in UNPUBLISHED)) return undefined;
-	const { about, tables, ...extra } = OBJECTS[name] ?? {};
+	const { about, tables, readOnly: _, ...extra } = OBJECTS[name] ?? {};
 	const register = MODEL.registers.get(name);
 	const role = (field: string): Row => {
 		if (register?.dimensions.includes(field)) return { role: 'dimension' };
@@ -142,7 +145,6 @@ export function describedObject(name: string): Row | undefined {
 	return {
 		...titleAndFlags(name),
 		...(name.startsWith('Document_') ? { post: true } : {}),
-		...(register && register.records === name ? { update: true } : {}),
 		fields: fieldsOf(register?.records ?? name, about, role),
 		...(own.length > 0
 			? {

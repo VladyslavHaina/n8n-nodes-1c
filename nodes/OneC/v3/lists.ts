@@ -34,6 +34,7 @@ import { isWritableField } from '../actions/record';
 import { isWritable, totalsDimensions } from '../actions/register';
 import { fromExtension, readCredentials } from '../loadOptions';
 import { ALL_COMPANIES, ALL_WAREHOUSES, isPlace, planOf, storedSettings } from './product';
+import { automaticView, TOTALS } from './registers';
 
 type Entry = INodePropertyOptions & { name: string; value: string };
 
@@ -247,22 +248,18 @@ function readableEntries(fields: FieldInfo[]): Ranked[] {
 	];
 }
 
-const VIEWS: Record<string, { table: string; name: string }> = {
-	balance: { table: TABLES.balance, name: 'Balance' },
-	turnovers: { table: TABLES.turnovers, name: 'Turnovers' },
-	balanceAndTurnovers: { table: TABLES.balanceAndTurnovers, name: 'Balance and Turnovers' },
-	sliceLast: { table: TABLES.sliceLast, name: 'Latest Values' },
-	sliceFirst: { table: TABLES.sliceFirst, name: 'Earliest Values' },
-	entries: { table: 'RecordsWithExtDimensions', name: 'Entries' },
+const VIEWS: Record<string, string> = {
+	balance: 'Balance',
+	turnovers: 'Turnovers',
+	balanceAndTurnovers: 'Balance and Turnovers',
+	sliceLast: 'Latest Values',
+	sliceFirst: 'Earliest Values',
+	entries: 'Entries',
+	records: 'All Rows',
 };
-const TOTALS = new Set(['balance', 'turnovers', 'balanceAndTurnovers']);
-const ALL_ROWS = 'All Rows';
-
-/** The view that Automatic means for a register. */
-function automaticView(model: ODataModel, register: string): string {
-	const has = (view: string) => findFunction(model, register, VIEWS[view].table) !== undefined;
-	return ['balance', 'turnovers', 'sliceLast'].find(has) ?? 'records';
-}
+/** The virtual table behind a view; none for All Rows, and when the register has no such table. */
+const tableOf = (model: ODataModel, register: string, view: string) =>
+	TABLES[view] === undefined ? undefined : findFunction(model, register, TABLES[view]);
 
 const viewOf = (fn: ILoadOptionsFunctions, model: ODataModel, register: string) =>
 	current(fn, 'view') || automaticView(model, register);
@@ -275,7 +272,7 @@ async function viewFields(
 	view: string,
 ): Promise<FieldInfo[]> {
 	const { fields } = await objectInfo(client, model, register);
-	const found = VIEWS[view] && findFunction(model, register, VIEWS[view].table);
+	const found = tableOf(model, register, view);
 	if (!found) return fields;
 	const columns = functionFields(model, found.fn);
 	const names = new Set(columns.map(({ name }) => name));
@@ -305,7 +302,7 @@ async function viewFields(
 
 /** What a total can be filtered by. */
 function groupings(model: ODataModel, register: string, view: string): string[] {
-	const found = TOTALS.has(view) && findFunction(model, register, VIEWS[view].table);
+	const found = TOTALS.has(view) ? tableOf(model, register, view) : undefined;
 	return found ? totalsDimensions(model, register, found.fn) : [];
 }
 
@@ -316,16 +313,20 @@ async function described<T>(client: ClientContext, known: T | undefined): Promis
 	return known as T;
 }
 
+/** Only the extension knows whether the 1C user may write to a register. */
+const mayWrite = ({ listed }: Base, model: ODataModel, set: string) =>
+	isWritable(model, set) && (listed === undefined || listed.get(set)?.update === true);
+
 async function registerList(
 	fn: ILoadOptionsFunctions,
-	keep: (model: ODataModel, set: string) => boolean,
+	keep: (base: Base, model: ODataModel, set: string) => boolean,
 	filter?: string,
 	token?: string,
 ): Promise<INodeListSearchResult> {
 	return await load(fn, async (client) => {
 		const base = await publishedBase(client);
 		const { model } = base;
-		const sets = setsOf(base).filter((set) => READABLE_KINDS.has(setKind(set)) && keep(model, set));
+		const sets = setsOf(base).filter((set) => READABLE_KINDS.has(setKind(set)) && keep(base, model, set));
 		return pageOf(objectEntries(base, sets), filter, token);
 	});
 }
@@ -453,7 +454,7 @@ export const listSearch = {
 		return await registerList(this, () => true, filter, token);
 	} as Search,
 	searchWritableRegisters: async function (filter, token) {
-		return await registerList(this, isWritable, filter, token);
+		return await registerList(this, mayWrite, filter, token);
 	} as Search,
 	searchRegisterFields,
 	searchReports,
@@ -557,11 +558,10 @@ const getRegisterTables: Options = async function () {
 		entityTypeOf(model, register);
 		const automatic = automaticView(model, register);
 		return [
-			{ name: 'Automatic', value: '', description: `Here: ${VIEWS[automatic]?.name ?? ALL_ROWS}` },
+			{ name: 'Automatic', value: '', description: `Here: ${VIEWS[automatic]}` },
 			...Object.entries(VIEWS)
-				.filter(([, { table }]) => findFunction(model, register, table))
-				.map(([value, { name }]) => ({ name, value })),
-			{ name: ALL_ROWS, value: 'records' },
+				.filter(([view]) => view === 'records' || tableOf(model, register, view))
+				.map(([value, name]) => ({ name, value })),
 		];
 	});
 };
@@ -727,6 +727,9 @@ const addedField = ({ key, title, contact, types }: AddedField) =>
 		removed: true,
 	});
 
+// 1C itself links a task to its process, and a process to the task that it came from.
+const SET_BY_PROCESS = new Set(['BusinessProcess', 'RoutePoint', 'HeadTask']);
+
 const getRecordColumns: Mapping = async function () {
 	const set = current(this, 'object');
 	if (set === '') return { fields: [], emptyFieldsNotice: 'Choose the object first.' };
@@ -737,8 +740,12 @@ const getRecordColumns: Mapping = async function () {
 	return await mapped(this, async (client, model) => {
 		const info = await objectInfo(client, model, set);
 		const kind = setKind(set);
+		const process = kind === 'task' || kind === 'businessProcess';
 		const header = info.fields.filter(
-			({ field: name }) => isWritableField(kind, name) && name !== 'IsFolder',
+			({ name, field: own }) =>
+				isWritableField(kind, own) &&
+				own !== 'IsFolder' &&
+				!(process && SET_BY_PROCESS.has(name)),
 		);
 		const shown = opened(header, isOpen ? FORM_FIELDS : 0);
 		const ofHeader = header.map((one) => ({

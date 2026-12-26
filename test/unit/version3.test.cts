@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import type { TestContext } from 'node:test';
 import { test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { IDataObject, INodeExecutionData, INodeProperties } from 'n8n-workflow';
 import { uuidFromKey } from '../../nodes/shared/uuid';
 import type { ExecuteContextOptions, FakeExecuteContext } from '../helpers/fake-context.cjs';
@@ -1028,7 +1029,7 @@ test('Save Several Together says which entry is wrong before 1C is asked to save
 	);
 	await says(
 		[{ object: CLIENTS, sourceId: '1', added: { Limit: 1 } }],
-		/^Record 1: Catalog_Контрагенты has no added "Limit"\. It has Credit days \(/,
+		/^Record 1: Catalog_Контрагенты has no added "Limit"\. It has Credit days \(Main\) \(/,
 	);
 	await says(
 		[{ object: ORDERS, record: IDS.orderDraft, copyOf: IDS.orderDraft }],
@@ -1061,6 +1062,13 @@ test(
 			mock.log.map(({ action }) => action),
 			['report', 'result', 'result'],
 		);
+		// 1C was restarted meanwhile, and its jobs are gone.
+		mock.log.length = 0;
+		const running = run(mock, report);
+		await sleep(1000);
+		mock.refuseNext(404, 'not_found', '1C no longer has this job. Run the report again.');
+		assert.deepEqual(await running, [{ N: 1 }]);
+		assert.equal(calls(mock, 'report').length, 2);
 		mock.set({ jobAnswers: 99 });
 		const stop = new AbortController();
 		setTimeout(() => stop.abort(), 300);

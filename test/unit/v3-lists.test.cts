@@ -7,6 +7,7 @@ import { createLoadOptionsContext } from '../helpers/fake-context.cjs';
 import { CREDIT_DAYS, EMAIL } from '../mock/extension-describe.cjs';
 import type { ExtensionSettings, MockExtension } from '../mock/extension-server.cjs';
 import { ADDED_REPORT, startMockExtension } from '../mock/extension-server.cjs';
+import { edmxWith } from '../mock/odata-edmx.cjs';
 import { IDS, TRADE_BASE } from '../mock/odata-server.cjs';
 
 const T = { timeout: 20_000 };
@@ -86,7 +87,6 @@ test("objects show 1C's title and their name, the useful ones first", T, async (
 	assert.deepEqual(values(await search(mock, 'searchWritableRegisters')), [
 		RATES,
 		'InformationRegister_Штрихкоды',
-		'InformationRegister_пр_Очередь_11_0',
 	]);
 });
 
@@ -98,6 +98,9 @@ test(
 		assert.deepEqual(await search(bare, 'searchObjects', {}, 'заказ'), [
 			['Заказ клиента (Document_ЗаказКлиента)', ORDER],
 		]);
+		// Only the extension knows that this user may not write to the queue.
+		const queue = 'InformationRegister_пр_Очередь_11_0';
+		assert.ok(values(await search(bare, 'searchWritableRegisters')).includes(queue));
 		const mock = await start(t);
 		const off = '<html><body>Not Found</body></html>';
 		mock.odata.set({ failNext: { status: 404, body: off, times: 10 } });
@@ -359,7 +362,7 @@ test(
 		assert.equal(open(fields)[0], 'Наименование *');
 		assert.equal(byId(fields, `added:${EMAIL}`)?.displayName, 'Contact: Email');
 		const days = byId(fields, `added:${CREDIT_DAYS}`);
-		assert.deepEqual([days?.displayName, days?.type], ['Added: Credit days', 'number']);
+		assert.deepEqual([days?.displayName, days?.type], ['Added: Credit days (Main)', 'number']);
 		const match = fields.filter(({ canBeUsedToMatch }) => canBeUsedToMatch).map(({ id }) => id);
 		assert.deepEqual(match.sort(), [
 			'Code',
@@ -377,6 +380,23 @@ test(
 		);
 	},
 );
+
+test('the form of a task leaves out what 1C itself links and sets', T, async (t) => {
+	const mock = await start(t);
+	const link = { BusinessProcess: 'Edm.String', BusinessProcess_Type: 'Edm.String' };
+	const task = { Description: 'Edm.String', Executed: 'Edm.Boolean', ...link };
+	mock.odata.set({ failNext: { status: 200, body: edmxWith('Task_Поручение', task) } });
+	const create = { operation: 'create', startFrom: 'empty', object: picked('Task_Поручение') };
+	const { fields } = await form(mock, 'getRecordColumns', create);
+	assert.deepEqual(
+		fields.map(({ id }) => id),
+		['Description'],
+	);
+	// They stay in filters.
+	mock.odata.set({ failNext: { status: 200, body: edmxWith('Task_Поручение', task) } });
+	const filter = await search(mock, 'searchFields', { object: picked('Task_Поручение') });
+	assert.deepEqual(values(filter).sort(), ['BusinessProcess', 'Description', 'Executed']);
+});
 
 test('the form of a register row requires its keys', T, async (t) => {
 	const mock = await start(t);
