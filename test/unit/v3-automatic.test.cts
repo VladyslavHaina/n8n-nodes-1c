@@ -279,3 +279,28 @@ test('Save Row never takes a missing price or rate for 0', T, async (t) => {
 	const right = await run(mock, auto, { ...row, period: '2026-12-28', Курс: 19.7 });
 	assert.deepEqual([right.Курс, right._warnings], [19.7, undefined]);
 });
+
+test('a value to match on may lack a part, but not all of them', T, async (t) => {
+	const mock = await start(t);
+	const upsert = (Description: string): IDataObject => ({
+		...{ resource: 'record', operation: 'createOrUpdate', object: CLIENTS },
+		columns: {
+			...{ mappingMode: 'defineBelow', matchingColumns: ['Description'], schema: [] },
+			value: { Description, КодФискальный: '={{ $json.code }}' },
+		},
+	});
+	const full = upsert('={{ $json.form }}{{ $json.name }}');
+	const made = await run(mock, full, { name: 'Nord', form: 'SRL ', code: '1' });
+	const short = await run(mock, full, { name: 'Nord', form: '', code: '2' });
+	assert.deepEqual([made._created, short._created], [true, true]);
+	const again = await run(mock, full, { name: 'Nord', code: '3' });
+	assert.deepEqual([again._created, again.Ref_Key], [false, short.Ref_Key]);
+	const before = written(mock);
+	const nothing = (part: string) =>
+		`Description: ${part} gave nothing, so the node cannot tell which record is meant. Check that the input has this value.`;
+	await assert.rejects(run(mock, full, { form: ' ' }), { message: nothing('{{ $json.form }}') });
+	await assert.rejects(run(mock, upsert('=SRL {{ $json.name }}')), {
+		message: nothing('{{ $json.name }}'),
+	});
+	assert.equal(written(mock), before);
+});
