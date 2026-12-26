@@ -221,7 +221,7 @@ export const recordProperties: INodeProperties[] = [
 		default: '',
 		placeholder: 'e.g. shop-order-1042',
 		description:
-			'The number this record has where it comes from, with the name of that place before it. A second run with the same ID returns the first record, so nothing is created twice.',
+			'The number this record has where it comes from, with the name of that place before it. A second run with the same ID returns the first record, so nothing is created twice. For something that comes again, such as a weekly price list, put the date into it.',
 		displayOptions: show(['create'], { startFrom: ['empty', 'copy'] }),
 	},
 	mapper('create'),

@@ -1,6 +1,6 @@
 import type { IDataObject, INodeExecutionData } from 'n8n-workflow';
 import { MAX_LIMIT, MAX_OR_VALUES } from '../../shared/constants';
-import type { ObjectInfo } from '../../shared/describe';
+import type { FieldInfo, ObjectInfo } from '../../shared/describe';
 import { objectInfo, refuseAddedTables } from '../../shared/describe';
 import { batchVersion, requireExtension, saveBatch } from '../../shared/extension';
 import { invalid, isRow, OneCError, oneCError } from '../../shared/odata/errors';
@@ -40,7 +40,7 @@ import {
 	yes,
 } from '../actions/record';
 import { rowValues } from '../actions/register';
-import { differences, fieldFor, fieldRules, untyped, valueOf } from '../actions/values';
+import { differences, fieldFor, fieldRules, isHeld, untyped, valueOf } from '../actions/values';
 import type { FormData, Operation } from './form';
 import {
 	field,
@@ -335,12 +335,10 @@ async function withReason<T>(
 function saved(
 	[item]: INodeExecutionData[],
 	info: ObjectInfo,
-	{ rows, warnings }: RecordForm,
+	{ rows, warnings }: Pick<RecordForm, 'rows' | 'warnings'>,
 	more: IDataObject = {},
 ): INodeExecutionData[] {
 	const json = simplify(item.json, info) as IDataObject;
-	// The data of this run was not used.
-	if (json._replayed === true) return [{ json: { ...json, ...more } }];
 	const known = Array.isArray(json._warnings) ? json._warnings : [];
 	const all = [...known, ...warnings] as string[];
 	return [
@@ -457,6 +455,11 @@ function recordForm(ctx: ActionContext, { info }: Chosen): RecordForm {
 	return { ...form, data, added, warnings: checkCells(info, form) };
 }
 
+function rowsOf(from: Row | undefined, table: string): Row[] {
+	const rows = from?.[table];
+	return Array.isArray(rows) ? rows.filter(isRow) : [];
+}
+
 /** Whether 1C holds more in a cell than its empty value. */
 function hasValue(type: string, value: unknown): boolean {
 	const text = textOf(value);
@@ -478,10 +481,6 @@ async function checkRows(
 	data: Row,
 	{ place = '', rowless }: { place?: string; rowless?: FormData['rowless'] } = {},
 ): Promise<Row> {
-	const rowsOf = (from: Row | undefined, name: string) => {
-		const rows = from?.[name];
-		return Array.isArray(rows) ? rows.filter(isRow) : [];
-	};
 	const isEmptied = (name: string) => rowless?.has(name) === true && Array.isArray(data[name]);
 	const tables = info.tables.filter(({ name }) => rowsOf(data, name).length > 0 || isEmptied(name));
 	const result = { ...data };
@@ -609,8 +608,11 @@ export const create: Operation = async (ctx) => {
 	const values = { ...writing(o, ctx, form, more), data, newKey: key, base };
 	const items = await withReason(ctx, o.set, key, runOld(ctx, runRecord, 'create', values));
 	const [{ json }] = items;
-	if (json._replayed === true && json.DeletionMark === true) throw deleted(json, sourceId !== '');
-	return saved(items, o.info, form);
+	if (json._replayed !== true) return saved(items, o.info, form);
+	if (json.DeletionMark === true) throw deleted(json, sourceId !== '');
+	const other = otherValues(await preparable(ctx, o, key, form.data), json, o.info);
+	const warnings = unsaved(json, other, sourceId !== '', KEPT);
+	return saved(items, o.info, { rows: {}, warnings });
 };
 
 const SHOWN = ['Description', 'Number', 'Code', 'Date', 'DeletionMark'];
@@ -631,6 +633,70 @@ function deleted(row: Row, hasId: boolean, place = ''): OneCError {
 	return invalid(
 		`${place}${which} is marked for deletion in 1C. Remove the mark, or use another Source ID.`,
 	);
+}
+
+const KEPT =
+	'and this run saved nothing. For a new record use another Source ID; to change this one use Create or Update.';
+const KEPT_TOGETHER =
+	'and this run did not change it. For a new record use another Source ID; to change this one give match or record in place of sourceId.';
+
+/** The record of an earlier run stays as it is, in a run without an error, so a warning names what differs. */
+function unsaved(row: Row, other: string[], hasId: boolean, end: string): string[] {
+	if (other.length === 0) return [];
+	const which = hasId
+		? `This Source ID already has ${nameOf(row)}.`
+		: `${nameOf(row)} was made from the same source record before.`;
+	return [`${which} 1C holds other values than this run gave for ${firstOf(other)}, ${end}`];
+}
+
+/**
+ * The data as 1C takes it, for a record that is there. A value that 1C no longer finds, such as a client with a new
+ * name, is left out; when it stands in a table, only its column is.
+ */
+async function preparable(
+	ctx: ActionContext,
+	{ set, info }: Chosen,
+	key: string,
+	data: Row,
+): Promise<Row> {
+	const t = await target(ctx, set);
+	const at = { key, base: { set, key } };
+	const attempt = async (part: Row) =>
+		await prepare(ctx, t, part, at, true, fieldRules(info)).catch(() => undefined);
+	const result: Row = {};
+	for (const [name, value] of Object.entries(data)) {
+		const whole = await attempt({ [name]: value });
+		if (whole !== undefined || !Array.isArray(value)) {
+			Object.assign(result, whole);
+			continue;
+		}
+		const rows = value.filter(isRow);
+		const lines = rows.map((): Row => ({}));
+		for (const column of new Set(rows.flatMap((row) => Object.keys(row)))) {
+			const cells = rows.map((row) => (column in row ? { [column]: row[column] } : {}));
+			const made = rowsOf(await attempt({ [name]: cells }), name);
+			made.forEach((line, i) => Object.assign(lines[i], line));
+		}
+		result[name] = lines;
+	}
+	return result;
+}
+
+/** The fields and tables of which a record in 1C holds other values than this prepared data. */
+function otherValues(data: Row, stored: Row, { fields, tables }: ObjectInfo): string[] {
+	const differing = (known: FieldInfo[], sent: Row, held: Row) =>
+		Object.entries(sent).flatMap(([name, value]) => {
+			const about = known.find((one) => name === one.field || name === `${one.field}_Type`);
+			return about === undefined || isHeld(about, value, held[name]) ? [] : [about.label];
+		});
+	const others = tables.filter(({ name, fields: columns }) => {
+		if (!(name in data)) return false;
+		const lines = rowsOf(data, name);
+		const held = inOrder(rowsOf(stored, name)) as Row[];
+		const isOther = (line: Row, i: number) => differing(columns, line, held[i]).length > 0;
+		return lines.length !== held.length || lines.some(isOther);
+	});
+	return [...new Set([...others.map(({ label }) => label), ...differing(fields, data, stored)])];
 }
 
 /** The data with clean values to match on: a cell is often copied with a space, which would make a second record. */
@@ -853,6 +919,7 @@ export const saveTogether: Operation = async (ctx) => {
 	}
 	await findTogether(ctx, records);
 	const items: Row[] = [];
+	const warnings: string[][] = records.map(() => []);
 	for (const [i, record] of records.entries()) {
 		const place = `Record ${i + 1}`;
 		items.push(await ofRecord(place, entryOf(ctx, record, place)));
@@ -871,41 +938,57 @@ export const saveTogether: Operation = async (ctx) => {
 			);
 		}
 	});
-	await refuseDeleted(ctx, records, items);
+	await checkMade(ctx, records, items, warnings);
 	const answers = await sendTogether(ctx, records, items);
 	return answers.map(({ json: { zeros, ...json } }, i) => {
 		const given = items[i].data as Row;
 		const left = Array.isArray(zeros) ? zeros.map(String).filter((name) => !(name in given)) : [];
-		if (left.length === 0) return { json };
-		const holds = json.saved === true ? 'now holds' : 'would hold';
-		const warning = `This row is new, and 1C ${holds} 0 in ${left.join(', ')}: no value was given.`;
-		return { json: { ...json, _warnings: [warning] } };
+		if (left.length > 0) {
+			const holds = json.saved === true ? 'now holds' : 'would hold';
+			warnings[i].push(
+				`This row is new, and 1C ${holds} 0 in ${left.join(', ')}: no value was given.`,
+			);
+		}
+		return { json: warnings[i].length > 0 ? { ...json, _warnings: warnings[i] } : json };
 	});
 };
 
 /**
- * 1C answers only that such a record is there, and saves the others. A user who may not read the records can still save
- * them, so a failure here stops nothing.
+ * 1C answers only that a record of an earlier run is there, and saves the others. One that somebody has deleted stops
+ * all, and for any other a warning names the values that this run gave in vain. A user who may not read the records can
+ * still save them, so a failure here stops nothing.
  */
-async function refuseDeleted(ctx: ActionContext, records: Row[], items: Row[]): Promise<void> {
+async function checkMade(
+	ctx: ActionContext,
+	records: Row[],
+	items: Row[],
+	warnings: string[][],
+): Promise<void> {
 	const made = items.filter(({ mode }) => mode === 'create');
 	for (const set of new Set(made.map(({ type }) => textOf(type)))) {
-		const types = fieldTypes(await ctx.model(), set);
-		if (!types.has('DeletionMark')) continue;
-		const select = selectList(['Ref_Key', ...SHOWN.filter((name) => types.has(name))]);
-		const keys = made.filter(({ type }) => type === set).map(({ id }) => textOf(id));
-		for (const group of chunks([...new Set(keys)], MAX_OR_VALUES)) {
-			const some = group.map((key) => `Ref_Key eq ${guidLiteral(key)}`).join(' or ');
+		const { info } = await chosen(ctx, set);
+		const own = made.filter(({ type }) => type === set);
+		const tables = info.tables.filter(({ name }) => own.some(({ data }) => name in (data as Row)));
+		for (const group of chunks([...new Set(own.map(({ id }) => textOf(id)))], MAX_OR_VALUES)) {
 			const query: Array<[string, string]> = [
-				['$select', select],
-				['$filter', `(${some}) and DeletionMark eq true`],
+				['$select', ['**', ...tables.map(({ name }) => name)].join(',')],
+				['$filter', group.map((key) => `Ref_Key eq ${guidLiteral(key)}`).join(' or ')],
 				['$orderby', 'Ref_Key asc'],
 			];
-			const [row] = await fetchRows(ctx.client, entityPath(set), query, 1).catch(() => []);
-			if (row === undefined) continue;
-			const key = textOf(row.Ref_Key).toLowerCase();
-			const i = items.findIndex(({ type, id }) => type === set && id === key);
-			throw deleted(row, records[i].sourceId !== undefined, `Record ${i + 1}: `);
+			const rows = await fetchRows(ctx.client, entityPath(set), query, group.length).catch(
+				() => [],
+			);
+			for (const row of rows) {
+				const key = textOf(row.Ref_Key).toLowerCase();
+				const i = items.findIndex(({ type, id }) => type === set && id === key);
+				const { data: given, sourceId } = records[i];
+				const hasId = sourceId !== undefined;
+				if (row.DeletionMark === true) throw deleted(row, hasId, `Record ${i + 1}: `);
+				const { Date: date, ...data } = items[i].data as Row;
+				if (isRow(given) && given.Date) data.Date = date;
+				const other = otherValues(data, row, info);
+				warnings[i].push(...unsaved(row, other, hasId, KEPT_TOGETHER));
+			}
 		}
 	}
 }

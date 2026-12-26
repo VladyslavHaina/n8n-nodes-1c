@@ -89,6 +89,137 @@ const GOODS = [
 	{ sku: 'TS-100', qty: 1, price: 50 },
 ];
 
+// ---- A Source ID that is there already ----
+
+const other = (name: string, fields: string) =>
+	`This Source ID already has ${name}. 1C holds other values than this run gave for ${fields}, and this run saved nothing. For a new record use another Source ID; to change this one use Create or Update.`;
+const nameOf = ({ Number: number, Date: date }: IDataObject) =>
+	`${String(number)} (${String(date).slice(0, 10)})`;
+
+test('the same Source ID with other values says that they were not saved', T, async (t) => {
+	const mock = await start(t);
+	const fields = { Контрагент: '={{ $json.client }}', Комментарий: '={{ $json.note }}', ...ROWS };
+	const send = async (json: IDataObject, value: IDataObject = fields) =>
+		await run(mock, record('create', ORDERS, { sourceId: 'price-list', ...form(value) }), {
+			client: 'Alfa-Trade SRL',
+			items: GOODS,
+			...json,
+		});
+	const made = await send({ note: 'a' });
+	const before = writes(mock);
+	const again = async (json: IDataObject, value?: IDataObject) => {
+		const { _replayed, _rows, _warnings } = await send(json, value);
+		assert.deepEqual([_replayed, _rows], [true, undefined]);
+		return _warnings;
+	};
+	const says = (what: string) => [other(nameOf(made), what)];
+	// The same webhook again, also without a value that is not given now.
+	assert.equal(await again({ note: 'a' }), undefined);
+	assert.equal(await again({}), undefined);
+	const [first, second] = GOODS;
+	const dearer = { items: [first, { ...second, price: 51 }] };
+	assert.deepEqual(await again({ note: 'a', ...dearer }), says('Товары'));
+	assert.deepEqual(await again({ note: 'b', ...dearer }), says('Товары, Комментарий'));
+	assert.deepEqual(await again({ note: 'a', items: [first] }), says('Товары'));
+	assert.deepEqual(await again({ client: 'ÎI Popescu Ion' }), says('Клиент'));
+	// A person has changed the order in 1C.
+	stored(mock, ORDERS, made.Ref_Key).Комментарий = 'manager';
+	assert.deepEqual(await again({ note: 'a' }), says('Комментарий'));
+	stored(mock, ORDERS, made.Ref_Key).Комментарий = 'a';
+	// A date that the node sets is no value of the run, and one that is given is.
+	assert.deepEqual(await again({}, { Date: '2026-12-01' }), says('Дата'));
+	assert.equal(writes(mock), before);
+});
+
+test('what 1C no longer finds is left out of the comparison and stops nothing', T, async (t) => {
+	const mock = await start(t);
+	const { Ref_Key: client } = mock.odata.addRow(CLIENTS, { Description: 'Old name' });
+	const send = async (items: IDataObject[]) =>
+		(
+			await run(
+				mock,
+				record('create', ORDERS, { sourceId: 'x', ...form({ Контрагент: 'Old name', ...ROWS }) }),
+				{ items },
+			)
+		)._warnings;
+	const { Ref_Key: key } = await run(
+		mock,
+		record('create', ORDERS, { sourceId: 'x', ...form({ Контрагент: 'Old name', ...ROWS }) }),
+		{ items: GOODS },
+	);
+	stored(mock, CLIENTS, client).Description = 'New name';
+	assert.equal(await send(GOODS), undefined);
+	const [first, second] = GOODS;
+	assert.equal(await send([first, { ...second, sku: 'gone' }]), undefined);
+	assert.deepEqual(await send([first, { ...second, sku: 'gone', price: 51 }]), [
+		other(nameOf(stored(mock, ORDERS, key)), 'Товары'),
+	]);
+});
+
+test('a text that 1C cut and a number that it rounded are no other values', T, async (t) => {
+	const mock = await start(t);
+	const item = async (Description: string) =>
+		await run(mock, record('create', ITEMS, { sourceId: 'long', ...form({ Description }) }));
+	const long = 'Vas '.repeat(40);
+	assert.match(String((await item(long))._warnings), /Description: 1C stored a different value/);
+	assert.equal((await item(long))._warnings, undefined);
+	assert.match(String((await item(`x${long}`))._warnings), /gave for Наименование, and/);
+	const order = async (price: number) =>
+		await run(mock, record('create', ORDERS, { sourceId: 'cut', ...form(ROWS) }), {
+			items: [{ sku: 'TS-100', qty: 1, price }],
+		});
+	assert.match(String((await order(10 / 3))._warnings), /Цена: 1C stored a different value/);
+	assert.equal((await order(10 / 3))._warnings, undefined);
+	assert.match(String((await order(10 / 3 + 0.01))._warnings), /gave for Товары, and/);
+});
+
+test('a record made from another one before says so without a Source ID', T, async (t) => {
+	const mock = await start(t);
+	const from = { startFrom: 'record', sourceObject: ORDERS, sourceRecord: IDS.orderPosted };
+	const based = async (Комментарий: string) =>
+		await run(mock, record('create', ORDERS, { ...from, ...form({ Комментарий }) }));
+	const { Ref_Key: key } = await based('one');
+	publish(mock);
+	const made = stored(mock, ORDERS, key);
+	assert.equal((await based('one'))._warnings, undefined);
+	assert.deepEqual((await based('two'))._warnings, [
+		other('X', 'Комментарий').replace(
+			'This Source ID already has X.',
+			`${nameOf(made)} was made from the same source record before.`,
+		),
+	]);
+});
+
+test('Save Several Together says it of each record that was there', T, async (t) => {
+	const mock = await start(t);
+	const list = (price: number, name: string) => [
+		{ object: CLIENTS, sourceId: 'c', data: { Description: name } },
+		{
+			object: ORDERS,
+			sourceId: 'o',
+			data: { Товары: [{ Номенклатура: 'TS-100', Количество: 1, Цена: price }] },
+		},
+	];
+	const warnings = async (price: number, name: string, options?: IDataObject) =>
+		(await runAll(mock, together(list(price, name), options))).map(({ _warnings }) => _warnings);
+	assert.deepEqual(await warnings(5, 'N'), [undefined, undefined]);
+	publish(mock);
+	assert.deepEqual(await warnings(5, 'N'), [undefined, undefined]);
+	for (const checkOnly of [true, false]) {
+		const [client, order] = await warnings(6, 'M', { checkOnly });
+		const end =
+			'and this run did not change it. For a new record use another Source ID; to change this one give match or record in place of sourceId.';
+		assert.match(String(client), /^This Source ID already has N .* gave for Наименование, and/);
+		assert.ok(String(client).endsWith(end));
+		assert.match(String(order), /1C holds other values than this run gave for Товары, and/);
+	}
+});
+
+test('the form says that what comes again needs its date in the Source ID', () => {
+	const [field] = oneCV3.description.properties.filter(({ name }) => name === 'sourceId');
+	assert.match(String(field.description), /a weekly price list, put the date into it\.$/);
+});
+
 // ---- Fields to match on ----
 
 test('a space, a line break or a non-breaking space makes no second record', T, async (t) => {

@@ -185,6 +185,23 @@ function sameValue(type: string | undefined, sent: unknown, back: unknown): bool
 	return back === sent;
 }
 
+/**
+ * Whether 1C holds a value that was given, seen loosely: 1C cuts a long text and rounds a number without an error, and
+ * then the same data given again is no other value. `back` is as the node reads it: null is an empty date or key, and
+ * undefined a field that this user may not see.
+ */
+export function isHeld({ type, length = 0 }: FieldInfo, sent: unknown, back: unknown): boolean {
+	if (back === undefined) return true;
+	if (typeof sent === 'number') {
+		const digits = Math.max(2, String(back).split('.')[1]?.length ?? 0);
+		return Math.abs(sent - Number(back)) < 0.51 / 10 ** digits;
+	}
+	if (typeof sent !== 'string') return back === sent;
+	if (back === null) return ['', EMPTY_DATE, EMPTY_GUID].includes(sent);
+	const text = length > 0 ? sent.slice(0, length) : sent;
+	return sameValue(type, text.trimEnd(), String(back).trimEnd());
+}
+
 /** Real 1C ignores unknown fields, cuts long texts and rounds numbers without an error, so its answer is compared. */
 export function differences(
 	sent: Row,
