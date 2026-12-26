@@ -105,6 +105,47 @@ test('a field dragged from the first row stands for every row', () => {
 	assert.deepEqual(cells('={{ $input.item.json.items?.[0]?.qty }}'), [2, 1, 5]);
 });
 
+test('the first row stands for every row in each spelling of n8n', () => {
+	const qty = 'json.body.items[0].qty';
+	for (const expression of [
+		`$node["Webhook"].${qty}`,
+		`$node['Webhook'].${qty}`,
+		`$node.Webhook.${qty}`,
+		`$(\`Webhook\`).item.${qty}`,
+		`$( "Webhook" ).first().${qty}`,
+		'$json.items[ 0 ].qty',
+		'$json[`items`][0][`qty`]',
+		'$json\n\t.items[0]\n\t.qty',
+		'$json ?. items ?. [ 0 ] ?. qty',
+		'$json.items [0] ["qty"]',
+	]) {
+		assert.deepEqual(cells(`={{ ${expression} }}`), [2, 1, 5], expression);
+	}
+});
+
+test('a number in brackets that is not a row of a known list stops, and never saves one row', () => {
+	const message =
+		'Goods.Quantity: the node cannot tell which list the number in [ ] belongs to. Write the path of the list before it, such as {{ $json.items[0].sku }}: [0] then stands for each row. For one value in every row write .first() in its place.';
+	for (const expression of [
+		'JSON.parse(JSON.stringify($json)).items[0].qty',
+		'$json.items.filter(item => item.qty > 0)[0].qty',
+		'$items("Webhook")[0].json.body.order',
+		'$jmespath($json, "items[0].qty")',
+		'"7-8".split("-")[1]',
+	]) {
+		assert.throws(() => cells(`={{ ${expression} }}`), { message }, expression);
+	}
+	// These say themselves how many rows there are.
+	assert.deepEqual(cells('={{ $json.items.map(item => [item.qty][0]) }}'), [2, 1, 5]);
+	assert.deepEqual(cells('={{ $json.items[0].sku.split("-")[0] }}'), [
+		'SM',
+		'WAN28263BY',
+		'KI700830',
+	]);
+	assert.deepEqual(cells('=Row [0] of {{ $json.order }}'), ['Row [0] of 7']);
+	assert.deepEqual(cells('={{ [3, 4] }}'), [3, 4]);
+});
+
 test('a fixed value, sums, texts, a list and .first() give the right rows', () => {
 	const beside = (expression: string) => {
 		const { data } = table({ Номенклатура: '={{ $json.items[0].sku }}', Количество: expression });
