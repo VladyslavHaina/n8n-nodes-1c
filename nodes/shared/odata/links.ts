@@ -638,8 +638,12 @@ async function notOne(
 		);
 	}
 	if (isRow(value)) {
+		const isPadded = Object.values(value).some(
+			(one) => typeof one === 'string' && one !== one.trim(),
+		);
+		const spaces = isPadded ? ' It has a space at an end: write .trim() after it.' : '';
 		return invalid(
-			`${label}: 1C has no record in ${where} for ${shown}. Create it first, or give its key.`,
+			`${label}: 1C has no record in ${where} for ${shown}.${spaces} Create it first, or give its key.`,
 		);
 	}
 	const by = fields.has('Number') ? 'number' : 'name or code';

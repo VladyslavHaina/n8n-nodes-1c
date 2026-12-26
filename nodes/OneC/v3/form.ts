@@ -273,6 +273,8 @@ export interface FormData {
 	/** Fields of the item that the form does not know, and titles of fields that the item has by their inner name too. */
 	unused: string[];
 	twice: string[];
+	/** Titles of 1C's own code or number, which the sheet of a supplier has for its own. */
+	codes: string[];
 }
 
 /** The Fields form with More Fields (JSON), which wins: fields of the record, and tables put together from columns. */
@@ -286,11 +288,12 @@ export function formData(ctx: ActionContext, parameter: string): FormData {
 	const schema = new Map(
 		(Array.isArray(form.schema) ? form.schema.filter(isRow) : []).map((entry) => [entry.id, entry]),
 	);
-	const input = automatic ? fromInput(fn.getInputData()[itemIndex].json, schema) : undefined;
+	const match = Array.isArray(form.matchingColumns) ? form.matchingColumns.map(String) : [];
+	const input = automatic ? fromInput(fn.getInputData()[itemIndex].json, schema, match) : undefined;
 	const values = input?.values ?? (isRow(form.value) ? form.value : {});
 	const result: FormData = {
 		data: {},
-		match: Array.isArray(form.matchingColumns) ? form.matchingColumns.map(String) : [],
+		match,
 		added: {},
 		rows: {},
 		blank: new Set(),
@@ -300,6 +303,7 @@ export function formData(ctx: ActionContext, parameter: string): FormData {
 		missing: new Set(),
 		unused: input ? unusedOf(ctx, parameter, input.unknown) : [],
 		twice: input?.twice ?? [],
+		codes: input ? unusedOf(ctx, parameter, input.codes) : [],
 	};
 	const tables = new Map<string, Map<string, Column>>();
 	for (const [name, value] of Object.entries(values)) {
@@ -434,7 +438,7 @@ function understood(names: string[], titles: Map<string, string>) {
 }
 
 /** What an input item has for the form, by its names; a table as a list for each column. */
-function fromInput(json: Row, schema: Map<unknown, Row>) {
+function fromInput(json: Row, schema: Map<unknown, Row>, match: string[]) {
 	const titles = new Map<string, string>();
 	const tables = new Map<string, Map<string, string>>();
 	for (const id of [...schema.keys()].map(String)) {
@@ -446,6 +450,11 @@ function fromInput(json: Row, schema: Map<unknown, Row>) {
 		tables.set(table, (tables.get(table) ?? new Map<string, string>()).set(column, own));
 	}
 	const { ids, unknown, twice } = understood(Object.keys(json), titles);
+	const codes = [...ids].flatMap(([name, id]) => {
+		const isMeant = name === id || match.includes(id) || isStarred(schema, id);
+		return ['Code', 'Number'].includes(id) && !isMeant ? [name] : [];
+	});
+	for (const name of codes) ids.delete(name);
 	const values: Row = {};
 	for (const [name, id] of ids) {
 		const value = json[name];
@@ -467,7 +476,7 @@ function fromInput(json: Row, schema: Map<unknown, Row>) {
 	if (Object.keys(values).length === 0) {
 		throw invalid('The input item has no field of this form, so there is nothing to write.');
 	}
-	return { values, unknown, twice };
+	return { values, unknown, twice, codes };
 }
 
 /** The titles that share the most pairs of letters with the names come first. */
@@ -495,6 +504,9 @@ const titleOnly = (title: string) => title.replace(/ \*(?=$| \()| \(name or code
 
 const titleIn = (schema: Map<unknown, Row>, id: string) =>
 	titleOnly(textOf(schema.get(id)?.displayName));
+
+const isStarred = (schema: Map<unknown, Row>, id: string) =>
+	textOf(schema.get(id)?.displayName).endsWith(' *');
 
 /** The names of a table and its column as the form shows them. */
 function labelOf(schema: Map<unknown, Row>, id: string): string[] {

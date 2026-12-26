@@ -79,14 +79,30 @@ export function coerce(label: string, type: string, value: unknown): unknown {
 	try {
 		return valueFor(type, value);
 	} catch (error) {
+		if (Number.isNaN(value)) {
+			throw invalid(
+				`${label}: the expression counts with something that is not a number. Check the numbers in the input: they need a point, such as 12.50.`,
+			);
+		}
 		const text = typeof value === 'number' ? String(value) : String(JSON.stringify(value));
 		const given = text.slice(0, MAX_SHOWN);
 		throw invalid(
 			NUMERIC_TYPES.has(type) && Number.isNaN(Number(value))
 				? `${label}: ${given} is not a number. Write it with a point, such as 12.50.`
-				: `${label}: ${(error as Error).message} The value is ${given}.`,
+				: `${label}: ${(error as Error).message} The value is ${given}.${type === 'Edm.DateTime' ? dateHint(value) : ''}`,
 		);
 	}
+}
+
+/** What to write for a date as a sheet gives it: 26.12.2026, or the number that Excel keeps. */
+function dateHint(value: unknown): string {
+	const text = String(value);
+	const code = /^\d{1,2}\.\d{1,2}\.\d{4}$/.test(text)
+		? "DateTime.fromFormat($json.Date, 'd.M.yyyy')"
+		: /^\d{5}(?:\.\d+)?$/.test(text)
+			? "DateTime.fromISO('1899-12-30').plus({ days: $json.Date })"
+			: '';
+	return code === '' ? '' : ` Write {{ ${code}.toISODate() }}, with your field in place of Date.`;
 }
 
 /**

@@ -292,6 +292,7 @@ test('empty and hidden fields are left out, added ones and the Source ID stand a
 		missing: new Set(),
 		unused: [],
 		twice: [],
+		codes: [],
 	});
 	assert.deepEqual(formData(filled(null), 'columns').data, {});
 });

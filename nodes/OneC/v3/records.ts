@@ -366,7 +366,7 @@ interface RecordForm extends FormData {
 /** The most columns or rows that one message names. */
 const MAX_NAMED = 6;
 
-function firstOf(list: unknown[]): string {
+export function firstOf(list: unknown[]): string {
 	const more = list.length - MAX_NAMED;
 	return `${list.slice(0, MAX_NAMED).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
 }
@@ -405,24 +405,30 @@ function checkCells(info: ObjectInfo, form: FormData): string[] {
 }
 
 export const orZero = ({ automatic }: FormData) =>
-	`Write ${automatic ? '0' : '?? 0 at the end of the expression'} if it may be missing.`;
+	`Check that the input has it. Write ${automatic ? '0' : '|| 0 at the end of the expression'} only where 0 is right.`;
 
 /** Something that 1C requires is not in the input of Map Automatically, or stands there under another name. */
 function notInInput({ label, name }: FieldInfo, place = ''): OneCError {
 	const names = [...new Set([label, name])].join(' or ');
+	const inJson = place === '' ? ' give it in More Fields (JSON),' : '';
 	return invalid(
-		`${place}${label} is not in the input, and 1C requires it. Name the input field ${names}, or choose Map Each Column Manually.`,
+		`${place}${label} is not in the input, or its cell is empty, and 1C requires it. Name the input field ${names},${inJson} or choose Map Each Column Manually.`,
 	);
 }
 
 /** What Map Automatically does not use of the input. */
-export function leftOut({ unused, twice }: FormData): string[] {
+export function leftOut({ unused, twice, codes }: FormData): string[] {
 	return [
 		...(unused.length > 0
 			? [`Not used, because 1C has no such field here: ${firstOf(unused)}.`]
 			: []),
 		...(twice.length > 0
 			? [`Not used, because the input also has this field under its inner name: ${firstOf(twice)}.`]
+			: []),
+		...(codes.length > 0
+			? [
+					`Not used, because it would replace 1C's own code or number: ${firstOf(codes)}. If you mean that, name the input field Code, or Number in a document.`,
+				]
 			: []),
 	];
 }
@@ -460,7 +466,14 @@ function checkNew({ set, info }: Chosen, form: FormData, isCopy = false): string
 	const undated = lacking
 		.filter(isDate)
 		.map(({ label }) => `${label} got nothing, so it is the time of this run.`);
+	// A text, such as a comment, is often empty.
+	const empty = lacking.filter(
+		(one) => !one.required && !isDate(one) && (one.type !== 'Edm.String' || one.mixed),
+	);
 	const warnings = [...undated, ...(isCopy ? keptRows(info, form) : [])];
+	if (empty.length > 0) {
+		warnings.push(`Got nothing from the input: ${firstOf(empty.map(({ label }) => label))}.`);
+	}
 	for (const [name, why] of rowless) {
 		if (why === 'mapped' || (why === 'lost' && isCopy)) continue;
 		const said = `${labelOf(info, name)} got no rows. ${FROM_LIST}`;
@@ -525,7 +538,7 @@ async function checkRows(
 	}: { place?: string; rowless?: FormData['rowless']; warnings: string[] },
 ): Promise<Row> {
 	const isEmptied = (name: string) => rowless?.has(name) === true && Array.isArray(data[name]);
-	const tables = info.tables.filter(({ name }) => rowsOf(data, name).length > 0 || isEmptied(name));
+	const tables = info.tables.filter(({ name }) => Array.isArray(data[name]));
 	const result = { ...data };
 	if (tables.length === 0) return result;
 	const query: Array<[string, string]> = [
@@ -536,7 +549,8 @@ async function checkRows(
 	const [record] = await fetchRows(ctx.client, entityPath(set), query, 1);
 	for (const { name, label, fields } of tables) {
 		const stored = inOrder(rowsOf(record, name)) as Row[];
-		const has = `${place}${label} has ${stored.length} ${stored.length === 1 ? 'row' : 'rows'} in 1C, and`;
+		const rowCount = `${stored.length} ${stored.length === 1 ? 'row' : 'rows'}`;
+		const has = `${place}${label} has ${rowCount} in 1C, and`;
 		if (isEmptied(name) && stored.length > 0) {
 			const empty = JSON.stringify({ [name]: [] });
 			throw invalid(
@@ -546,17 +560,18 @@ async function checkRows(
 		const given = new Set(
 			rowsOf(data, name).flatMap((row) => Object.keys(row).map((one) => one.replace(/_Key$/, ''))),
 		);
+		const count = rowsOf(data, name).length;
 		const lost = fields.filter(
 			({ name: column, field: own, type, mixed }) =>
+				count > 0 &&
 				!['Ref_Key', 'LineNumber'].includes(own) &&
 				!given.has(column) &&
 				stored.some((row) => hasValue(mixed ? textOf(row[`${own}_Type`]) : type, row[own])),
 		);
 		if (lost.length === 0) {
-			const count = rowsOf(data, name).length;
 			if (count < stored.length) {
 				const now = yes(field(ctx, 'checkOnly', false)) ? 'would have' : 'now has';
-				warnings.push(`${label} had ${stored.length} rows in 1C and ${now} ${count}.`);
+				warnings.push(`${label} had ${rowCount} in 1C and ${now} ${count}.`);
 			}
 			continue;
 		}
@@ -751,6 +766,11 @@ function otherValues(data: Row, stored: Row, { fields, tables }: ObjectInfo): st
 	return [...new Set([...others.map(({ label }) => label), ...differing(fields, data, stored)])];
 }
 
+function isTooLong({ fields }: ObjectInfo, name: string, value: unknown): boolean {
+	const length = fields.find((one) => one.name === name)?.length ?? 0;
+	return length > 0 && String(value).length > length;
+}
+
 /** The data with clean values to match on: a cell is often copied with a space, which would make a second record. */
 function trimmed({ match, data }: Pick<FormData, 'match' | 'data'>): Row {
 	const names = new Set(match.map((name) => name.replace(/_Key$/, '')));
@@ -784,9 +804,11 @@ async function matched(
 			throw invalid(`${place}The field to match on, ${label}, is empty.`);
 		}
 		// 1C cuts a longer text without a word, and then no later run would find the record.
-		const length = info.fields.find((one) => one.name === bare)?.length ?? 0;
-		if (length > 0 && String(value).length > length) {
-			throw invalid(`${place}The field to match on, ${name}, takes only ${length} characters.`);
+		if (isTooLong(info, bare, value)) {
+			const { length } = info.fields.find((one) => one.name === bare) as FieldInfo;
+			throw invalid(
+				`${place}The field to match on, ${name}, takes only ${String(length)} characters.`,
+			);
 		}
 		values.push(
 			`${name === 'sourceId' ? 'Source ID' : bare} ${typeof value === 'object' ? JSON.stringify(value) : String(value)}`,
@@ -857,6 +879,29 @@ async function matched(
 	return { newKey };
 }
 
+/** The same without the spaces around the values. A text in 1C itself may have them, so they are looked for as well. */
+async function matchedClean(
+	ctx: ActionContext,
+	o: Chosen,
+	given: Pick<FormData, 'match' | 'data' | 'sourceId'>,
+	place = '',
+): Promise<{ newKey: string; found?: string }> {
+	const data = trimmed(given);
+	const clean = await matched(ctx, o, { ...given, data }, place);
+	const padded = Object.entries(given.data).filter(([name, value]) => data[name] !== value);
+	// 1C cannot hold a longer text, and a line break cannot be searched for.
+	const canBeHeld = ([name, value]: [string, unknown]) =>
+		!/[^\S ]/.test(String(value)) && !isTooLong(o.info, name, value);
+	if (padded.length === 0 || !padded.every(canBeHeld)) return clean;
+	const { found = clean.found } = await matched(ctx, o, given, place);
+	if (clean.found !== undefined && clean.found !== found) {
+		throw invalid(
+			`${place}1C has a record with the spaces around the value to match on and another one without them. Correct one of them in 1C, or match on another field.`,
+		);
+	}
+	return { newKey: clean.newKey, found };
+}
+
 export const createOrUpdate: Operation = async (ctx) => {
 	const o = await chosen(ctx, objectOf(ctx));
 	const form = recordForm(ctx, o);
@@ -870,9 +915,9 @@ export const createOrUpdate: Operation = async (ctx) => {
 			{ rows: Object.keys(rows).map((table) => data[table]) },
 		];
 	});
+	const { newKey, found } = await matchedClean(ctx, o, form);
 	form.data = trimmed(form);
 	const values = writing(o, ctx, form);
-	const { newKey, found } = await matched(ctx, o, form);
 	let key = found;
 	if (key === undefined) {
 		const warnings = checkNew(o, form);
@@ -1104,8 +1149,8 @@ async function entryOf(
 		item.id = keyFor(set, id);
 	} else if (match !== undefined) {
 		const names = Array.isArray(match) ? match.map(String) : [];
+		const { newKey, found } = await matchedClean(ctx, o, { match: names, data }, `${place}: `);
 		data = trimmed({ match: names, data });
-		const { newKey, found } = await matched(ctx, o, { match: names, data }, `${place}: `);
 		item.id = found ?? newKey;
 		if (found !== undefined) item.mode = 'update';
 	} else if (known !== undefined) {
@@ -1143,7 +1188,7 @@ function refuseMissingNumbers({ tables }: ObjectInfo, data: Row): void {
 			if (!NUMERIC_TYPES.has(type) || column === 'LineNumber') continue;
 			const empty = rows.flatMap((row, i) => (textOf(row[column]) === '' ? [i + 1] : []));
 			if (empty.length === 0 || !rows.some((row) => column in row)) continue;
-			throw invalid(`${nothingIn(`${label}.${title}`, empty)} Write 0 if it may be missing.`);
+			throw invalid(`${nothingIn(`${label}.${title}`, empty)} Write 0 only where 0 is right.`);
 		}
 	}
 }

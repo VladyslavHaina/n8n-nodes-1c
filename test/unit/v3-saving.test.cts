@@ -274,7 +274,7 @@ test('an update that leaves fewer rows says so', T, async (t) => {
 	assert.equal(await change({ Комментарий: 'x' }), undefined);
 	assert.equal(await change({ Товары: [row, row, row, row] }), undefined);
 	assert.deepEqual(await change({ Товары: [row] }), ['Товары had 4 rows in 1C and now has 1.']);
-	// Emptied on purpose.
+	assert.deepEqual(await change({ Товары: [] }), ['Товары had 1 row in 1C and now has 0.']);
 	assert.equal(await change({ Товары: [] }), undefined);
 });
 
@@ -288,7 +288,7 @@ test('a number that one row lacks stops Save Several Together', T, async (t) => 
 			{ object: ORDERS, ...id, data: { Товары: rows } },
 		]);
 	const nothing = (where: string) => ({
-		message: `Record 2: Товары.Цена got nothing in ${where}. Write 0 if it may be missing.`,
+		message: `Record 2: Товары.Цена got nothing in ${where}. Write 0 only where 0 is right.`,
 	});
 	const before = writes(mock);
 	for (const id of [{ sourceId: 'o' }, { record: IDS.orderPosted }]) {
@@ -326,7 +326,8 @@ test('an error about a value says where it stands and what it is', T, async (t) 
 		message: /^Товары\.Цена, row 2: Numbers must be written with digits.* The value is "1e5"\.$/,
 	});
 	await assert.rejects(create({ Date: '01.05.2020' }), {
-		message: /^Data field Date: Dates must look like .* The value is "01\.05\.2020"\.$/,
+		message:
+			/^Data field Date: Dates must look like .* The value is "01\.05\.2020"\. Write \{\{ DateTime\.fromFormat\(/,
 	});
 	await assert.rejects(
 		create({ СуммаДокумента: 'x'.repeat(5000) }),

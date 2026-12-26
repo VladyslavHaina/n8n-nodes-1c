@@ -51,6 +51,7 @@ const OBJECTS: Record<string, Extra> = {
 		title: 'Номенклатура',
 		search: ['Description', 'Code', 'Артикул'],
 		about: {
+			Code: { title: 'Код' },
 			Description: { title: 'Наименование', required: true },
 			ЕдиницаИзмерения: { title: 'Единица измерения', required: true },
 			ВидНоменклатуры: {

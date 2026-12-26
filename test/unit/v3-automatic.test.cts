@@ -106,7 +106,7 @@ test('a new record needs in the input what 1C requires, an update does not', T, 
 	const mock = await start(t);
 	const upsert = await automatic(mock, 'createOrUpdate', ITEMS, {}, ['Артикул']);
 	const absent = (label: string, names: string) =>
-		`${label} is not in the input, and 1C requires it. Name the input field ${names}, or choose Map Each Column Manually.`;
+		`${label} is not in the input, or its cell is empty, and 1C requires it. Name the input field ${names}, give it in More Fields (JSON), or choose Map Each Column Manually.`;
 	const Артикул = 'NEW-1';
 	const unit = 'Единица измерения or ЕдиницаИзмерения';
 	for (const [json, message] of [
@@ -160,6 +160,43 @@ test('a new record needs in the input what 1C requires, an update does not', T, 
 	]);
 });
 
+test('the code in the sheet of a supplier does not replace the one of 1C', T, async (t) => {
+	const mock = await start(t);
+	const sheet = { Код: 'F-77812', Артикул: 'SM-A155F', Наименование: 'Samsung A15' };
+	const upsert = async (match: string) =>
+		await automatic(mock, 'createOrUpdate', ITEMS, {}, [match]);
+	const { Code } = stored(mock, ITEMS, IDS.samsung);
+	const changed = await run(mock, await upsert('Артикул'), sheet);
+	assert.deepEqual(
+		[changed.Ref_Key, changed.Code, changed._warnings],
+		[
+			IDS.samsung,
+			Code,
+			[
+				"Not used, because it would replace 1C's own code or number: Код. If you mean that, name the input field Code, or Number in a document.",
+			],
+		],
+	);
+	// A sheet that 1C itself has written is matched on it, and the inner name is always meant.
+	const own = await run(mock, await upsert('Code'), { ...sheet, Код: String(Code) });
+	assert.deepEqual([own.Ref_Key, own._warnings], [IDS.samsung, undefined]);
+	const { Код: _code, ...named } = { ...sheet, Code: 'F-77812' };
+	assert.equal((await run(mock, await upsert('Артикул'), named)).Code, 'F-77812');
+});
+
+test('a value that a new record lacks is named, but for a text', T, async (t) => {
+	const mock = await start(t);
+	const order = await automatic(mock, 'create', ORDERS, {
+		startFrom: 'empty',
+		sourceId: sourceId(),
+	});
+	const made = await run(mock, order, {
+		...{ Клиент: 'Alfa-Trade SRL', Комментарий: '', 'Сумма документа': '' },
+		Товары: [{ Номенклатура: 'TS-100', Количество: 1, Цена: 5 }],
+	});
+	assert.deepEqual(made._warnings, ['Got nothing from the input: Сумма документа.']);
+});
+
 test('the rows in the input are saved whole or not at all', T, async (t) => {
 	const mock = await start(t);
 	const create = async () =>
@@ -168,7 +205,7 @@ test('the rows in the input are saved whole or not at all', T, async (t) => {
 		({ Склад: 'Magazinul Bălți', Товары: rows }) as unknown as IDataObject;
 	const row = { Номенклатура: 'SM-A155F', Количество: 2, Цена: 10 };
 	const { Номенклатура, Количество, Цена } = row;
-	const zero = 'Write 0 if it may be missing.';
+	const zero = 'Check that the input has it. Write 0 only where 0 is right.';
 	for (const [rows, message] of [
 		[[row, { Номенклатура, Количество }], `Товары.Цена got nothing in row 2. ${zero}`],
 		[[row, { ...row, Цена: '' }], `Товары.Цена got nothing in row 2. ${zero}`],
@@ -179,7 +216,7 @@ test('the rows in the input are saved whole or not at all', T, async (t) => {
 		],
 		[
 			[{ Количество, Цена }],
-			'Товары.Номенклатура is not in the input, and 1C requires it. Name the input field Номенклатура, or choose Map Each Column Manually.',
+			'Товары.Номенклатура is not in the input, or its cell is empty, and 1C requires it. Name the input field Номенклатура, or choose Map Each Column Manually.',
 		],
 		[
 			[row, { Номенклатура, Количество, Pret: 10 }],
@@ -268,14 +305,15 @@ test('Save Row never takes a missing price or rate for 0', T, async (t) => {
 	});
 	const day = { Period: '={{ $json.date }}', Валюта: 'EUR' };
 	const rate = { ...day, Курс: '={{ $json.Value }}', Кратность: '={{ $json.Nominal ?? 1 }}' };
-	const message = 'Курс got nothing. Write ?? 0 at the end of the expression if it may be missing.';
+	const message =
+		'Курс got nothing. Check that the input has it. Write || 0 at the end of the expression only where 0 is right.';
 	for (const json of [{}, { Value: '' }, { Value: null }, { value: 19.5 }] as IDataObject[]) {
 		await assert.rejects(run(mock, save(rate), { date: '2026-12-25', ...json }), { message });
 	}
 	const auto = await automatic(mock, 'saveRow', RATES);
 	const row = { period: '2026-12-25', Валюта: 'EUR', Кратность: 1 };
 	await assert.rejects(run(mock, auto, { ...row, Курс: '' }), {
-		message: 'Курс got nothing. Write 0 if it may be missing.',
+		message: 'Курс got nothing. Check that the input has it. Write 0 only where 0 is right.',
 	});
 	assert.equal(written(mock), 0);
 
@@ -284,11 +322,15 @@ test('Save Row never takes a missing price or rate for 0', T, async (t) => {
 	const zero = 'This row is new, and 1C now holds 0 in Кратность: no value was given.';
 	const alone = await run(mock, save({ ...day, Курс: 19.6 }), { date: '2026-12-26' });
 	assert.deepEqual(alone._warnings, [zero]);
-	const wrong = await run(mock, auto, { ...row, period: '2026-12-27', rate: 19.5 });
-	assert.deepEqual(wrong._warnings, [
-		zero.replace('Кратность', 'Курс'),
-		'Not used, because 1C has no such field here: rate.',
-	]);
+	const before = written(mock);
+	await assert.rejects(run(mock, auto, { ...row, period: '2026-12-27', rate: 19.5 }), {
+		message:
+			'Курс: not in the input, and 1C does not know its rate. Rename the input field, or give the value in More Fields (JSON).',
+	});
+	assert.equal(written(mock), before);
+	// Without a field that could be the missing one, 1C says what it holds.
+	const bare = await run(mock, auto, { ...row, period: '2026-12-27' });
+	assert.deepEqual(bare._warnings, [zero.replace('Кратность', 'Курс')]);
 	const right = await run(mock, auto, { ...row, period: '2026-12-28', Курс: 19.7 });
 	assert.deepEqual([right.Курс, right._warnings], [19.7, undefined]);
 });

@@ -30,7 +30,8 @@ New in the node, version 3:
   the rows in 1C have and the new ones do not. An empty list never deletes rows. A Source ID of a record that is marked
   for deletion stops too.
 - **Map Automatically** takes input fields by their name in 1C or by the title in the form. It stops where the input of
-  a new record has no field that 1C requires, and at a column of a table that 1C does not know.
+  a new record has no field that 1C requires, and at a column of a table that 1C does not know. The column Код or Номер
+  of a sheet does not replace the code or number of 1C.
 - **`_warnings` says what was not saved:** other input fields that 1C does not know, and values of a Source ID that
   already has a record with other ones. It also says when an update leaves fewer rows than 1C had, and when Map
   Automatically saves a document without rows.
@@ -95,9 +96,9 @@ What else changes for the workflows you have, without any change of their fields
   1C itself searches by. `{{ $today }}` in the date of such a link means the whole day.
 - **Errors say more:** a record that is not found by name comes with the names that are close, also of records marked
   for deletion, and with all matches when there are several; for two of one owner the error proposes the code. Contains
-  on a field with a list of values says to use Equals. An error about a value names the value and, in a table, the row.
-  Every error of Save Several Together about one record begins with its number, and Records that is not valid JSON says
-  how to write a text with quotes.
+  on a field with a list of values says to use Equals. An error about a value names the value and, in a table, the row,
+  and says what to write for a date such as 26.12.2026. Every error of Save Several Together about one record begins
+  with its number, and Records that is not valid JSON says how to write a text with quotes.
 - **A condition on a total** of a balance or of turnovers stops with advice, in place of 1C's own query error.
 - **Call HTTP Service** with POST, PUT, PATCH or DELETE that gets no answer now says "It is not known whether 1C did
   this. Check in 1C before you run it again."

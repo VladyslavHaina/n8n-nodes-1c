@@ -349,7 +349,7 @@ export async function rowValues(
 	const types = typesOf(type.properties);
 	if (!isWritable(model, register)) {
 		throw invalid(
-			`${register} gets its rows from documents. Only an information register without a recorder can be written directly. Create the document that fills it.`,
+			`${register} gets its rows from documents. Only an information register without a recorder can be written directly. Create, change or unpost the document that fills it.`,
 		);
 	}
 	const row: Row = {};

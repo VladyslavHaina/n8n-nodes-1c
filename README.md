@@ -197,16 +197,19 @@ File: [`website-order.json`](examples/website-order.json). Access: Read and writ
 
 1. **Webhook:** name the node `Order from the Website`, for the expressions below. Method POST. Authentication: Header
    Auth, else anybody could send you orders.
-2. **If** `{{ String($json.body.customer.fiscal_code ?? '').replace(/\D/g, '') }}` is empty, go to step 5. Only digits
-   count, so `MD 1003 600 012345` finds its customer. If your codes have letters, write `.trim()` for `.replace(…)`.
+2. **If** `{{ (String($json.body.customer.fiscal_code ?? '').replace(/\D/g, '').match(/^\d{13}$/) ?? [''])[0] }}` is
+   empty, go to step 5. Only a whole code counts: 13 digits, as in Moldova. So `MD 1003 600 012345` finds its customer,
+   and `0` or two codes in one field are no code. For another country change 13 in every place.
 3. **1C: Record > Get Many.** Object: customers. Filters: the fiscal code Equals the same expression. In the node's
    Settings turn on Always Output Data.
 4. **If** `{{ $json.Ref_Key }}` is not empty, go to step 6. Else:
 5. **1C: Record > Create** the customer. Fields: the name and the digits of the code. Source ID, ready to copy:
 
    ```
-   {{ String($('Order from the Website').item.json.body.customer.fiscal_code ?? '').replace(/\D/g, '')
-     ? 'shop-customer-code-' + String($('Order from the Website').item.json.body.customer.fiscal_code ?? '').replace(/\D/g, '')
+   {{ (String($('Order from the Website').item.json.body.customer.fiscal_code ?? '')
+       .replace(/\D/g, '').match(/^\d{13}$/) ?? [''])[0]
+     ? 'shop-customer-code-' + (String($('Order from the Website').item.json.body.customer.fiscal_code ?? '')
+       .replace(/\D/g, '').match(/^\d{13}$/) ?? [''])[0]
      : $('Order from the Website').item.json.body.order_number
        ? 'shop-customer-order-' + $('Order from the Website').item.json.body.order_number : '' }}
    ```
@@ -216,8 +219,8 @@ File: [`website-order.json`](examples/website-order.json). Access: Read and writ
    - Drag `Ref_Key` of the customer onto the field Клиент (Customer).
    - Drag the fields of the *first* row of `items` onto the columns of the table: `quantity` and `price`. n8n writes
      `items[0].price`. In a table column `[0]` stands for every row.
-   - Name the item by its article, with the name of that field in your 1C: `{{ { Артикул: … .items[0].sku } }}`. The sku
-     alone is enough only with the extension, and where 1C itself searches items by their article.
+   - Name the item by its article, with the name of that field in your 1C:
+     `{{ { Артикул: String(… .items[0].sku ?? '').trim() } }}`. The sku alone is enough only with the extension, and where 1C itself searches items by their article.
    - Post Document: off. The order is then a draft that a person can check.
 7. **Respond to Webhook** with the number of the order.
 
@@ -355,21 +358,26 @@ if only another one has it. If several have that name, add the owner, `{"Descrip
   saved. Do not use Split Out; join items with the Aggregate node.
 - **What the input lacks:** a new record stops when the expression of a field with a star gives nothing, and a new
   document when its tables get no rows. A number that one row lacks stops too, also in Save Several Together: write
-  `?? 0`, or 0 in JSON, where it may be missing. A number column that you leave out altogether is 0 in 1C.
+  `|| 0`, or 0 in JSON, only where 0 is right. A number column that you leave out altogether is 0 in 1C.
 - **Map Automatically** takes input fields by their name in 1C or in the form. A new record stops without a field that
-  has a star, and a table at a column that 1C does not know. `_warnings` names other unknown fields.
+  has a star, and a table at a column that 1C does not know. A document without rows is saved. `_warnings` says so, and
+  names other unknown fields. A column Код or Номер is used only to match on: 1C has its own code. If you mean that one,
+  name the column `Code` or `Number`.
 - **Rows of a table:** `[0]` stands for each row; for one value in every row write `.first()`. An update replaces all
   rows in 1C, so the node stops when a column that has a value there is missing in yours. Give 0 for a number to empty,
   or that 1C itself fills in again, and `null` in JSON for any other column. `_warnings` says when 1C had more rows than
-  you gave. An empty list deletes nothing; only `{"Товары": []}` in More Fields (JSON) does.
+  you gave. An empty list deletes nothing; only `{"Товары": []}` in More Fields (JSON) or Save Several Together does.
 - **Create or Update** looks for a record with the same Fields to Match On and overwrites the fields you give, or
   creates one. Spaces around these values do not count. If several match, the node stops.
 - **Update** changes a posted document and posts it again in one step, with the extension and its Safe mode off.
 - **A field left empty is not sent.** To empty it in 1C write `null` in More Fields (JSON). No date means now.
+- **Dates** look like `2026-12-26`. For `26.12.2026` write
+  `{{ DateTime.fromFormat($json.Date, 'd.M.yyyy').toISODate() }}`. A date cell of Excel may come as a number:
+  `{{ DateTime.fromISO('1899-12-30').plus({ days: $json.Date }).toISODate() }}`.
 - **Contacts and added fields** need the extension. Use the fields that begin with Contact: and Added:, never the rows
   of their tables. In JSON: `{"contacts": {"Email": null}, "added": {"Credit days": 45}}`.
 - **1C checks no required fields over OData.** With the extension a star in the form shows them. `_warnings` lists what
-  1C cut and what the input lacked. A document that 1C refuses to post stays saved as a draft.
+  1C cut and what the input lacked, but for empty texts. A document that 1C refuses to post stays saved as a draft.
 - **A record that a colleague has open:** without the extension the change is saved, and the colleague's own save then
   fails. With it nothing is saved. Expected Data Version stops an update of a record that somebody has changed since.
 - **Operational Posting** works only for a document dated now. Save Several Together never posts that way, so in some
@@ -403,7 +411,7 @@ tries it and saves nothing.
   alone gives one total. Accounting totals always come with their account. 1C promises no order: add a Sort. It cannot
   filter a total, such as debts above 1,000: put a Filter node after this one.
 - **Save Row and Delete Row** work only for registers that people fill in by hand; else create the document that fills
-  it. The same key replaces the row. A number that gets nothing stops Save Row: write `?? 0` only where 0 is right.
+  it. The same key replaces the row. A number that gets nothing stops Save Row: write `|| 0` only where 0 is right.
 - **In a currency rate** fill in Кратность (Multiplier): 1, or the nominal of the bank. With 0 in it 1C cannot count.
 
 ### Products

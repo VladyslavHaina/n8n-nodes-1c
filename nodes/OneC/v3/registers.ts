@@ -23,6 +23,7 @@ import {
 	allowedRows,
 	chosenNames,
 	isSimplified,
+	firstOf,
 	leftOut,
 	objectOf,
 	orZero,
@@ -132,11 +133,18 @@ async function writeRow(ctx: ActionContext, operation: string, parameter: string
 	const isSave = operation === 'saveRow';
 	// 1C would take 0 for a price or a rate that the input lacks. A key field has a refusal of its own.
 	const { keys } = entityTypeOf(model, register);
-	const lost = info.fields.find(
-		({ name, field: own, type }) =>
-			form.blank.has(name) && NUMERIC_TYPES.has(type) && !keys.includes(own),
+	const numbers = info.fields.filter(
+		({ field: own, type }) => NUMERIC_TYPES.has(type) && !keys.includes(own),
 	);
+	const lost = numbers.find(({ name }) => form.blank.has(name));
 	if (isSave && lost !== undefined) throw invalid(`${lost.label} got nothing. ${orZero(form)}`);
+	// The input may have it under a name that 1C does not know.
+	const absent = numbers.filter(({ name }) => form.missing.has(name)).map(({ label }) => label);
+	if (isSave && absent.length > 0 && form.unused.length > 0) {
+		throw invalid(
+			`${firstOf(absent)}: not in the input, and 1C does not know its ${firstOf(form.unused)}. Rename the input field, or give the value in More Fields (JSON).`,
+		);
+	}
 	const values = { register, row: form.data, fieldRules: fieldRules(info) };
 	const items = await runOld(ctx, runRegister, operation, values);
 	const notes = isSave ? leftOut(form) : [];

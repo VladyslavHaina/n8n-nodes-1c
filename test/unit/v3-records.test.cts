@@ -232,7 +232,7 @@ test('Save Several Together checks a register row as Save Row does', T, async (t
 		{ message: `Record 2 needs a value for each key field of ${RATES}: Валюта_Key.` },
 	);
 	await assert.rejects(run(mock, together({ object: PRICES, data: { Period: '2026-12-26' } })), {
-		message: `Record 1: ${PRICES} gets its rows from documents. Only an information register without a recorder can be written directly. Create the document that fills it.`,
+		message: `Record 1: ${PRICES} gets its rows from documents. Only an information register without a recorder can be written directly. Create, change or unpost the document that fills it.`,
 	});
 	assert.equal(written(mock), 0);
 	assert.equal((await run(mock, together({ object: RATES, data: good }))).result, 'saved');
@@ -301,6 +301,39 @@ test('runs at once with md123 and MD123 make one client', T, async (t) => {
 	await assert.rejects(run(mock, upsert('   ')), {
 		message: 'The field to match on, КодФискальный, is empty.',
 	});
+});
+
+test('a value that 1C itself holds with a space finds its record', T, async (t) => {
+	const mock = await start(t);
+	const { Ref_Key: padded } = mock.odata.addRow(CLIENTS, {
+		Description: 'Padded',
+		КодФискальный: ' MD777',
+	});
+	const upsert = async (КодФискальный: string) => {
+		const value = { Description: 'Padded 2', КодФискальный };
+		return await run(mock, record('createOrUpdate', CLIENTS, form(value, ['КодФискальный'])));
+	};
+	const list = [
+		{
+			object: CLIENTS,
+			match: ['КодФискальный'],
+			data: { КодФискальный: ' MD777', НаименованиеПолное: 'x' },
+		},
+	];
+	// The simulator's extension does not hold this record, and names the one that the node meant.
+	await assert.rejects(run(mock, together(...list)), new RegExp(String(padded)));
+	mock.odata.addRow(CLIENTS, { Description: 'Clean', КодФискальный: 'MD778' });
+	mock.odata.addRow(CLIENTS, { Description: 'Spaced', КодФискальный: ' MD778' });
+	const before = written(mock);
+	await assert.rejects(
+		upsert(' MD778'),
+		/with the spaces around the value to match on and another/,
+	);
+	assert.equal(written(mock), before);
+	assert.equal((await upsert('MD778 '))._created, false);
+	mock.odata.addRow(CLIENTS, { Description: 'Padded', КодФискальный: ' MD779' });
+	const one = await upsert(' MD779');
+	assert.deepEqual([one._created, one.Description], [false, 'Padded 2']);
 });
 
 test(

@@ -209,7 +209,8 @@ test('a row without a number or a required value is not saved', T, async (t) => 
 	const second = (row: IDataObject) => ({ items: [ITEMS[0], row, ITEMS[1]] });
 	const refuses = async (json: IDataObject, message: string, value: IDataObject = ROWS) =>
 		await assert.rejects(run(mock, creating(value), json), { message });
-	const advice = 'Write ?? 0 at the end of the expression if it may be missing.';
+	const advice =
+		'Check that the input has it. Write || 0 at the end of the expression only where 0 is right.';
 	for (const qty of [undefined, null, '']) {
 		const json = second({ sku: 'TS-100', ...(qty === undefined ? {} : { qty }) });
 		await refuses(json, `Товары.Количество got nothing in row 2. ${advice}`);
@@ -228,7 +229,7 @@ test('a row without a number or a required value is not saved', T, async (t) => 
 	await refuses({ items: ITEMS }, `Товары.Цена got nothing in rows 1, 2. ${advice}`, price);
 	assert.equal(written(mock), 0);
 
-	const zero = { ...ROWS, 'Товары.Количество': '={{ $json.items[0].qty ?? 0 }}' };
+	const zero = { ...ROWS, 'Товары.Количество': '={{ $json.items[0].qty || 0 }}' };
 	const made = await run(mock, creating(zero), second({ sku: 'TS-100' }));
 	assert.deepEqual(
 		rowsOf(made).map((row) => row.Количество),

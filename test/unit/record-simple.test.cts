@@ -209,6 +209,11 @@ test('a wrong table or field on the form is refused and nothing is written', T, 
 		],
 		[form({ Posted: true }), /: Posted\. .*Posting a document .* operations of their own/],
 		[form({ СуммаДокумента: '12,5' }), /^Data field СуммаДокумента: "12,5" is not a number\./],
+		[
+			form({ СуммаДокумента: Number.NaN }),
+			/^Data field СуммаДокумента: the expression counts with something that is not a number\./,
+		],
+		[form({ Date: 46392 }), /The value is 46392\. Write \{\{ DateTime\.fromISO\('1899-12-30'\)/],
 		['Description', /^Fields must be filled in the form\.$/],
 	];
 	for (const [columns, message, code = 'INVALID_INPUT'] of cases) {
