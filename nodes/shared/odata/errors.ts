@@ -223,11 +223,11 @@ const CANNOT_SORT =
 // "deadlock" and "lock request time out" are the words of the database behind a 1C server.
 const LOCKED = new RegExp(
 	[
-		'Конфликт блокировок|Не удалось заблокировать|Объект уже заблокирован|ожидания предоставления блокировки',
+		'Конфликт блокировок|Не удалось заблокировать (?:запись|таблицу)|Ошибка блокировки объекта|ожидания предоставления блокировки',
 		'несоответствия версии',
-		"Lock conflict|(?:Cannot|Could not|Couldn't) lock|Object already locked|Lock timeout|time for lock access",
-		'version mismatch|deadlock|lock request time out',
-		'Conflictul? blocărilor|Conflict de blocare|Eșec la blocarea|Blocarea tabelului|este blocat deja',
+		"Lock conflict|(?:Cannot|Could not|Couldn't) lock (?:the )?(?:record|table)|Object lock error|Lock timeout|time for lock access",
+		'Record version mismatch|version mismatch or lack of|deadlock|lock request time out',
+		'Conflictul? blocărilor|Conflict de blocare|Eșec la blocarea|Blocarea tabelului|Eroare de blocare obiect',
 		'prezentării blocării|necompatibilitatea versiunii',
 	].join('|'),
 	'i',
