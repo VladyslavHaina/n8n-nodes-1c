@@ -26,6 +26,11 @@ export interface Found {
 
 export const PUBLISH_LINKED = 'Publish them with Publish Objects.';
 
+/** The form of version 3. Versions 1 and 2 keep their results, and lack some of its operations. */
+export function isForm(ctx: ActionContext): boolean {
+	return ctx.fn.getNode().typeVersion >= 3;
+}
+
 /**
  * Where a link stands, the nearest place first: its table row, its record, the record as it is in 1C. The rows hold
  * links as 1C writes them: a key in X_Key, or in X with its kind in X_Type.
@@ -460,12 +465,23 @@ async function byText(
 		if (conditions.length === 0) return [];
 		return await matching(ctx, model, set, conditions.join(' or '), how, owners);
 	};
-	const names = nameFields(fields);
+	const names = await textFields(ctx, model, set);
 	const rows = await ask(names);
 	if (rows.length > 0) return rows;
 	// What else 1C itself searches this object by, such as the article of a product.
 	const { search } = await objectInfo(ctx.client, model, set);
 	return await ask(search.filter((name) => !names.includes(name)));
+}
+
+/**
+ * The fields to look for a text in first. Version 3 takes what 1C itself searches by at once: the fiscal code of one
+ * client may be the name of another, and then neither is clear.
+ */
+async function textFields(ctx: ActionContext, model: ODataModel, set: string): Promise<string[]> {
+	const names = nameFields(fieldTypes(model, set));
+	if (!isForm(ctx)) return names;
+	const { search } = await objectInfo(ctx.client, model, set);
+	return [...new Set([...names, ...search])];
 }
 
 // The errors of resolveFilters that begin with the name of the field.
@@ -730,7 +746,7 @@ async function collect(
 		const fields = fieldTypes(model, set);
 		const [names, text] = isRow(value)
 			? [Object.keys(value), Object.values(value)[0]]
-			: [nameFields(fields), typeof value === 'number' ? String(value) : value];
+			: [await textFields(ctx, model, set), typeof value === 'number' ? String(value) : value];
 		if (names.length === 0 || names.some((field) => fields.get(field) !== 'Edm.String')) continue;
 		if (isRow(value) && names.length > 1) continue;
 		if (typeof text !== 'string' || text === '' || text !== text.trim() || isGuid(text)) continue;
