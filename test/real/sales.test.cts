@@ -5,7 +5,6 @@ import type { IDataObject, IHttpRequestOptions } from 'n8n-workflow';
 import { NodeApiError, NodeOperationError, sleep } from 'n8n-workflow';
 import { OneCODataApi } from '../../credentials/OneCODataApi.credentials';
 import { loadOptions } from '../../nodes/OneC/loadOptions';
-import { OneCTrigger } from '../../nodes/OneCTrigger/OneCTrigger.node';
 import { MESSAGES } from '../../nodes/shared/odata/errors';
 import { nowLocal } from '../../nodes/shared/odata/literals';
 import { uuidFromKey } from '../../nodes/shared/uuid';
@@ -15,7 +14,7 @@ import {
 	createLoadOptionsContext,
 	createPollContext,
 } from '../helpers/fake-context.cjs';
-import { oneCV2 } from '../helpers/one-c.cjs';
+import { oneCTriggerV1, oneCV2 } from '../helpers/one-c.cjs';
 
 // The real base "sales" of test/real-1c/sales: 1C's own English example. It allows one request at a time, and this
 // file rebuilds it first and last, so nothing else may use the base while the file runs.
@@ -211,7 +210,7 @@ async function poll(staticData: IDataObject, parameters: IDataObject = {}): Prom
 			...parameters,
 		},
 	});
-	const result = await new OneCTrigger().poll.call(fn);
+	const result = await oneCTriggerV1.poll.call(fn);
 	return result === null ? [] : result[0].map((item) => item.json);
 }
 

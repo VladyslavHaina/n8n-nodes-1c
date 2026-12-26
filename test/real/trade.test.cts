@@ -5,7 +5,6 @@ import type { TestContext } from 'node:test';
 import { after, before, test } from 'node:test';
 import type { IDataObject, IHttpRequestOptions } from 'n8n-workflow';
 import { loadOptions } from '../../nodes/OneC/loadOptions';
-import { OneCTrigger } from '../../nodes/OneCTrigger/OneCTrigger.node';
 import { MESSAGES } from '../../nodes/shared/odata/errors';
 import { nowLocal } from '../../nodes/shared/odata/literals';
 import { uuidFromKey } from '../../nodes/shared/uuid';
@@ -16,7 +15,7 @@ import {
 	createLoadOptionsContext,
 	createPollContext,
 } from '../helpers/fake-context.cjs';
-import { oneCV2 } from '../helpers/one-c.cjs';
+import { oneCTriggerV1, oneCV2 } from '../helpers/one-c.cjs';
 import type { MockOData } from '../mock/odata-server.cjs';
 import { IDS, startMockOData, TRADE_BASE } from '../mock/odata-server.cjs';
 
@@ -168,7 +167,7 @@ async function poll(staticData: IDataObject, parameters: IDataObject = {}): Prom
 		parameters: { documentType: ORDERS, event: 'newOrChanged', lookBackHours: 24, ...parameters },
 		staticData,
 	});
-	const output = await new OneCTrigger().poll.call(fn);
+	const output = await oneCTriggerV1.poll.call(fn);
 	return output === null ? [] : output[0].map((item) => item.json);
 }
 

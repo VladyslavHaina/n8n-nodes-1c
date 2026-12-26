@@ -6,7 +6,6 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import type { IDataObject, INodeExecutionData } from 'n8n-workflow';
 import { loadOptions } from '../../nodes/OneC/loadOptions';
-import { OneCTrigger } from '../../nodes/OneCTrigger/OneCTrigger.node';
 import { MESSAGES } from '../../nodes/shared/odata/errors';
 import { uuidFromKey } from '../../nodes/shared/uuid';
 import type { ExecuteContextOptions, FakeExecuteContext } from '../helpers/fake-context.cjs';
@@ -15,7 +14,7 @@ import {
 	createLoadOptionsContext,
 	createPollContext,
 } from '../helpers/fake-context.cjs';
-import { oneCV2 } from '../helpers/one-c.cjs';
+import { oneCTriggerV1, oneCV2 } from '../helpers/one-c.cjs';
 import { IDS, TRADE_BASE } from '../mock/odata-server.cjs';
 
 // Version 2 of the node, our 1C extension and the trigger against the real 1C: Training version 8.3.27 in the
@@ -198,7 +197,7 @@ async function poll(state: IDataObject, parameters: IDataObject, { user, mode, g
 		if (gaps === undefined) throw error;
 		gaps.push(error.message);
 	};
-	const items = await new OneCTrigger().poll.call(fn);
+	const items = await oneCTriggerV1.poll.call(fn);
 	return items === null ? [] : items[0].map((item) => item.json);
 }
 
