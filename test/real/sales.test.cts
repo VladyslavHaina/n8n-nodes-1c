@@ -3,11 +3,11 @@ import { execFileSync, spawn } from 'node:child_process';
 import { before, test } from 'node:test';
 import type { IDataObject, IHttpRequestOptions } from 'n8n-workflow';
 import { NodeApiError, NodeOperationError, sleep } from 'n8n-workflow';
-import { OneCODataApi } from '../../credentials/OneCODataApi.credentials';
 import { loadOptions } from '../../nodes/OneC/loadOptions';
 import { MESSAGES } from '../../nodes/shared/odata/errors';
 import { nowLocal } from '../../nodes/shared/odata/literals';
 import { uuidFromKey } from '../../nodes/shared/uuid';
+import { pressTest } from '../helpers/credential-test.cjs';
 import type { ExecuteContextOptions, FakeExecuteContext } from '../helpers/fake-context.cjs';
 import {
 	createExecuteContext,
@@ -218,21 +218,15 @@ async function poll(staticData: IDataObject, parameters: IDataObject = {}): Prom
 if (IS_ONEC_REAL) before(() => void execFileSync(BUILD, { stdio: 'ignore' }));
 
 test('T1: the credential test passes for each user, not for an unknown one', T, async () => {
-	const { request } = new OneCODataApi().test;
+	const press = async (username: string) =>
+		await pressTest({ baseUrl: BASE, username, password: '' });
 	const status = async (user: string) => {
-		const fn = context({}, { user });
-		const response = (await fn.helpers.httpRequestWithAuthentication.call(fn, 'oneCODataApi', {
-			...request,
-			baseURL: BASE,
-			json: true,
-			returnFullResponse: true,
-			ignoreHttpStatusErrors: true,
-		} as IHttpRequestOptions)) as { statusCode: number; body?: { value?: unknown[] } };
-		return [response.statusCode, response.body?.value?.length];
+		const answer = await press(user);
+		return [answer.status, (JSON.parse(answer.text) as { value: unknown[] }).value.length];
 	};
 	// The list of objects is the same for every user, also for one who may read a single catalog.
 	for (const user of ['n8n', 'reader', 'limited']) assert.deepEqual(await status(user), [200, 11]);
-	assert.deepEqual(await status('nobody'), [401, undefined]);
+	assert.equal((await press('nobody')).status, 401);
 });
 
 test('T1: Metadata reads the real $metadata', T, async () => {

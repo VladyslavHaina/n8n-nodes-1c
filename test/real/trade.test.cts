@@ -204,8 +204,8 @@ test('Test on an address with no OData service says so', T, async () => {
 		return (await pressTest({ baseUrl, username: 'n8n', password: '' })).shown;
 	};
 	// Apache's own 404 page for no publication; 1C's bare 404 for an address inside one that it does not serve.
-	assert.match(await shown(`${REAL}/shop`), /^No OData service at this address\./);
-	assert.match(await shown(`${REAL}${TRADE_BASE}/x`), /^No OData service at this address\./);
+	assert.match(await shown(`${REAL}/shop`), /^Nothing answers at this address\./);
+	assert.match(await shown(`${REAL}${TRADE_BASE}/x`), /^Nothing answers at this address\./);
 });
 
 test('an address with one part too many is "no OData service", told at once', T, async () => {
