@@ -552,6 +552,41 @@ test('a query parameter without a type takes the one that 1C sees in the query',
 	);
 	const alone = { text: 'ВЫБРАТЬ &P КАК A', parameters: [{ name: 'P', value: 5 }], limit: 1 };
 	assert.deepEqual((await extension('query', alone)).json.rows, [[5]]);
+	// 1C itself reads a number up to the first sign that it does not know: 7 from "7 499".
+	for (const value of ['7 499', '7499,00', '7,499.00', '7499 lei', '7e3', '+7499', '7499.', '-']) {
+		const said = `P: "${value}" is not a number. Write numbers as 12.5.`;
+		assert.equal(await numbers('Т.СуммаДокумента = &P', value), said);
+	}
+	assert.equal(await numbers('Т.СуммаДокумента = &P И Т.Проведен', '7499.00'), 'ЗК00-000002');
+	assert.equal(await numbers('Т.СуммаДокумента = &P', '-7499.5'), '');
+});
+
+test('a date is taken only as it is written, and no limit is below zero', T, async () => {
+	const ask = async (value: string) => {
+		const parameters = [{ name: 'P', value, type: 'date' }];
+		return await extension('query', { text: 'ВЫБРАТЬ &P КАК A', parameters, limit: 1 });
+	};
+	for (const [value, date] of [
+		['2026-01-02', '2026-01-02T00:00:00'],
+		['2026-01-02T10:15', '2026-01-02T10:15:00'],
+		['20260102101500', '2026-01-02T10:15:00'],
+		['0001-01-01T00:00:00', null],
+	] as const) {
+		assert.deepEqual((await ask(value)).json.rows, [[date]], value);
+	}
+	// Without the signs this would be the tenth of December.
+	for (const value of ['2026-1-2T10:00:00', '2026-13-01', '02.01.2026']) {
+		assert.equal((await ask(value)).status, 400, value);
+	}
+	const text = 'ВЫБРАТЬ 1 КАК A ОБЪЕДИНИТЬ ВСЕ ВЫБРАТЬ 2';
+	for (const [limit, rows] of [
+		[-1, []],
+		[0, []],
+		[1.5, [[1]]],
+	] as const) {
+		const { json } = await extension('query', { text, limit });
+		assert.deepEqual([json.rows, json.truncated], [rows, true], String(limit));
+	}
 });
 
 test('the event log gives the newest entries, and only to users with the right', T, async () => {
