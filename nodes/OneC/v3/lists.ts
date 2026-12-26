@@ -446,6 +446,17 @@ export const listSearch = {
 	searchDescribable,
 };
 
+/**
+ * While an expression in the node has no data, n8n does not load a list again after another object is chosen, and the
+ * old error stays on the screen.
+ */
+async function orReopen(list: Promise<INodePropertyOptions[]>): Promise<INodePropertyOptions[]> {
+	return await list.catch((error: Error) => {
+		error.message = `${error.message.replace(/\.?$/, '.')} If you have just chosen another object or credential, close this node and open it again.`;
+		throw error;
+	});
+}
+
 /** A list from the chosen object; empty until one is chosen. */
 async function fromObject(
 	fn: ILoadOptionsFunctions,
@@ -453,8 +464,10 @@ async function fromObject(
 ): Promise<INodePropertyOptions[]> {
 	const set = current(fn, 'object');
 	if (set === '') return [];
-	return await askOneC(fn, async (client) =>
-		sorted(entries(await objectInfo(client, await getModel(client), set))),
+	return await orReopen(
+		askOneC(fn, async (client) =>
+			sorted(entries(await objectInfo(client, await getModel(client), set))),
+		),
 	);
 }
 
@@ -464,11 +477,12 @@ async function fromRegister(
 ): Promise<INodePropertyOptions[]> {
 	const register = current(fn, 'register');
 	if (register === '') return [];
-	return await askOneC(fn, async (client) => {
+	const list = askOneC(fn, async (client) => {
 		const model = await getModel(client);
 		const view = viewOf(fn, model, register);
 		return sorted(entries(model, register, await viewFields(client, model, register, view)));
 	});
+	return await orReopen(list);
 }
 
 /** The first entry is what an empty field means, so it stays when the rest of the list cannot load. */
@@ -537,7 +551,7 @@ const getWarehouses: Options = async function () {
 const getRegisterTables: Options = async function () {
 	const register = current(this, 'register');
 	if (register === '') return [];
-	return await askOneC(this, async (client) => {
+	const views = askOneC(this, async (client) => {
 		const model = await getModel(client);
 		entityTypeOf(model, register);
 		const automatic = automaticView(model, register);
@@ -548,6 +562,7 @@ const getRegisterTables: Options = async function () {
 				.map(([value, name]) => ({ name, value })),
 		];
 	});
+	return await orReopen(views);
 };
 
 const getUnpublished: Options = async function () {
@@ -582,7 +597,7 @@ export const loadOptions = {
 	getPrintForms: async function () {
 		const type = current(this, 'object');
 		if (type === '') return [];
-		return await fromExtension(this, 'printforms', 'printForms', [['type', type]]);
+		return await orReopen(fromExtension(this, 'printforms', 'printForms', [['type', type]]));
 	} as Options,
 	getLanguages: async function () {
 		const languages = askOneC(this, async (client) => {

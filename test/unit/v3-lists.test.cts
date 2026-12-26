@@ -271,6 +271,22 @@ test(
 	},
 );
 
+test('a list that fails says how to load it for another object', T, async (t) => {
+	const mock = await start(t);
+	const again =
+		/\. If you have just chosen another object or credential, close this node and open it again\.$/;
+	const missing = { object: picked('Catalog_Нет'), register: picked('InformationRegister_Нет') };
+	for (const method of [
+		'getPrintForms',
+		'getReadableFields',
+		'getTables',
+		'getRegisterTables',
+		'getDimensions',
+	] as const) {
+		await assert.rejects(options(mock, method, missing), again, method);
+	}
+});
+
 test('fields to return, text fields and tables of an object', T, async (t) => {
 	const mock = await start(t);
 	const object = { object: picked(ORDER) };
