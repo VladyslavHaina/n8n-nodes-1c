@@ -27,6 +27,32 @@ export function picked(value: unknown): unknown {
 	return isRow(value) && '__rl' in value ? value.value : value;
 }
 
+const PARTS = /\{\{[^]*?\}\}/g;
+
+/**
+ * An ID or a value to match on that is put together from expressions. A part that gives nothing makes it the same for
+ * every record, and all but the first would be lost.
+ */
+export function refuseGap(ctx: ActionContext, raw: unknown, label: string, result: string): void {
+	if (typeof raw !== 'string' || !raw.startsWith('=')) return;
+	for (const [part] of raw.matchAll(PARTS)) {
+		const value: unknown = ctx.fn.evaluateExpression(part, ctx.itemIndex);
+		if (textOf(value) !== '' && !Number.isNaN(value)) continue;
+		throw invalid(
+			`${label}: ${part.slice(0, 200)} gave nothing, so ${result}. Check that the input has this value.`,
+		);
+	}
+}
+
+export const SAME_ID = 'every record would get the same ID';
+
+/** A parameter as it is typed in the node, with its expressions; those in Options go first. */
+export function typedField(ctx: ActionContext, name: string): unknown {
+	const { parameters } = ctx.fn.getNode();
+	const options: unknown = parameters.options;
+	return (isRow(options) ? options[name] : undefined) ?? parameters[name];
+}
+
 /** The chosen period as naive date-times of 1C, the end to its last second. */
 export function periodOf(ctx: ActionContext): { start?: string; end?: string } {
 	const period = textOf(field(ctx, 'period'));
@@ -66,7 +92,6 @@ export function periodOf(ctx: ActionContext): { start?: string; end?: string } {
 	return { ...bound('start', found[0]), ...bound('end', found[1]) };
 }
 
-const PARTS = /\{\{[^]*?\}\}/g;
 const QUOTED = '(?:"[^"]*"|\'[^\']*\'|`[^`]*`)';
 const NAME = String.raw`[\p{L}_$][\p{L}\p{N}_$]*`;
 const NUMBER = String.raw`\s*(?:\?\.\s*)?\[\s*\d+\s*\]`;
@@ -222,6 +247,11 @@ export function formData(ctx: ActionContext, parameter: string): FormData {
 		// The editor keeps a value, such as No, also for a field that is not on the form.
 		if (!automatic && schema.get(name)?.removed === true) continue;
 		const [table, column] = name.split('.');
+		if (name === 'sourceId') refuseGap(ctx, raw[name], 'Source ID', SAME_ID);
+		else if (result.match.includes(name)) {
+			const unclear = 'the node cannot tell which record is meant';
+			refuseGap(ctx, raw[name], titleIn(schema, name) || name, unclear);
+		}
 		if (name.startsWith('added:')) {
 			if (!isEmpty(value)) result.added[name.slice('added:'.length)] = value;
 		} else if (name === 'sourceId') {
@@ -286,10 +316,13 @@ function fromInput(json: Row, schema: Map<unknown, Row>): Row {
 	return values;
 }
 
+function titleIn(schema: Map<unknown, Row>, id: string): string {
+	return textOf(schema.get(id)?.displayName).replace(/ \*$| \(name or code\)/g, '');
+}
+
 /** The names of a table and its column as the form shows them. */
 function labelOf(schema: Map<unknown, Row>, id: string): string[] {
-	const title = textOf(schema.get(id)?.displayName).replace(/ \*$| \(name or code\)/g, '');
-	const parts = title.split(' › ');
+	const parts = titleIn(schema, id).split(' › ');
 	return parts.length === 2 ? parts : id.split('.');
 }
 

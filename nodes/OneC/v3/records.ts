@@ -38,7 +38,18 @@ import {
 import { rowValues } from '../actions/register';
 import { fieldFor, fieldRules, untyped, valueOf } from '../actions/values';
 import type { FormData, Operation } from './form';
-import { field, filterForm, formData, idFor, picked, runOld, simplify } from './form';
+import {
+	field,
+	filterForm,
+	formData,
+	idFor,
+	picked,
+	refuseGap,
+	runOld,
+	SAME_ID,
+	simplify,
+	typedField,
+} from './form';
 
 /** The kinds that 1C keeps by date, and whose new records it does not date itself. */
 const DATED = new Set(['document', 'businessProcess', 'task']);
@@ -226,14 +237,24 @@ export const getMany: Operation = async (ctx) => {
 	return matches.partly && last !== undefined ? partly(items) : items;
 };
 
+/** What JavaScript puts into a text for a missing value. A null modem is a cable. */
+const NO_VALUE =
+	/(?<![\p{L}\p{N}])(?:undefined|null(?!.?modem)|NaN|\[object Object\])(?![\p{L}\p{N}])/u;
+
 /** The Source ID, as version 2 takes its Idempotency Key: both give a record the same key. */
-function sourceIdOf(value: unknown): string {
+function sourceIdOf(value: unknown, place = ''): string {
 	const id = value === undefined || value === null ? '' : String(value);
 	if (id.trim() === '') return '';
 	try {
 		assertCleanText(id, 200);
 	} catch (error) {
-		throw invalid(`Source ID: ${(error as Error).message}`);
+		throw invalid(`${place}Source ID: ${(error as Error).message}`);
+	}
+	const word = NO_VALUE.exec(id)?.[0];
+	if (word !== undefined) {
+		throw invalid(
+			`${place}Source ID: "${id}" has ${word} in place of a value, so ${SAME_ID}. Check that the input has this value.`,
+		);
 	}
 	return id;
 }
@@ -409,6 +430,7 @@ export const create: Operation = async (ctx) => {
 	const o = await chosen(ctx, objectOf(ctx));
 	const form = recordForm(ctx, o);
 	const startFrom = textOf(field(ctx, 'startFrom', 'empty'));
+	refuseGap(ctx, typedField(ctx, 'sourceId'), 'Source ID', SAME_ID);
 	const sourceId = sourceIdOf(field(ctx, 'sourceId'));
 	if (sourceId === '' && startFrom !== 'record') {
 		throw invalid(
@@ -641,7 +663,14 @@ const NEW_KEYS = ['basedOn', 'copyOf', 'contacts', 'added'];
 
 const isRegister = ({ object }: Row) => setKind(textOf(object)) === 'informationRegister';
 
+/** A Source ID in the text of Records, with the expressions inside it. */
+const SOURCE_ID = /"sourceId"\s*:\s*"((?:\{\{[^]*?\}\}|[^"])*)"/g;
+
 export const saveTogether: Operation = async (ctx) => {
+	const typed = typedField(ctx, 'records');
+	if (typeof typed === 'string' && typed.startsWith('=')) {
+		for (const [, id] of typed.matchAll(SOURCE_ID)) refuseGap(ctx, `=${id}`, 'Source ID', SAME_ID);
+	}
 	const records = readRecords(ctx);
 	for (const [i, record] of records.entries()) {
 		const known = isRegister(record) ? ['object', 'data'] : [...ENTRY_KEYS, ...NEW_KEYS];
@@ -723,7 +752,7 @@ async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<
 		item.id = keyFrom(set, set, id);
 	}
 	if (sourceId !== undefined) {
-		const id = sourceIdOf(sourceId);
+		const id = sourceIdOf(sourceId, `${place}: `);
 		if (id === '') throw invalid(`${place}: sourceId is empty.`);
 		item.id = keyFor(set, id);
 	} else if (match !== undefined) {
