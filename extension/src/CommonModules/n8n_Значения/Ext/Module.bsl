@@ -239,8 +239,8 @@
 			Если Черта > 0 Тогда
 				Возврат СсылкаИлиПеречисление(ДопустимыйТип(Лев(Значение, Черта - 1), Описание, Поле), Сред(Значение, Черта + 1), Поле);
 			КонецЕсли;
-			n8n_Сервис.Отказать(400, "bad_value", Поле + " can link to several kinds of records. Give its kind too: in " + Поле
-				+ "_Type, or in a report together with the key, as Catalog_Name/key.");
+			n8n_Сервис.Отказать(400, "bad_value", Поле
+				+ " can link to several kinds of records. Give its kind too, such as Document_Name/number, Catalog_Name/name or Catalog_Name/key.");
 		КонецЕсли;
 	КонецЕсли;
 	n8n_Сервис.Отказать(400, "bad_value", Поле + ": this value does not fit the field's type in 1C (" + Описание + ").");
