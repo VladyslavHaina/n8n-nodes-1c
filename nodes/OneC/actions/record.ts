@@ -70,6 +70,7 @@ import {
 	readList,
 	readNames,
 	readText,
+	textOf,
 } from './common';
 import type { FieldRules } from './values';
 import { coerce, differences, fieldFor, guidOf, ownersFirst, ruledValue, valueOf } from './values';
@@ -879,6 +880,11 @@ export function yes(value: unknown): boolean {
 export function readRecords(ctx: ActionContext): Row[] {
 	const raw = param(ctx, 'records', '[]');
 	const records = typeof raw === 'string' ? parseJson(raw) : raw;
+	if (records === undefined && textOf(raw) !== '') {
+		throw invalid(
+			'Records is not valid JSON. A text that may hold quotes or line breaks goes in as {{ JSON.stringify($json.name) }}, without quotes around it.',
+		);
+	}
 	if (!Array.isArray(records) || records.length === 0 || !records.every(isRow)) {
 		throw invalid(
 			'Records must be a list of objects, such as [{"object": "Catalog_…", "sourceId": "shop-1", "data": {}}].',

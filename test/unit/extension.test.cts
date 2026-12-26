@@ -1267,7 +1267,8 @@ test(
 	async (t) => {
 		const mock = await start(t);
 		const cases: Array<[unknown, RegExp]> = [
-			['[{"object": ', /^Records must be a list of objects/],
+			['[{"object": ', /^Records is not valid JSON\./],
+			['', /^Records must be a list of objects/],
 			['{}', /^Records must be a list of objects/],
 			[[], /^Records must be a list of objects/],
 			[[client('c-1'), null], /^Records must be a list of objects/],

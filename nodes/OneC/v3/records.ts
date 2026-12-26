@@ -779,8 +779,11 @@ export const update: Operation = async (ctx) => {
 	const form = recordForm(ctx, o);
 	const values = writing(o, ctx, form);
 	if (Object.keys(form.data).length === 0 && values.more === null && values.postDocument !== true) {
+		const lost = [...form.rowless.keys()].map((name) => labelOf(o.info, name));
 		throw invalid(
-			'There is nothing to change: every field is empty. To empty a field use null in More Fields (JSON).',
+			lost.length > 0
+				? `${lost.join(', ')} got no rows. ${FROM_LIST} Nothing was saved.`
+				: 'There is nothing to change: every field is empty. To empty a field use null in More Fields (JSON).',
 		);
 	}
 	const key = await recordKey(ctx, o.set, field(ctx, 'record'), 'Record');

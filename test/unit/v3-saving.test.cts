@@ -146,3 +146,32 @@ test('every error of Save Several Together says which record it is', T, async (t
 	});
 	assert.equal(writes(mock), 0);
 });
+
+test('Records that the quotes of a name broke says how to write the name', T, async (t) => {
+	const mock = await start(t);
+	const typed = (name: string) =>
+		`=[{"object":"${CLIENTS}","sourceId":"c","data":{"Description":${name}}}]`;
+	const message =
+		'Records is not valid JSON. A text that may hold quotes or line breaks goes in as {{ JSON.stringify($json.name) }}, without quotes around it.';
+	for (const name of ['ООО "Рассвет"', 'line 1\nline 2']) {
+		await assert.rejects(run(mock, together(typed('"{{ $json.name }}"')), { name }), { message });
+		await run(mock, together(typed('{{ JSON.stringify($json.name) }}')), { name });
+		assert.equal((lastBatch(mock)[0].data as IDataObject).Description, name);
+	}
+	await assert.rejects(run(mock, together('{}')), /^NodeOperationError: Records must be a list of/);
+	await assert.rejects(run(mock, together('')), /^NodeOperationError: Records must be a list of/);
+});
+
+test('an update whose list is missing says that, and not that all is empty', T, async (t) => {
+	const mock = await start(t);
+	const update = async (value: IDataObject) =>
+		await run(mock, record('update', ORDERS, { record: IDS.orderPosted, ...form(value) }));
+	await assert.rejects(update(ROWS), {
+		message:
+			'Товары got no rows. Check that the input has the list that the columns take their rows from. Nothing was saved.',
+	});
+	await assert.rejects(update({}), /There is nothing to change: every field is empty\./);
+	assert.equal(writes(mock), 0);
+	const { _warnings: warnings } = await update({ ...ROWS, Комментарий: 'x' });
+	assert.match(String(warnings), /^Товары got no rows, so it stays as it is\./);
+});
