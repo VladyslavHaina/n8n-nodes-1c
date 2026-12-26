@@ -43,7 +43,6 @@ interface Ranked extends Entry {
 }
 
 const PAGE = 100;
-const EXTENSION = '1.2.0';
 // 1C's own convention for what a program no longer uses.
 const OLD = /^(?:Удалить|Delete)(?=[\p{Lu}_])/u;
 const OURS = /^[A-Za-z]+_n8n_/;
@@ -292,7 +291,7 @@ function groupings(model: ODataModel, register: string, view: string): string[] 
 /** A list of the extension, which must be there. */
 async function described<T>(client: ClientContext, known: T | undefined): Promise<T> {
 	// It says what to install or update.
-	if (known === undefined) await requireExtension(client, EXTENSION);
+	if (known === undefined) await requireExtension(client, '1.2.0');
 	return known as T;
 }
 

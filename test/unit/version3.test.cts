@@ -3,6 +3,7 @@ import type { TestContext } from 'node:test';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { IDataObject, INodeExecutionData, INodeProperties } from 'n8n-workflow';
+import { MESSAGES } from '../../nodes/shared/odata/errors';
 import { uuidFromKey } from '../../nodes/shared/uuid';
 import type { ExecuteContextOptions, FakeExecuteContext } from '../helpers/fake-context.cjs';
 import { createExecuteContext } from '../helpers/fake-context.cjs';
@@ -1158,6 +1159,15 @@ test(
 		assert.deepEqual([row.N, mock.log.slice(-1)[0].query.wait], [1, undefined]);
 	},
 );
+
+test('an AI agent is not told which version of the extension 1C lacks', T, async (t) => {
+	const mock = await start(t, { version: '1.1.0' });
+	const parameters = { parameters: [{ name: 'A', value: '1' }] };
+	const query = system('runQuery', { queryText: 'ВЫБРАТЬ &A КАК A', parameters });
+	const [told] = await run(mock, query, { nodeType: 'oneCTool' });
+	assert.deepEqual(told, { error: 'CONFIGURATION', message: MESSAGES.CONFIGURATION });
+	assert.match((await failure(mock, query)).message, /and 1C has 1\.1\.0\. Update it: https:/);
+});
 
 test('one list of a report holds its own settings and its filters', T, async (t) => {
 	const mock = await start(t, { table: { columns: ['N'], rows: [[1]] } });

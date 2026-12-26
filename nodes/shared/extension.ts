@@ -11,8 +11,6 @@ const ROOT = 'n8n-polidataverse/v1/';
 export const EXTENSION_DOCS = 'https://github.com/VladyslavHaina/n8n-nodes-1c#the-1c-extension';
 
 const NOT_INSTALLED = `This needs the Polidataverse extension in 1C, and 1C did not answer at its address. Install the extension, switch it on in the list of extensions, and let the publication serve extension services: ${EXTENSION_DOCS}`;
-const SAFE_MODE =
-	'The extension runs in safe mode. An administrator can clear Safe mode for it in Configuration extensions.';
 const NO_ROLE =
 	'The 1C user may not use the extension. Give the user the role "Access to the n8n service" (n8n_Доступ). A user with full rights needs it too.';
 
@@ -162,25 +160,22 @@ export function extensionLost(ctx: ClientContext, error: unknown): boolean {
 }
 
 /**
- * Refuses when 1C has no extension, an older one than `version`, or one in Safe mode where `safeModeOff`. The answer of
- * info is kept 10 minutes; a refusal asks again, because somebody may just have updated the extension.
+ * Refuses when 1C has no extension, or an older one than `version`. The answer of info is kept 10 minutes; a refusal asks
+ * again, because somebody may just have updated the extension.
  */
-export async function requireExtension(
-	ctx: ClientContext,
-	version: string,
-	safeModeOff = false,
-): Promise<void> {
+export async function requireExtension(ctx: ClientContext, version: string): Promise<void> {
 	const older = ({ version: has = '' }: Installed) =>
 		has.localeCompare(version, 'en', { numeric: true }) < 0;
 	const kept = known(ctx);
-	if (kept && !older(kept) && !(safeModeOff && kept.safeMode)) return;
+	if (kept && !older(kept)) return;
 	const info = await askInfo(ctx);
 	if (older(info)) {
+		// What to install is not for an AI agent.
+		if (ctx.toolMode) throw oneCError('CONFIGURATION');
 		throw oneCError('CONFIGURATION', {
 			message: `This needs version ${version} of the 1C extension, and 1C has ${info.version}. Update it: ${EXTENSION_DOCS}`,
 		});
 	}
-	if (safeModeOff && info.safeMode) throw oneCError('CONFIGURATION', { message: SAFE_MODE });
 }
 
 const JOB_PAUSES_MS = [2000, 3000, 5000];
