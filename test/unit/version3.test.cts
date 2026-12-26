@@ -1206,6 +1206,21 @@ test('one list of a report holds its own settings and its filters', T, async (t)
 	assert.equal(message, 'Валюта is a setting of the report. Use Equals for it.');
 });
 
+test('an older extension that takes only keys in a filter is named', T, async (t) => {
+	const mock = await start(t, { version: '1.1.0' });
+	const byName = filters(['Склад', 'eq', 'Magazinul Bălți']);
+	const report = { resource: 'report', operation: 'run', report: 'ОстаткиТоваров' };
+	const fn = context(mock, { ...report, ...byName });
+	const send = fn.helpers.httpRequestWithAuthentication;
+	fn.helpers.httpRequestWithAuthentication = async function (this: unknown, name, options) {
+		if (options.method === 'POST') {
+			mock.refuseNext(400, 'bad_value', '"Magazinul Bălți" is not a record key.');
+		}
+		return (await send.call(this as never, name, options)) as unknown;
+	} as typeof send;
+	await assert.rejects(items(fn), /and 1C has 1\.1\.0\. Update it: https:/);
+});
+
 test(
 	'Run Query leaves the type of a parameter to 1C, and sends a link as its key',
 	T,

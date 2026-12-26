@@ -102,7 +102,7 @@ export const runReport: Operation = async (ctx) => {
 	const report = objectOf(ctx, 'report', 'report');
 	const { start, end } = periodOf(ctx);
 	const { parameters, filters } = await reportRows(ctx, report);
-	return await runOld(ctx, runOldReport, 'run', {
+	const run = runOld(ctx, runOldReport, 'run', {
 		report,
 		reportVariant: field(ctx, 'settings'),
 		reportStart: start,
@@ -113,6 +113,13 @@ export const runReport: Operation = async (ctx) => {
 		returnAll: field(ctx, 'returnAll', false),
 		limit: field(ctx, 'limit', null),
 		binaryPropertyName: field(ctx, 'binaryPropertyName', 'data'),
+	});
+	return await run.catch(async (error: unknown) => {
+		// An older extension takes only the key of a record, and does not say which fields are links.
+		if (/ is not a record key\.$/.test((error as Error).message)) {
+			await requireExtension(ctx.client, '1.2.0');
+		}
+		throw error;
 	});
 };
 
