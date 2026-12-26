@@ -8,10 +8,12 @@ import {
 import { odataRequest } from '../../shared/odata/client';
 import { invalid, isRow, OneCError, oneCError, parseJson } from '../../shared/odata/errors';
 import { andAll, buildFilter } from '../../shared/odata/filter';
+import { isForm } from '../../shared/odata/links';
 import {
 	guidLiteral,
 	literalFor,
 	nowLocal,
+	NUMERIC_TYPES,
 	periodArg,
 	periodTime,
 	stringLiteral,
@@ -73,7 +75,7 @@ import {
 } from './common';
 import { unanswered } from './record';
 import type { FieldRules } from './values';
-import { differences, fieldFor, ruledValue, valueOf } from './values';
+import { differences, fieldFor, ownersFirst, ruledValue, valueOf } from './values';
 
 export interface TableArg extends FunctionArg {
 	/** Label of the node parameter the user set; a function without this argument is then an error. */
@@ -305,35 +307,15 @@ function moreFilter(ctx: ActionContext): string | undefined {
 	return (param(ctx, 'moreFilter', null) as string | null) ?? undefined;
 }
 
-/** The values of a register row as 1C takes them. Links may be codes or names. */
+/** The values of a register row as 1C takes them, with one for each key field. Links may be codes or names. */
 export async function rowValues(
 	ctx: ActionContext,
 	register: string,
-	types: Map<string, string>,
 	given: Row,
 	rules: FieldRules | null,
 	place: string,
 ): Promise<Row> {
-	const row: Row = {};
-	for (const [name, value] of Object.entries(given)) {
-		const field = fieldFor(types, name);
-		if (field === undefined) throw notInMetadata(name, place);
-		const label = `${place} field ${name}`;
-		const ruled = await ruledValue(ctx, rules, '', field, given, value, label);
-		if (ruled !== undefined) {
-			Object.assign(row, ruled);
-			continue;
-		}
-		const edm = types.get(field) as string;
-		// null empties a field; for a link and a key it is the empty value of 1C.
-		const empty = value === null && edm !== 'Edm.Guid';
-		row[field] = empty ? null : await valueOf(ctx, register, field, edm, value, label);
-	}
-	return row;
-}
-
-/** The row a Save or Delete means: its key fields in the URL, and the values to write. */
-async function rowOf(ctx: ActionContext, model: ODataModel, register: string) {
+	const model = await ctx.model();
 	const type = entityTypeOf(model, register);
 	const types = typesOf(type.properties);
 	if (!isWritable(model, register)) {
@@ -341,17 +323,42 @@ async function rowOf(ctx: ActionContext, model: ODataModel, register: string) {
 			`${register} gets its rows from documents. Only an information register without a recorder can be written directly.`,
 		);
 	}
+	const row: Row = {};
+	const near = [{ set: register, row: () => row }];
+	for (const [name, value] of await ownersFirst(ctx, register, rules, '', given)) {
+		const field = fieldFor(types, name);
+		if (field === undefined) throw notInMetadata(name, place);
+		const label = `${place} field ${name}`;
+		const ruled = await ruledValue(ctx, rules, '', field, given, value, label, near);
+		if (ruled !== undefined) {
+			Object.assign(row, ruled);
+			continue;
+		}
+		const edm = types.get(field) as string;
+		// null empties a field; for a link and a key it is the empty value of 1C.
+		const empty = value === null && edm !== 'Edm.Guid';
+		row[field] = empty ? null : await valueOf(ctx, register, field, edm, value, label, near);
+	}
+	const absent = type.keys.filter((key) => row[key] === undefined || row[key] === null);
+	if (absent.length > 0) {
+		throw invalid(
+			`${place} needs a value for each key field of ${register}: ${absent.join(', ')}.`,
+		);
+	}
+	return row;
+}
+
+/** The row a Save or Delete means: its key fields in the URL, and the values to write. */
+async function rowOf(ctx: ActionContext, model: ODataModel, register: string) {
+	const { keys, properties } = entityTypeOf(model, register);
+	const types = typesOf(properties);
 	const raw = param(ctx, 'row', '{}');
 	const given = typeof raw === 'string' ? parseJson(raw) : raw;
 	if (!isRow(given))
 		throw invalid('Row must be a JSON object, such as {"Period": "2026-12-25", "Курс": 19.5}.');
 	const rules = param(ctx, 'fieldRules', null) as FieldRules | null;
-	const row = await rowValues(ctx, register, types, given, rules, 'Row');
-	const absent = type.keys.filter((key) => row[key] === undefined || row[key] === null);
-	if (absent.length > 0) {
-		throw invalid(`Row needs a value for each key field of ${register}: ${absent.join(', ')}.`);
-	}
-	const key = type.keys
+	const row = await rowValues(ctx, register, given, rules, 'Row');
+	const key = keys
 		.map((name) => {
 			const edm = types.get(name) as string;
 			const literal =
@@ -391,13 +398,15 @@ async function saveRow(ctx: ActionContext, model: ODataModel, register: string) 
 	const { row, types, path } = await rowOf(ctx, model, register);
 	const patch = async (address: string) =>
 		await odataRequest(ctx.client, { method: 'PATCH', path: address, body: row, kind: 'data' });
+	let added = false;
+	const post = async () => {
+		const request = { method: 'POST' as const, path: entityPath(register), kind: 'data' as const };
+		const response = await odataRequest(ctx.client, { ...request, body: row });
+		added = true;
+		return response;
+	};
 	const add = async (address?: string) =>
-		await odataRequest(ctx.client, {
-			method: 'POST',
-			path: entityPath(register),
-			body: row,
-			kind: 'data',
-		}).catch(async (error: unknown) => {
+		await post().catch(async (error: unknown) => {
 			if (!hasCode(error, 'ALREADY_EXISTS')) return unanswered(error);
 			if (address === undefined) return unanswered(invalid(KEY_NOT_IN_ADDRESS));
 			// Another run has added the row since 1C did not find it.
@@ -415,7 +424,17 @@ async function saveRow(ctx: ActionContext, model: ODataModel, register: string) 
 	// 1C sets the Period of a register by day, month or quarter to its start; that is no loss.
 	const sent = { ...row };
 	delete sent.Period;
-	const warnings = differences(sent, response.json, types);
+	const stored = response.json;
+	const warnings = differences(sent, stored, types);
+	const zeros = [...types.keys()].filter(
+		(name) =>
+			NUMERIC_TYPES.has(types.get(name) as string) && !(name in row) && Number(stored[name]) === 0,
+	);
+	if (added && zeros.length > 0 && isForm(ctx)) {
+		warnings.push(
+			`This row is new, and 1C now holds 0 in ${zeros.join(', ')}: no value was given.`,
+		);
+	}
 	return [{ json: warnings.length > 0 ? { ...json, _warnings: warnings } : json }];
 }
 

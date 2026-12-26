@@ -5,8 +5,15 @@ import { objectInfo } from '../../shared/describe';
 import { batchVersion, requireExtension, saveBatch } from '../../shared/extension';
 import { invalid, isRow, OneCError, oneCError } from '../../shared/odata/errors';
 import { buildFilter, wholeDay } from '../../shared/odata/filter';
+import type { Found } from '../../shared/odata/links';
 import { recordKey } from '../../shared/odata/links';
-import { assertCleanText, isGuid, localTime, nowLocal } from '../../shared/odata/literals';
+import {
+	assertCleanText,
+	EMPTY_GUID,
+	guidLiteral,
+	isGuid,
+	nowLocal,
+} from '../../shared/odata/literals';
 import { fieldTypes, setKind } from '../../shared/odata/metadata';
 import { linksOf, NAME_SUFFIX } from '../../shared/odata/names';
 import { fetchRows } from '../../shared/odata/paging';
@@ -29,7 +36,7 @@ import {
 	yes,
 } from '../actions/record';
 import { rowValues } from '../actions/register';
-import { fieldFor, fieldRules } from '../actions/values';
+import { fieldFor, fieldRules, untyped, valueOf } from '../actions/values';
 import type { FormData, Operation } from './form';
 import { field, filterForm, formData, idFor, picked, runOld, simplify } from './form';
 
@@ -315,16 +322,92 @@ function dated(ctx: ActionContext, { set }: Chosen, data: Row): Row {
 	return undated ? { ...data, Date: nowLocal(ctx.timeZone) } : data;
 }
 
-/** What a save hands over to the runner. */
-function writing({ set, info }: Chosen, ctx: ActionContext, form: FormData, more: Row = {}): Row {
-	const added = Object.fromEntries(
-		Object.entries(form.added).map(([key, value]) => [key, localTime(value, ctx.timeZone)]),
+/** The Fields form of a record. More Fields takes contacts and added fields as Save Several Together does, or by key. */
+function recordForm(ctx: ActionContext, { info }: Chosen): FormData {
+	const form = formData(ctx, 'columns');
+	const { contacts, added: titled, ...given } = form.data;
+	const data: Row = {};
+	const byKey: Row = { ...form.added };
+	for (const [name, value] of Object.entries(given)) {
+		if (name.startsWith('added:')) byKey[name.slice('added:'.length)] = value;
+		else data[name] = value;
+	}
+	refuseLibraryTables(info, data);
+	const added = {
+		...Object.fromEntries(Object.entries(byKey).map(([key, value]) => [key, untyped(ctx, value)])),
+		...addedKeys(ctx, info, contacts, true, 'More Fields (JSON)'),
+		...addedKeys(ctx, info, titled, false, 'More Fields (JSON)'),
+	};
+	return { ...form, data, added };
+}
+
+/** Raw rows of these tables would replace what 1C's library keeps there, and it drops those that lack a part. */
+function refuseLibraryTables({ added }: ObjectInfo, data: Row, place = ''): void {
+	const table = added.find((one) => one.in in data)?.in;
+	if (table === undefined) return;
+	throw invalid(
+		`${place}${table} cannot be written as a table: 1C would lose the contacts or added fields that it holds. Use the fields that begin with Contact: and Added:, or in JSON {"contacts": {"Email": "info@example.com"}} and {"added": {"Credit days": 45}}.`,
 	);
+}
+
+/**
+ * 1C replaces all rows of a table that is written. When the new rows do not say what the old ones do, such as the item,
+ * the builder meant to change one column, and the others would be lost.
+ */
+async function refuseLostLinks(
+	ctx: ActionContext,
+	{ set, info }: Chosen,
+	key: string,
+	data: Row,
+	place = '',
+): Promise<void> {
+	const rowsOf = (from: Row | undefined, name: string) => {
+		const rows = from?.[name];
+		return Array.isArray(rows) ? rows.filter(isRow) : [];
+	};
+	const tables = info.tables.filter(({ name }) => rowsOf(data, name).length > 0);
+	if (tables.length === 0) return;
+	const query: Array<[string, string]> = [
+		['$select', selectList(['Ref_Key', ...tables.map(({ name }) => name)])],
+		['$filter', `Ref_Key eq ${guidLiteral(key)}`],
+		['$orderby', 'Ref_Key asc'],
+	];
+	const [record] = await fetchRows(ctx.client, entityPath(set), query, 1);
+	for (const { name, label, fields } of tables) {
+		const stored = rowsOf(record, name);
+		const given = new Set(
+			rowsOf(data, name).flatMap((row) => Object.keys(row).map((one) => one.replace(/_Key$/, ''))),
+		);
+		const lost = fields.filter(
+			({ name: column, field: own, mixed }) =>
+				own !== 'Ref_Key' &&
+				!given.has(column) &&
+				stored.some((row) =>
+					mixed
+						? /^StandardODATA\.(?!Undefined)/.test(textOf(row[`${own}_Type`])) && row[own] !== ''
+						: own.endsWith('_Key') && ![EMPTY_GUID, ''].includes(textOf(row[own])),
+				),
+		);
+		if (lost.length === 0) continue;
+		const example = JSON.stringify({ [name]: [{ [lost[0].name]: null }] });
+		throw invalid(
+			`${place}${label} has ${stored.length} ${stored.length === 1 ? 'row' : 'rows'} in 1C, and the new rows would replace them all without ${lost.map((one) => one.label).join(', ')}. Nothing was saved. Fill in ${lost.length === 1 ? 'this column' : 'these columns'} too. For one that must be empty write null in JSON, such as ${example}.`,
+		);
+	}
+}
+
+/** What a save hands over to the runner. */
+function writing(
+	{ set, info }: Chosen,
+	ctx: ActionContext,
+	{ data, added }: FormData,
+	more: Row = {},
+): Row {
 	const extra = Object.keys(added).length > 0 ? { ...more, added } : more;
 	return {
 		entitySet: set,
 		dataMode: 'json',
-		data: form.data,
+		data,
 		fieldRules: fieldRules(info),
 		postDocument: yes(field(ctx, 'post', false)),
 		more: Object.keys(extra).length > 0 ? extra : null,
@@ -333,7 +416,7 @@ function writing({ set, info }: Chosen, ctx: ActionContext, form: FormData, more
 
 export const create: Operation = async (ctx) => {
 	const o = await chosen(ctx, objectOf(ctx));
-	const form = formData(ctx, 'columns');
+	const form = recordForm(ctx, o);
 	const startFrom = textOf(field(ctx, 'startFrom', 'empty'));
 	const sourceId = sourceIdOf(field(ctx, 'sourceId'));
 	if (sourceId === '' && startFrom !== 'record') {
@@ -359,17 +442,20 @@ export const create: Operation = async (ctx) => {
 	});
 	let key = keyFor(o.set, sourceId);
 	const more: Row = {};
+	let base: Found | null = null;
 	if (startFrom === 'record' || startFrom === 'copy') {
 		const from =
 			startFrom === 'copy' ? o.set : objectOf(ctx, 'sourceObject', 'object to create from');
 		const id = await recordKey(ctx, from, field(ctx, 'sourceRecord'), 'Source Record');
+		base = { set: from, key: id };
 		if (startFrom === 'copy') more.copyOf = id;
 		else {
 			more.basedOn = { type: from, id };
 			if (sourceId === '') key = keyFrom(o.set, from, id);
 		}
 	}
-	const values = { ...writing(o, ctx, form, more), data: dated(ctx, o, form.data), newKey: key };
+	const data = dated(ctx, o, form.data);
+	const values = { ...writing(o, ctx, form, more), data, newKey: key, base };
 	const items = await withReason(ctx, o.set, key, runOld(ctx, runRecord, 'create', values));
 	return saved(items, o.info, form.rows);
 };
@@ -396,29 +482,48 @@ async function matched(
 	if (match.length === 0) throw invalid(`${place}Choose the fields to match on.`);
 	const sourceId = sourceIdOf(given);
 	const values: string[] = [];
-	const conditions = match.flatMap((name) => {
+	const conditions: Row[] = [];
+	for (const name of match) {
 		const bare = name.replace(/_Key$/, '');
 		const value = name === 'sourceId' ? sourceId : (data[bare] ?? data[`${bare}_Key`]);
-		if (value === undefined || value === null || value === '') {
+		if (textOf(value) === '') {
 			const label = name === 'sourceId' ? 'Source ID' : name;
 			throw invalid(`${place}The field to match on, ${label}, is empty.`);
 		}
 		// 1C cuts a longer text without a word, and then no later run would find the record.
 		const length = info.fields.find((one) => one.name === bare)?.length ?? 0;
-		if (length > 0 && String(value).length > length) {
+		if (length > 0 && String(value).trimEnd().length > length) {
 			throw invalid(`${place}The field to match on, ${name}, takes only ${length} characters.`);
 		}
 		values.push(
 			`${name === 'sourceId' ? 'Source ID' : bare} ${typeof value === 'object' ? JSON.stringify(value) : String(value)}`,
 		);
-		return name === 'sourceId' ? [] : [{ field: name, operator: 'eq', value }];
-	});
+		if (name === 'sourceId') continue;
+		const field = fieldFor(types, bare) ?? name;
+		const type = types.get(field) ?? 'Edm.String';
+		// A contract by name is that of the client beside it.
+		const others = Object.entries(data).filter(
+			([one]) => one.replace(/_Key$/, '') !== bare && !types.get(one)?.startsWith('Collection('),
+		);
+		const row = async () =>
+			await prepare(ctx, await target(ctx, set), Object.fromEntries(others), {}, true);
+		// A list of values and a link of several kinds stay as given, and any other value is as it will be written.
+		const wanted =
+			type !== 'Edm.String'
+				? await valueOf(ctx, set, field, type, value, place + name, [{ set, row }])
+				: typeof value === 'string'
+					? value.trimEnd()
+					: value;
+		conditions.push({ field: name, operator: 'eq', value: wanted });
+	}
 	const { rows } = await resolveFilters(ctx, model, set, types, conditions);
 	const { toolMode, timeZone } = ctx;
 	const tests = rows.map(
 		(row) => buildFilter([row], { fields: types }, 'and', { toolMode, timeZone }) as string,
 	);
-	const newKey = keyFor(set, sourceId === '' ? `match\n${tests.sort().join('\n')}` : sourceId);
+	// 1C takes MD1 and md1 for equal, so both must give the same key.
+	const same = `match\n${tests.sort().join('\n').toLowerCase()}`;
+	const newKey = keyFor(set, sourceId === '' ? same : sourceId);
 	const byKey = `(Ref_Key eq guid'${newKey}')`;
 	if (match.includes('sourceId')) tests.push(byKey);
 	if (types.has('IsFolder') && data.IsFolder !== true) tests.push('(IsFolder eq false)');
@@ -463,7 +568,7 @@ async function matched(
 
 export const createOrUpdate: Operation = async (ctx) => {
 	const o = await chosen(ctx, objectOf(ctx));
-	const form = formData(ctx, 'columns');
+	const form = recordForm(ctx, o);
 	// Other fields may differ, such as a new address: there the last item is right.
 	refuseTwins(ctx, 'values to match on and different rows', (item) => {
 		const { data, match, sourceId, rows } = formData(item, 'columns');
@@ -491,18 +596,19 @@ export const createOrUpdate: Operation = async (ctx) => {
 
 async function changeRecord(
 	ctx: ActionContext,
-	{ set }: Chosen,
+	o: Chosen,
 	key: string,
 	values: Row,
 	expectedDataVersion = '',
 ): Promise<INodeExecutionData[]> {
+	await refuseLostLinks(ctx, o, key, values.data as Row);
 	const how = { key, repost: true, oneStepOnly: true, expectedDataVersion };
-	return await withReason(ctx, set, key, runOld(ctx, runRecord, 'update', { ...values, ...how }));
+	return await withReason(ctx, o.set, key, runOld(ctx, runRecord, 'update', { ...values, ...how }));
 }
 
 export const update: Operation = async (ctx) => {
 	const o = await chosen(ctx, objectOf(ctx));
-	const form = formData(ctx, 'columns');
+	const form = recordForm(ctx, o);
 	const values = writing(o, ctx, form);
 	if (Object.keys(form.data).length === 0 && values.more === null && values.postDocument !== true) {
 		throw invalid(
@@ -530,7 +636,7 @@ export const changeState: Operation = async (ctx) => {
 	if (change === undefined) {
 		throw invalid(`New State must be one of ${[...STATES.keys()].join(', ')}.`);
 	}
-	const key = await recordKey(ctx, set, field(ctx, 'record'), 'Record');
+	const key = await recordKey(ctx, set, field(ctx, 'record'), 'Record', state === 'unmarked');
 	const operational = field(ctx, 'operational', false);
 	const values = { entitySet: set, key, mark: change.mark, operational };
 	const run = runOld(ctx, runRecord, change.operation, values);
@@ -588,9 +694,10 @@ async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<
 	const o = await chosen(ctx, set);
 	const rules = fieldRules(o.info);
 	if (isRegister(record)) {
-		const row = await rowValues(ctx, set, o.types, data, rules, place);
+		const row = await rowValues(ctx, set, data, rules, place);
 		return { type: set, mode: 'save', data: row };
 	}
+	refuseLibraryTables(o.info, data, `${place}: `);
 	const t = await target(ctx, set);
 	const { sourceId, match, record: known = record.Ref_Key, basedOn, copyOf } = record;
 	const given = [sourceId, match, known].filter((one) => one !== undefined).length;
@@ -606,6 +713,7 @@ async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<
 		);
 	}
 	const item: Row = { type: set, mode: 'create' };
+	let base: Found | undefined;
 	if (basedOn !== undefined) {
 		if (!isRow(basedOn) || textOf(basedOn.object) === '') {
 			throw invalid(
@@ -615,10 +723,13 @@ async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<
 		const type = textOf(basedOn.object);
 		const id = await recordKey(ctx, type, basedOn.record, `${place}, basedOn`);
 		item.basedOn = { type, id };
+		base = { set: type, key: id };
 		item.id = keyFrom(set, type, id);
 	} else if (copyOf !== undefined) {
-		item.copyOf = await recordKey(ctx, set, copyOf, `${place}, copyOf`);
-		item.id = keyFrom(set, set, String(item.copyOf));
+		const id = await recordKey(ctx, set, copyOf, `${place}, copyOf`);
+		item.copyOf = id;
+		base = { set, key: id };
+		item.id = keyFrom(set, set, id);
 	}
 	if (sourceId !== undefined) {
 		const id = sourceIdOf(sourceId);
@@ -635,7 +746,13 @@ async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<
 	}
 	// The extension itself dates a document, by the clock of 1C.
 	const undated = item.mode === 'create' && !filled && t.kind !== 'document';
-	item.data = await prepare(ctx, t, undated ? dated(ctx, o, data) : data, true, rules);
+	const key = String(item.id);
+	if (item.mode === 'update') {
+		base = { set, key };
+		await refuseLostLinks(ctx, o, key, data, `${place}: `);
+	}
+	const full = undated ? dated(ctx, o, data) : data;
+	item.data = await prepare(ctx, t, full, { key, base }, true, rules);
 	const post = record.post === undefined ? undefined : yes(record.post);
 	if (post !== undefined) item.post = post;
 	// As in 1C, a draft of a document may be incomplete.
@@ -672,7 +789,7 @@ function addedKeys(
 			// 1C puts the set of a field after its title, such as Credit days (Main).
 			const bare = (title: string) => title.toLowerCase().replace(/ \([^()]*\)$/, '');
 			const same = exact.length > 0 ? exact : known.filter(({ title }) => bare(title) === wanted);
-			if (same.length === 1) return [same[0].key, localTime(value, ctx.timeZone)];
+			if (same.length === 1) return [same[0].key, untyped(ctx, value)];
 			const list = (same.length > 1 ? same : known).map(({ key, title }) => `${title} (${key})`);
 			throw invalid(
 				same.length > 1

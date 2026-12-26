@@ -15,6 +15,7 @@ import {
 } from '../../shared/odata/errors';
 
 import { andAll } from '../../shared/odata/filter';
+import type { Found, Near } from '../../shared/odata/links';
 import { expectRecords, findLinks } from '../../shared/odata/links';
 import {
 	assertCleanText,
@@ -64,7 +65,7 @@ import {
 	readText,
 } from './common';
 import type { FieldRules } from './values';
-import { coerce, differences, fieldFor, guidOf, ruledValue, valueOf } from './values';
+import { coerce, differences, fieldFor, guidOf, ownersFirst, ruledValue, valueOf } from './values';
 
 interface Target {
 	set: string;
@@ -115,6 +116,8 @@ const MAX_NAMES = 30;
 // The kinds of which the batch action of the extension writes every field that OData writes.
 const BATCH_KINDS = new Set<SetKind>(['catalog', 'document']);
 const SAFE = 'Running it again is safe.';
+const EARLIER =
+	'An earlier run saved this record, and the data of this run was not used. Change it with Update, then post it.';
 // A second run finds an unposted document and leaves it so.
 const POST_FIRST = 'Post it yourself before you run this again.';
 const POSTED =
@@ -390,24 +393,30 @@ async function tableRows(
 	value: unknown,
 	lookUp: boolean,
 	rules: FieldRules | null,
+	record: Near,
 ): Promise<Row[]> {
 	if (!Array.isArray(value) || !value.every(isRow)) {
 		throw invalid(`Data field ${name} is a tabular section: give it as a list of row objects.`);
 	}
+	const set = `${t.set}_${name}`;
 	const lines: Row[] = [];
 	for (const row of value) {
 		// 1C wants rows numbered 1 to n in order; a row's Ref_Key is its owner's key, set by 1C.
 		const line: Row = { LineNumber: lines.length + 1 };
-		for (const [given, cell] of Object.entries(row)) {
+		const near: Near = [{ set, row: () => line }, ...record];
+		const cells = lookUp
+			? await ownersFirst(ctx, set, rules, `${name}.`, row)
+			: Object.entries(row);
+		for (const [given, cell] of cells) {
 			if (given === 'LineNumber' || given === 'Ref_Key') continue;
 			const field = fieldFor(rowFields, given) as string;
 			const type = rowFields.get(field) as string;
 			const label = `Data field ${name}.${given}`;
-			const ruled = await ruledValue(ctx, rules, `${name}.`, field, row, cell, label);
+			const ruled = await ruledValue(ctx, rules, `${name}.`, field, row, cell, label, near);
 			if (ruled !== undefined) Object.assign(line, ruled);
 			else {
 				line[field] = lookUp
-					? await valueOf(ctx, `${t.set}_${name}`, field, type, cell, label)
+					? await valueOf(ctx, set, field, type, cell, label, near)
 					: coerce(label, type, cell);
 			}
 		}
@@ -468,12 +477,14 @@ function withoutNames(rows: unknown, types: Map<string, string>): unknown {
 
 /**
  * Checks every name against the metadata and gives the values the form 1C takes. With `lookUp`, a link may be the
- * code or name of its record; version 1 takes only keys, as before.
+ * code or name of its record; version 1 takes only keys, as before. `key` is the record that the data is for, and
+ * `base` the one in 1C that its other fields come from.
  */
 export async function prepare(
 	ctx: ActionContext,
 	t: Target,
 	data: Row,
+	{ key, base }: { key?: string; base?: Found } = {},
 	lookUp = isSimple(ctx),
 	rules = param(ctx, 'fieldRules', null) as FieldRules | null,
 ): Promise<Row> {
@@ -516,20 +527,32 @@ export async function prepare(
 	}
 	if (lookUp) await findLinks(ctx, await ctx.model(), [{ set: t.set, data }]);
 	const body: Row = {};
-	for (const [name, value] of Object.entries(data)) {
+	const record: Near = [{ set: t.set, row: () => ({ Ref_Key: key, ...body }) }];
+	if (base !== undefined && (await ctx.model()).entitySets.has(base.set)) {
+		let stored: Promise<Row> | undefined;
+		const read = async () => await readRow(ctx, keyPath(base.set, base.key), '**');
+		record.push({ set: base.set, row: async () => await (stored ??= read()) });
+	}
+	const fields = lookUp ? await ownersFirst(ctx, t.set, rules, '', data) : Object.entries(data);
+	const isTable = ([name]: [string, unknown]) => t.sections.has(name);
+	// A row of a table may need the owner that stands in the record.
+	for (const [name, value] of [
+		...fields.filter((one) => !isTable(one)),
+		...fields.filter(isTable),
+	]) {
 		const rowFields = t.sections.get(name);
 		if (rowFields) {
-			body[name] = await tableRows(ctx, t, name, rowFields, value, lookUp, rules);
+			body[name] = await tableRows(ctx, t, name, rowFields, value, lookUp, rules, record);
 			continue;
 		}
 		const field = fieldIn(t.fields, name) as string;
 		const type = t.fields.get(field) as string;
 		const label = `Data field ${name}`;
-		const ruled = await ruledValue(ctx, rules, '', field, data, value, label);
+		const ruled = await ruledValue(ctx, rules, '', field, data, value, label, record);
 		if (ruled !== undefined) Object.assign(body, ruled);
 		else {
 			body[field] = lookUp
-				? await valueOf(ctx, t.set, field, type, value, label)
+				? await valueOf(ctx, t.set, field, type, value, label, record)
 				: coerce(label, type, value);
 		}
 	}
@@ -592,7 +615,7 @@ async function create(ctx: ActionContext): Promise<INodeExecutionData[]> {
 	const path = keyPath(t.set, key);
 	// The simpler form looks links up by name, and a name may have changed since the record was created.
 	const known = isSimple(ctx) ? await findRow(ctx, path) : undefined;
-	const data = known ? {} : await newData(ctx, t);
+	const data = known ? {} : await newData(ctx, t, key);
 	const existing = isSimple(ctx) ? known : await findRow(ctx, path);
 	const more = moreOf(ctx);
 	const json = existing
@@ -600,7 +623,9 @@ async function create(ctx: ActionContext): Promise<INodeExecutionData[]> {
 		: more === null
 			? await createOnce(ctx, t, key, data)
 			: await createFilled(ctx, t, key, data, more);
-	return [{ json: post ? { ...json, ...(await postSaved(ctx, t, key)) } : json }];
+	// createOnce also finds what this run itself has saved, after an answer that got lost.
+	const earlier = existing !== undefined || (more !== null && json._replayed === true);
+	return [{ json: post ? { ...json, ...(await postSaved(ctx, t, key, earlier)) } : json }];
 }
 
 /** What only the extension can do with a record: basedOn or copyOf, and added. */
@@ -625,8 +650,10 @@ async function createFilled(
 	return made ? { ...json, _replayed: true } : json;
 }
 
-async function newData(ctx: ActionContext, t: Target): Promise<Row> {
-	const data = await prepare(ctx, t, givenData(ctx, t));
+async function newData(ctx: ActionContext, t: Target, key: string): Promise<Row> {
+	// From version 3: the record that a copy is made of, or that the new one is based on.
+	const base = (param(ctx, 'base', null) as Found | null) ?? undefined;
+	const data = await prepare(ctx, t, givenData(ctx, t), { key, base });
 	if (t.kind !== 'document' || (data.Date ?? EMPTY_DATE) !== EMPTY_DATE) return data;
 	if (isSimple(ctx)) return { ...data, Date: nowLocal(ctx.timeZone) };
 	throw invalid(
@@ -658,8 +685,13 @@ async function createOnce(
 	return { ...written(ctx, t, key, data, recovered), _replayed: true };
 }
 
-/** Posts a document this run has just saved. A failure must say that the document stays in 1C, unposted. */
-async function postSaved(ctx: ActionContext, t: Target, key: string): Promise<IDataObject> {
+/** Posts a document that this run, or an `earlier` one, has saved. A failure must say that it stays in 1C, unposted. */
+async function postSaved(
+	ctx: ActionContext,
+	t: Target,
+	key: string,
+	earlier = false,
+): Promise<IDataObject> {
 	const posted = await setPosted(ctx, t, key, true).catch(async (error: unknown) => {
 		// 1C may have posted it and only the answer was lost.
 		const path = keyPath(t.set, key);
@@ -668,7 +700,7 @@ async function postSaved(ctx: ActionContext, t: Target, key: string): Promise<ID
 		if (error instanceof OneCError) {
 			const state = now ? 'but not posted.' : 'but may not be posted. Check it in 1C.';
 			const reason = error.message.replace(` ${NOTHING_SAVED}`, '');
-			error.message = `${reason} The document is saved in 1C ${state}`;
+			error.message = `${reason} The document is saved in 1C ${state}${earlier ? ` ${EARLIER}` : ''}`;
 		}
 		throw error;
 	});
@@ -681,7 +713,7 @@ async function update(ctx: ActionContext, attempt = 0): Promise<INodeExecutionDa
 	const t = await target(ctx);
 	const post = param(ctx, 'postDocument', false) === true;
 	if (post && t.kind !== 'document') throw notDocument(t.set);
-	const data = await prepare(ctx, t, givenData(ctx, t));
+	const data = await prepare(ctx, t, givenData(ctx, t), { key, base: { set: t.set, key } });
 	const current = await readFields(ctx, t, keyPath(t.set, key), ['DataVersion', 'Posted']);
 	if (expected !== '' && current.DataVersion !== expected) throw oneCError('CONFLICT');
 	const again = t.kind === 'document' && param(ctx, 'repost', false) === true;
@@ -907,7 +939,13 @@ async function saveTogether(ctx: ActionContext): Promise<INodeExecutionData[]> {
 			type: t.set,
 			mode: named ? 'create' : 'update',
 			id,
-			data: await prepare(ctx, t, data, true),
+			data: await prepare(
+				ctx,
+				t,
+				data,
+				{ key: id, base: named ? undefined : { set: t.set, key: id } },
+				true,
+			),
 			...(post === undefined ? {} : { post: yes(post) }),
 			checkRequired,
 		});

@@ -60,9 +60,15 @@ export function periodOf(ctx: ActionContext): { start?: string; end?: string } {
 	return { ...bound('start', found[0]), ...bound('end', found[1]) };
 }
 
-const PATH = String.raw`(?:\$json|\$input|\$\((?:"[^"]*"|'[^']*')\))(?:\??\.[\p{L}_$][\p{L}\p{N}_$]*(?:\(\))?|(?:\?\.)?\[(?:\d+|"[^"]*"|'[^']*')\])*`;
+const QUOTED = '(?:"[^"]*"|\'[^\']*\'|`[^`]*`)';
+const NAME = String.raw`[\p{L}_$][\p{L}\p{N}_$]*`;
+const NUMBER = String.raw`\s*(?:\?\.\s*)?\[\s*\d+\s*\]`;
+const PATH = String.raw`(?:\$json|\$input|\$\(\s*${QUOTED}\s*\)|\$node\s*\[\s*${QUOTED}\s*\]|\$node(?=\s*\.))(?:\s*\??\.\s*${NAME}(?:\(\s*\))?|\s*(?:\?\.\s*)?\[\s*${QUOTED}\s*\]|${NUMBER})*`;
 /** A list in an expression, up to the number in brackets after it, such as $json.items[0]. */
-const ROW_OF = new RegExp(String.raw`(${PATH})(?:\?\.)?\[\d+\]`, 'gu');
+const ROW_OF = new RegExp(`(${PATH})${NUMBER}`, 'gu');
+/** A number in brackets after anything else than a comma or a bracket that opens a list. */
+const ANY_ROW = new RegExp(String.raw`[^\s,([{:?]${NUMBER}`, 'u');
+const OUTER = new RegExp(`^(.*?)${NUMBER}`, 'su');
 /** An expression that is one dragged field and nothing else. */
 const DRAGGED = new RegExp(String.raw`^=\s*\{\{\s*${PATH}\s*\}\}\s*$`, 'u');
 
@@ -99,13 +105,20 @@ function eachRow(
 	label: string,
 ): unknown {
 	const lists = [...new Set([...raw.matchAll(ROW_OF)].map((match) => match[1]))];
-	if (lists.length === 0) return evaluated;
+	if (lists.length === 0) {
+		const code = [...raw.matchAll(/\{\{[^]*?\}\}/g)].join('\n');
+		if (Array.isArray(evaluated) || !ANY_ROW.test(code)) return evaluated;
+		// Otherwise the document would get one row in place of many, without a word.
+		throw invalid(
+			`${label}: the node cannot tell which list the number in [ ] belongs to. Write the path of the list before it, such as {{ $json.items[0].sku }}: [0] then stands for each row. For one value in every row write .first() in its place.`,
+		);
+	}
 	if (lists.length > 1) {
 		throw invalid(`${label} takes rows from two lists: ${lists.join(' and ')}. Use one of them.`);
 	}
 	const [list] = lists;
 	// A list inside a row: [0] can stand for the rows of either.
-	const outer = /^(.*?)(?:\?\.)?\[\d+\]/u.exec(list)?.[1];
+	const outer = OUTER.exec(list)?.[1];
 	if (outer !== undefined) {
 		throw invalid(
 			`${label} takes rows from two lists: ${outer} and ${list}. Use one of them: write .first() in place of [0] after the other.`,

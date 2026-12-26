@@ -919,11 +919,12 @@ test("a refused posting leaves a draft, and the error has 1C's own reason", T, a
 			post,
 			...fields({ Склад: 'Magazinul Bălți', ...lines }),
 		});
-	// The node knows the extension from this change, so the next call to it is the trial run.
+	// The node knows the extension and the objects from these, so the next call to it is the trial run.
 	await run(
 		mock,
 		record('update', ORDERS, { record: IDS.orderPosted, ...fields({ Date: '2026-12-01' }) }),
 	);
+	await run(mock, { ...order(false), sourceId: 'before' });
 	mock.refuseNext(422, 'refused', 'Record 1: refused.', ['Не хватает товара: Bosch']);
 	const error = await failure(mock, order(true));
 	assert.match(error.message, /The document is saved in 1C but not posted\.$/);
@@ -945,7 +946,7 @@ test('Create or Update makes a client once and then changes it', T, async (t) =>
 	const client = { Description: 'Client nou', КодФискальный: '777' };
 	const [made] = await run(mock, byCode(client));
 	assert.deepEqual([made._created, made.Description], [true, 'Client nou']);
-	assert.equal(made.Ref_Key, uuidFromKey(`${CLIENTS}\nmatch\n(КодФискальный eq '777')`));
+	assert.equal(made.Ref_Key, uuidFromKey(`${CLIENTS}\nmatch\n(кодфискальный eq '777')`));
 	const [changed] = await run(mock, byCode({ ...client, Description: 'Alt nume' }));
 	assert.deepEqual(
 		[changed._created, changed.Ref_Key, changed.Description],

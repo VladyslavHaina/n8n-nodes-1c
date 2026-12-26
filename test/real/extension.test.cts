@@ -1722,7 +1722,7 @@ test('a link by name must mean one record that can be used there', T, async () =
 		await run(create(CLIENTS, id, { Description: 'Același nume' }));
 	}
 	const goods = (Номенклатура: string) => ({ Товары: [{ Номенклатура, Количество: 1 }] });
-	const none = 'Create it first, or give its key.';
+	const none = 'Create it first, give its key, or say which field has this value';
 	const cases: Array<[string, IDataObject, string]> = [
 		[
 			ORDERS,
@@ -1733,7 +1733,7 @@ test('a link by name must mean one record that can be used there', T, async () =
 		[
 			ORDERS,
 			goods('Чайник электрический Tefal'),
-			`Data field Товары.Номенклатура: 1C has no record in ${ITEMS} for "Чайник электрический Tefal" by name or code. ${none}`,
+			`Data field Товары.Номенклатура: the only match in ${ITEMS} for "Чайник электрический Tefal" is marked for deletion: `,
 		],
 		[
 			ORDERS,

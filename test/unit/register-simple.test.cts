@@ -952,7 +952,7 @@ test(
 			run('saveRow'),
 			code(
 				'INVALID_INPUT',
-				/^Row field Номенклатура: 1C has no record in Catalog_Номенклатура for "Чайник электрический Tefal" by name or code\./,
+				/^Row field Номенклатура: the only match in Catalog_Номенклатура for "Чайник электрический Tefal" is marked for deletion: /,
 			),
 		);
 		mock.addRow('Catalog_Номенклатура', { Code: 'A1', Description: 'Чайник электрический Tefal' });
@@ -1279,7 +1279,7 @@ test(
 			{
 				json: {
 					error:
-						'Row field Валюта: 1C has no record in Catalog_Валюты for "Leu" by name or code. Create it first, or give its key.',
+						'Row field Валюта: 1C has no record in Catalog_Валюты for "Leu" by name or code. Create it first, give its key, or say which field has this value, such as {"Field name":"Leu"}.',
 				},
 				pairedItem: { item: 2 },
 			},

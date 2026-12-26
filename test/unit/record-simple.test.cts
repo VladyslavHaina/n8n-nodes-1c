@@ -679,13 +679,12 @@ test(
 		const mock = await start(t);
 		const parameters = sale('sale-3', 'Смартфон Xiaomi Redmi 13C', 2);
 		const key = uuidFromKey(`${ORDERS}\nsale-3`);
-		for (const _attempt of [1, 2]) {
+		const refused = '1C refused the operation. The document is saved in 1C but not posted.';
+		const again = `${refused} An earlier run saved this record, and the data of this run was not used. Change it with Update, then post it.`;
+		for (const message of [refused, again]) {
 			await assert.rejects(run(mock, 'create', parameters), (err: unknown) => {
 				assert.ok(fails('REFUSED_BY_1C', NOT_POSTED)(err) && err instanceof OneCError);
-				assert.equal(
-					err.message,
-					'1C refused the operation. The document is saved in 1C but not posted.',
-				);
+				assert.equal(err.message, message);
 				assert.match(err.oneCMessage ?? '', /Не хватает товара .* в наличии 0, нужно 2$/);
 				return true;
 			});
@@ -718,7 +717,7 @@ test(
 			run(mock, 'create', sale('sale-4', 'Tricou din bumbac')),
 			fails(
 				'CONFIGURATION',
-				/marked for deletion\. .*The document is saved in 1C but not posted\.$/,
+				/marked for deletion\. .*The document is saved in 1C but not posted\. An earlier run saved/,
 			),
 		);
 		assert.equal(stored(mock, ORDERS, key).Posted, false);

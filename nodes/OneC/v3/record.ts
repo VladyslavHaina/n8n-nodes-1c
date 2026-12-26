@@ -77,8 +77,7 @@ const mapper = (operation: string): INodeProperties => ({
 			},
 		},
 	},
-	description:
-		'A linked record is given by its name, code or key. For the rows of a table drag the field of the first row: [0] in a table column stands for each row. An empty field is left out.',
+	description: `A linked record is given by its name, code or key. For the rows of a table drag the field of the first row: [0] in a table column stands for each row.${operation === 'create' ? '' : ' Table columns replace all rows of that table in 1C.'} An empty field is left out.`,
 	displayOptions: show([operation]),
 });
 
