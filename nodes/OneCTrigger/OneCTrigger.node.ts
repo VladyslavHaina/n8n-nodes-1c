@@ -203,6 +203,11 @@ async function poll(fn: IPollFunctions): Promise<INodeExecutionData[]> {
 	});
 }
 
+/** A save only raises the version of a document; after a backup was restored into a file base it starts low again. */
+function isLower(version: string, before: string): boolean {
+	return Buffer.compare(Buffer.from(version, 'base64'), Buffer.from(before, 'base64')) < 0;
+}
+
 async function pollDocuments(
 	fn: IPollFunctions,
 	client: ClientContext,
@@ -301,6 +306,7 @@ async function pollDocuments(
 	}
 	let items: INodeExecutionData[] = [];
 	let met = 0;
+	let lowered = 0;
 	let anchor = state.anchor;
 	// A document read twice, as after a new query, is handled once, where it was first read, with its last read.
 	for (const row of new Map(rows.map((r) => [r.Ref_Key, r])).values()) {
@@ -310,7 +316,10 @@ async function pollDocuments(
 		// The baseline emits nothing: those documents existed before the trigger was activated.
 		if (state.baselined) {
 			if (known === undefined) items.push(toItem(row, 'new'));
-			else if (settings.emitChanges && known[0] !== key.version) items.push(toItem(row, 'changed'));
+			else if (settings.emitChanges && known[0] !== key.version) {
+				items.push(toItem(row, 'changed'));
+				if (isLower(key.version, known[0])) lowered++;
+			}
 			if (known !== undefined) met++;
 		}
 		state.seen.set(key.ref, [key.version, key.date]);
@@ -318,8 +327,9 @@ async function pollDocuments(
 		if (key.date <= now && (anchor === null || key.date > anchor)) anchor = key.date;
 	}
 
-	const added = items.filter((item) => item.json._event === 'new');
-	if (allRenewed(fn, settings.set, items.length - added.length, met)) items = added;
+	if (allRenewed(fn, settings.set, lowered, met)) {
+		items = items.filter((item) => item.json._event === 'new');
+	}
 
 	// Until a document is seen, the first poll is the anchor, so an outage before the first order is caught up too.
 	const newest = anchor ?? now;

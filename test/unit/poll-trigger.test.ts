@@ -290,7 +290,7 @@ test(
 );
 
 test(
-	'when most documents of the window change at once, as after a restored backup, it is said once and they are not emitted',
+	'when the versions of most documents go back, as after a restored backup, it is said once and they are not emitted',
 	{ timeout: 20_000 },
 	async (t) => {
 		const odata = await startMockOData();
@@ -300,21 +300,39 @@ test(
 		const gaps: string[] = [];
 		const options = { staticData, gaps, parameters: { event: 'newOrChanged' } };
 		await poll(odata, options);
-		for (const ref of old) storedRow(odata, ref).DataVersion = `restored-${ref}`;
+		// Version 1 for every record, and in 1C the number of the record in its table.
+		for (const ref of old) storedRow(odata, ref).DataVersion = 'AAAAAAAAAAE=';
 		const [added] = addBurst(odata, 1, '2026-11-22T11:00:00', 1);
 		assert.deepEqual(refs(await poll(odata, options)), [added]);
 		assert.equal(gaps.length, 1);
 		assert.match(gaps[0], /^30 of 3\d known records of Document_ЗаказКлиента have a new version/);
 		assert.equal(await poll(odata, options), null);
-		storedRow(odata, old[4]).DataVersion = 'edited';
+		storedRow(odata, old[4]).DataVersion = 'AAAAAAAAAAI=';
 		assert.deepEqual(refs(await poll(odata, options)), [old[4]]);
 		assert.equal(gaps.length, 1);
 		// With New Document alone no change is emitted, so there is nothing to say.
-		for (const ref of old) storedRow(odata, ref).DataVersion = `again-${ref}`;
+		for (const ref of old) storedRow(odata, ref).DataVersion = 'AAAAAAAAAAA=';
 		assert.equal(await poll(odata, { ...options, parameters: { event: 'new' } }), null);
 		assert.equal(gaps.length, 1);
 	},
 );
+
+test('drafts that are all posted before the next poll are all changed', async (t) => {
+	const odata = await startMockOData();
+	t.after(() => odata.close());
+	const drafts = addBurst(odata, 30, '2026-11-22T08:00:00', 1);
+	const staticData: IDataObject = {};
+	const options = { staticData, parameters: { event: 'newOrChanged' } };
+	await poll(odata, options);
+	drafts.forEach((ref, i) => {
+		const version = Buffer.from([0, 0, 0, 1, 0, 0, 0, i]).toString('base64');
+		Object.assign(storedRow(odata, ref), { Posted: true, DataVersion: version });
+	});
+	// No failed execution: poll() throws it when no list is given for it.
+	const items = emitted(await poll(odata, options)) ?? [];
+	assert.deepEqual(items.map((json) => json.Ref_Key).sort(), [...drafts].sort());
+	assert.ok(items.every((json) => json._event === 'changed'));
+});
 
 test('a document dated in the future does not move the window', { timeout: 20_000 }, async (t) => {
 	const odata = await startMockOData();
