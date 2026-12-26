@@ -7,7 +7,7 @@
 			"typeVersion": 1,
 			"position": [-20, -390],
 			"parameters": {
-				"content": "## Website order with customer\n1. In the three 1C nodes choose your credential (Access: Read and write) and your own objects. Another object empties the form: fill it again. The same object: press the round arrow beside Values to Send.\n2. In the webhook choose a Header Auth credential, and give its name and value to the website.\n3. The website sends one order as `{\"order_number\": \"1042\", \"customer\": {\"name\", \"fiscal_code\"}, \"items\": [{\"sku\", \"quantity\", \"price\"}]}`. A buyer without a fiscal code becomes a new customer.\n4. A customer that 1C has stays as it is: anybody can type the fiscal code of a firm. The typed name goes into the comment of the order.\n5. `Артикул` is the field of an item that holds the sku. If it has another name in your 1C, change it in the node Order.\n6. `[0]` in a table column stands for every row. The node counts no sums and no VAT: give them.\n7. The order is saved as a draft. Turn on Post Document when the figures are right.",
+				"content": "## Website order with customer\n1. In the three 1C nodes choose your credential (Access: Read and write). Then look at Object and at the field of the filter: n8n may have emptied them. Choose your own, press the round arrow beside Values to Send and fill in what is empty.\n2. In the webhook choose a Header Auth credential, and give its name and value to the website.\n3. The website sends one order as `{\"order_number\": \"1042\", \"customer\": {\"name\", \"fiscal_code\"}, \"items\": [{\"sku\", \"quantity\", \"price\"}]}`. A buyer without a fiscal code becomes a new customer. An order without its number, its items, a quantity or a price stops, and the website gets an error.\n4. A customer that 1C has stays as it is: anybody can type the fiscal code of a firm. The typed name goes into the comment of the order.\n5. `Артикул` is the field of an item that holds the sku. If it has another name in your 1C, change it in the node Order.\n6. `[0]` in a table column stands for every row. The node counts no sums and no VAT: give them.\n7. The order is saved as a draft. Turn on Post Document when the figures are right.",
 				"width": 1100,
 				"height": 270
 			}
@@ -134,7 +134,7 @@
 					"value": "Catalog_Контрагенты"
 				},
 				"startFrom": "empty",
-				"sourceId": "={{ String($('Order from the Website').item.json.body.customer.fiscal_code ?? '').trim() ? 'shop-customer-' + String($('Order from the Website').item.json.body.customer.fiscal_code ?? '').trim() : 'shop-customer-order-' + $('Order from the Website').item.json.body.order_number }}",
+				"sourceId": "={{ String($('Order from the Website').item.json.body.customer.fiscal_code ?? '').trim() ? 'shop-customer-code-' + String($('Order from the Website').item.json.body.customer.fiscal_code ?? '').trim() : $('Order from the Website').item.json.body.order_number ? 'shop-customer-order-' + $('Order from the Website').item.json.body.order_number : '' }}",
 				"columns": {
 					"mappingMode": "defineBelow",
 					"value": {
