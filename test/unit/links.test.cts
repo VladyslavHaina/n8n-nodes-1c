@@ -4,13 +4,20 @@ import { test } from 'node:test';
 import type { IDataObject } from 'n8n-workflow';
 import { runRecord } from '../../nodes/OneC/actions/record';
 import { OneCError } from '../../nodes/shared/odata/errors';
-import { findLinks, linkKey } from '../../nodes/shared/odata/links';
+import {
+	findLinks,
+	fromLink,
+	linkedRecord,
+	linkKey,
+	recordKey,
+} from '../../nodes/shared/odata/links';
 import type { ODataModel } from '../../nodes/shared/types';
 import { uuidFromKey } from '../../nodes/shared/uuid';
+import type { ActionContextOptions } from '../helpers/action-context.cjs';
 import { createActionContext } from '../helpers/action-context.cjs';
-import type { ExecuteContextOptions } from '../helpers/fake-context.cjs';
 import { AxiosError } from '../helpers/fake-context.cjs';
 import { oneCV2 } from '../helpers/one-c.cjs';
+import { startMockExtension } from '../mock/extension-server.cjs';
 import type { MockOData, MockODataOptions, RequestLog } from '../mock/odata-server.cjs';
 import { IDS, startMockOData, TRADE_BASE } from '../mock/odata-server.cjs';
 
@@ -27,7 +34,7 @@ async function start(t: TestContext, options: MockODataOptions = {}): Promise<Mo
 	return mock;
 }
 
-type Setup = ExecuteContextOptions & { version?: 1 | 2 };
+type Setup = ActionContextOptions & { version?: 1 | 2 };
 
 function context(mock: MockOData, { version = 2, ...opts }: Setup) {
 	const oneCODataApi = {
@@ -122,9 +129,9 @@ test(
 			assert.deepEqual(rest, []);
 			assert.ok(lookup.path.endsWith(`/${CLIENTS}`));
 			assert.equal(param(lookup, '$filter'), `(${condition}) and (DeletionMark eq false)`);
-			assert.equal(param(lookup, '$select'), 'Ref_Key');
-			// Two rows are enough to know that the name is not the name of one record.
-			assert.equal(param(lookup, '$top'), '2');
+			assert.equal(param(lookup, '$select'), 'Ref_Key,Description,Code');
+			// One more than the five that an error names.
+			assert.equal(param(lookup, '$top'), '6');
 		}
 	},
 );
@@ -194,7 +201,7 @@ test('a link to nothing says where and what, and nothing is written', T, async (
 		create(mock, { Контрагент: 'Ștefan și Fiii SRL' }),
 		fails(
 			'INVALID_INPUT',
-			/^Data field Контрагент: 1C has no record in Catalog_Контрагенты for "Ștefan și Fiii SRL" by name or code\. Create it first, or give its key\.$/,
+			/^Data field Контрагент: 1C has no record in Catalog_Контрагенты for "Ștefan și Fiii SRL" by name or code\. Create it first, or give its key\. Close to it: Ştefan şi Fiii SRL, code \d+ \([0-9a-f-]{36}\)\.$/,
 		),
 	);
 	const rows = [{ Номенклатура: 'Tricou din bumbac' }, { Номенклатура: { Артикул: 'НЕТ-1' } }];
@@ -347,7 +354,11 @@ test('a value that cannot mean a record is refused before any lookup', T, async 
 		[true, 'INVALID_INPUT', /^Data field Контрагент: give the key, the exact code or name/],
 		[['Alfa-Trade SRL'], 'INVALID_INPUT', /give the key, the exact code or name/],
 		[{}, 'INVALID_INPUT', /^Data field Контрагент: the object that describes the record is empty/],
-		[{ Телефон: '022' }, 'NAME_NOT_FOUND', /The field Телефон .* not in the 1C metadata/],
+		[
+			{ Телефон: '022' },
+			'NAME_NOT_FOUND',
+			/^Data field Контрагент: Телефон: Catalog_Контрагенты has no field Телефон\. It has .*КодФискальный/,
+		],
 		[{ Description: null }, 'INVALID_INPUT', /value|empty/],
 		[{ "Code eq '1' or Code": 'x' }, 'INVALID_INPUT', /not a valid 1C name/],
 		['Alfa\nTrade', 'INVALID_INPUT', /control characters/],
@@ -419,7 +430,7 @@ test('a link whose object is not published takes only a key', T, async (t) => {
 		runRecord({ ...ctx, model: async () => model }, 'create'),
 		fails(
 			'INVALID_INPUT',
-			/^Data field Склад: give the key \(Ref_Key\) of the record, a GUID\. 1C does not say where it links to\.$/,
+			/^Data field Склад: give the key \(Ref_Key\) of the record, a GUID\. .* not published .* Publish them with Publish Objects\.$/,
 		),
 	);
 	assert.equal(lookups(mock).length + writes(mock).length, 0);
@@ -547,7 +558,8 @@ test('a failed lookup is not remembered for the next item', T, async (t) => {
 	const { Ref_Key: key } = mock.addRow(CLIENTS, { Description: 'Client nou SRL' });
 	const [order] = await runRecord({ ...ctx, itemIndex: 1 }, 'create');
 	assert.equal(order.json.Контрагент_Key, key);
-	assert.equal(lookups(mock).length, 2);
+	// One for the name and one for what comes close to it, then again one for the name.
+	assert.equal(lookups(mock).length, 3);
 });
 
 type Answer = { status: number; body?: unknown } | Error;
@@ -683,4 +695,217 @@ test('version 1 takes only keys and never looks a link up', T, async (t) => {
 		['GET', 'POST'],
 	);
 	assert.equal(lookups(mock).length, 0);
+});
+
+test('a link copied in 1C holds the kind and the key of the record', () => {
+	const ref = 'e1cib/data/Документ.ЗаказКлиента?ref=80c400155d0a0b0011ef1c4a00000901';
+	const order = { set: ORDERS, key: '00000901-1c4a-11ef-80c4-00155d0a0b00' };
+	const web = 'https://firma.md/base/ru_RU/#';
+	for (const text of [
+		ref,
+		` ${ref} `,
+		`${web}${ref}`,
+		web + encodeURI(ref),
+		web + encodeURIComponent(ref),
+		ref.replace('Документ', 'Document').replace(/[0-9a-f]{32}$/, (key) => key.toUpperCase()),
+	]) {
+		assert.deepEqual(fromLink(text), order, text);
+	}
+	const kinds: Array<[string, string]> = [
+		['Справочник', 'Catalog'],
+		['ПланВидовХарактеристик', 'ChartOfCharacteristicTypes'],
+		['БизнесПроцесс', 'BusinessProcess'],
+		['Task', 'Task'],
+	];
+	for (const [given, kind] of kinds) {
+		assert.equal(fromLink(ref.replace('Документ', given))?.set, `${kind}_ЗаказКлиента`);
+	}
+	for (const text of [
+		'ЗК00-000001',
+		'100% Bumbac',
+		'e1cib/data/Документ.ЗаказКлиента',
+		ref.replace('Документ', 'Отчет'),
+		`100% ${ref.slice(0, -1)}`,
+	]) {
+		assert.equal(fromLink(text), undefined, text);
+	}
+});
+
+test('a record is given by its key, a 1C link, number, code, name or fields', T, async (t) => {
+	const mock = await start(t);
+	const { ctx } = context(mock, { timezone: 'Europe/Chisinau' });
+	const key = async (set: string, value: unknown) => await recordKey(ctx, set, value, 'Record');
+	const noModel = { ...ctx, model: () => Promise.reject(new Error('not needed')) };
+	const link = 'e1cib/data/Документ.ЗаказКлиента?ref=80c400155d0a0b0011e61c4a00000901';
+	for (const value of [` ${IDS.orderDraft.toUpperCase()} `, link, { object: ORDERS, name: link }]) {
+		const own = await recordKey(noModel, ORDERS, value, 'Record');
+		assert.match(own, /^00000901-1c4a-/);
+	}
+	assert.equal(mock.log.length, 0);
+
+	const cases: Array<[string, unknown, string]> = [
+		[ORDERS, 'ЗК00-000002', IDS.orderPosted],
+		[CLIENTS, 'Alfa-Trade SRL', IDS.alfaTrade],
+		[CLIENTS, '000000002', IDS.popescu],
+		[CLIENTS, { КодФискальный: '1003600012345' }, IDS.alfaTrade],
+		[CLIENTS, ' {"КодФискальный": "1003600012345"} ', IDS.alfaTrade],
+		[CLIENTS, { object: CLIENTS, name: 'Alfa-Trade SRL' }, IDS.alfaTrade],
+		// A document has a time, and people know only its day.
+		[ORDERS, { Number: 'ЗК00-000002', Date: '2026-11-21' }, IDS.orderPosted],
+		[ORDERS, { Number: 'ЗК00-000001', Контрагент: 'Alfa-Trade SRL' }, IDS.orderDraft],
+		// A folder is a record too.
+		[ITEMS, 'Телефоны', IDS.folderPhones],
+	];
+	for (const [set, value, expected] of cases) {
+		assert.equal(await key(set, value), expected, JSON.stringify(value));
+	}
+	const before = lookups(mock).length;
+	await key(CLIENTS, 'Alfa-Trade SRL');
+	assert.equal(lookups(mock).length, before);
+	assert.ok(
+		lookups(mock).some((entry) =>
+			param(entry, '$filter')?.includes(
+				"(Date ge datetime'2026-11-21T00:00:00') and (Date le datetime'2026-11-21T23:59:59')",
+			),
+		),
+	);
+});
+
+test('a record that is not clear says which ones come close', T, async (t) => {
+	const mock = await start(t);
+	const { ctx } = context(mock, {});
+	const cases: Array<[string, unknown, RegExp]> = [
+		[
+			CLIENTS,
+			'Alfa Trade SRL',
+			/^Record: 1C has no record in Catalog_Контрагенты for "Alfa Trade SRL" by name or code\. .* Close to it: Alfa-Trade SRL, code 000000001 \(00000801-[^;]*\)\.$/,
+		],
+		// People say the end of a number.
+		[
+			ORDERS,
+			2,
+			/^Record: 1C has no record in Document_ЗаказКлиента for 2 by number\. .* Close to it: ЗК00-000002, 2026-11-21 \(00000902-/,
+		],
+		[ITEMS, 'Чайник электрический Tefal', /Close to it: Чайник .*, marked for deletion \(/],
+		[CLIENTS, 'Zzzz', /give its key\.$/],
+		[
+			ORDERS,
+			{ Контрагент: 'Nimeni' },
+			/^Record: Контрагент: 1C has no record in Catalog_Контрагенты for "Nimeni"/,
+		],
+		[CLIENTS, '  ', /^Record is empty\. Give a key, a number, a code or a name\.$/],
+		[
+			CLIENTS,
+			{ object: ORDERS, name: 'x' },
+			/^Record: this is a record of Document_ЗаказКлиента, and Catalog_Контрагенты is expected\.$/,
+		],
+		[ORDERS, { 'Товары.Количество': 1 }, /^Record: only fields of the record itself/],
+	];
+	for (const [set, value, message] of cases) {
+		await assert.rejects(recordKey(ctx, set, value, 'Record'), fails('INVALID_INPUT', message));
+	}
+	mock.addRow(ORDERS, { Number: 'ЗК00-000002', Date: '2025-01-09T09:00:00' });
+	await assert.rejects(
+		recordKey(ctx, ORDERS, 'ЗК00-000002', 'Record'),
+		fails(
+			'INVALID_INPUT',
+			/^Record: more than one record in Document_ЗаказКлиента matches "ЗК00-000002": ЗК00-000002, 2026-11-21 \([^;]*\); ЗК00-000002, 2025-01-09 \([^;]*\)\. Give its key, or fields that only one has, such as \{"Number": "\.\.\.", "Date": "\.\.\."\}\.$/,
+		),
+	);
+	assert.equal(writes(mock).length, 0);
+});
+
+test('with the extension a record is also found by what 1C itself searches', T, async (t) => {
+	const mock = await startMockExtension({ version: '1.2.0', safeMode: false });
+	t.after(() => mock.close());
+	const at = { ...mock.odata, url: mock.url };
+	const normal = context(at, {}).ctx;
+	assert.equal(await recordKey(normal, ITEMS, 'SM-A155F', 'Record'), IDS.samsung);
+	assert.equal(await recordKey(normal, CLIENTS, '1003600012345', 'Record'), IDS.alfaTrade);
+	// The fiscal code is not for an agent, not even as a question.
+	const agent = context(at, { toolMode: true }).ctx;
+	assert.equal(await recordKey(agent, ITEMS, 'SM-A155F', 'Record'), IDS.samsung);
+	await assert.rejects(
+		recordKey(agent, CLIENTS, '1003600012345', 'Record'),
+		fails('INVALID_INPUT', /^Record: 1C has no record in Catalog_Контрагенты for this value\.$/),
+	);
+});
+
+test('an AI agent learns no names of records and gives no objects', T, async (t) => {
+	const mock = await start(t);
+	const { ctx } = context(mock, { toolMode: true });
+	mock.addRow(CLIENTS, { Description: 'ÎI Popescu Ion' });
+	assert.equal(await recordKey(ctx, CLIENTS, 'Alfa-Trade SRL', 'Record'), IDS.alfaTrade);
+	const cases: Array<[unknown, string, RegExp]> = [
+		['Alfa', 'INVALID_INPUT', /^Record: 1C has no record in Catalog_Контрагенты for this value\.$/],
+		[
+			'ÎI Popescu Ion',
+			'INVALID_INPUT',
+			/^Record: more than one record in Catalog_Контрагенты matches this value\. Give its key\.$/,
+		],
+		[{ Code: '000000001' }, 'TOOL_REFUSED', /not an object\.$/],
+		['{"Code": "000000001"}', 'TOOL_REFUSED', /not an object\.$/],
+		['x'.repeat(201), 'INVALID_INPUT', /at most 200 characters/],
+	];
+	for (const [value, code, message] of cases) {
+		await assert.rejects(recordKey(ctx, CLIENTS, value, 'Record'), fails(code, message));
+	}
+});
+
+test('a link of several kinds is looked for in each of them', T, async (t) => {
+	const mock = await start(t);
+	const { ctx } = context(mock, {});
+	const linked = async (kinds: string[] | undefined, value: unknown) =>
+		await linkedRecord(ctx, kinds, value, 'Basis');
+	const kinds = [ORDERS, CLIENTS, 'Document_НеОпубликован'];
+	const order = { set: ORDERS, key: IDS.orderPosted };
+	const cases: Array<[string[] | undefined, unknown, unknown]> = [
+		[kinds, 'ЗК00-000002', order],
+		[kinds, IDS.orderPosted, order],
+		[kinds, 'Alfa-Trade SRL', { set: CLIENTS, key: IDS.alfaTrade }],
+		[kinds, { object: ORDERS, name: 'ЗК00-000002' }, order],
+		[kinds, { object: ORDERS, Number: 'ЗК00-000002' }, order],
+		[[ORDERS], 'ЗК00-000002', order],
+		[undefined, { object: ORDERS, name: IDS.orderPosted }, order],
+		[kinds, '', undefined],
+		[undefined, null, undefined],
+	];
+	for (const [allowed, value, expected] of cases) {
+		assert.deepEqual(await linked(allowed, value), expected, JSON.stringify(value));
+	}
+	mock.addRow(CLIENTS, { Description: 'ЗК00-000001' });
+	const how = /Give the kind too, as \{"object": "Catalog_Name", "name": "\.\.\."\}\./;
+	const failures: Array<[string[] | undefined, unknown, RegExp]> = [
+		[
+			kinds,
+			{ object: ITEMS, name: 'x' },
+			/^Basis: cannot link to Catalog_Номенклатура\. It takes Document_ЗаказКлиента, Catalog_Контрагенты, /,
+		],
+		[
+			kinds,
+			'ЗК00-000001',
+			/matches "ЗК00-000001": .* in Document_\S+; .* in Catalog_Контрагенты\./,
+		],
+		[kinds, 'x', /^Basis: 1C has no record in Document_ЗаказКлиента, Catalog_Контрагенты for "x"/],
+		[kinds, IDS.samsung, /^Basis: no record in .* has this key\.$/],
+		[kinds, { Number: 'x' }, how],
+		[undefined, 'x', how],
+		[Array.from({ length: 6 }, () => ORDERS), 'x', how],
+	];
+	for (const [allowed, value, message] of failures) {
+		await assert.rejects(linked(allowed, value), fails('INVALID_INPUT', message));
+	}
+});
+
+test('what is found stays with the execution, whatever context a runner gets', T, async (t) => {
+	const mock = await start(t);
+	const { ctx } = context(mock, {});
+	// Version 3 gives each runner a derived `fn`.
+	for (let i = 0; i < 2; i++) {
+		const fn = Object.create(ctx.fn) as typeof ctx.fn;
+		await recordKey({ ...ctx, fn }, CLIENTS, 'Alfa-Trade SRL', 'Record');
+	}
+	assert.equal(lookups(mock).length, 1);
+	await recordKey({ ...ctx, root: {} }, CLIENTS, 'Alfa-Trade SRL', 'Record');
+	assert.equal(lookups(mock).length, 2);
 });

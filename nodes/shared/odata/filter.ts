@@ -6,7 +6,8 @@ import {
 } from '../constants';
 import type { FilterRow, FilterTarget } from '../types';
 import { invalid, oneCError, PUBLISH_HINT } from './errors';
-import { assertCleanText, literalFor, localTime, stringLiteral } from './literals';
+import { assertCleanText, guidLiteral, literalFor, localTime, stringLiteral } from './literals';
+import { setKind } from './metadata';
 import { assertName, likePattern, PATH_STYLE_HINT } from './url';
 
 interface FilterOptions {
@@ -19,6 +20,10 @@ interface FilterOptions {
 
 const COMPARISONS = new Set(['eq', 'ne', 'gt', 'ge', 'lt', 'le']);
 const ORDERINGS = new Set(['gt', 'ge', 'lt', 'le']);
+// Names, slashes and casts, so that a path can never add a condition of its own.
+const PATH = /^(?:[\p{L}\p{N}_/]|cast\(|,'[\p{L}\p{N}_]+'\))+$/u;
+/** The pattern of a text that is not empty. */
+export const NOT_EMPTY = '%[^ ]%';
 
 function resolveField(field: unknown, target: FilterTarget): string {
 	assertName(field);
@@ -34,10 +39,32 @@ function textOf(value: unknown): string {
 	return (typeof value === 'number' && Number.isFinite(value) ? String(value) : value) as string;
 }
 
+/** A list of values, or a link of several kinds, whose type fieldPath gives as Enum_X or as the kind of the record. */
+function kindCondition(field: string, { operator, value }: FilterRow, type: string): string {
+	assertName(type);
+	if (operator !== 'eq' && operator !== 'ne') {
+		throw invalid(`${field} can only be compared with Equals and Not Equals.`);
+	}
+	if (type.startsWith('Enum_')) {
+		const values: unknown[] = Array.isArray(value) ? value : [value];
+		return values
+			.map((one) => {
+				assertName(one);
+				return `${field} ${operator} '${one}'`;
+			})
+			.join(operator === 'eq' ? ' or ' : ' and ');
+	}
+	return `${field} ${operator} cast(${guidLiteral(value as string)},'${type}')`;
+}
+
 function condition(row: FilterRow, target: FilterTarget, opts: FilterOptions): string {
-	const field = resolveField(row.field, target);
-	const type = target.fields.get(field) as string;
+	if (row.path !== undefined && !PATH.test(row.path)) assertName(row.path);
+	const field = row.path ?? resolveField(row.field, target);
+	const type = (row.path === undefined ? target.fields.get(field) : row.type) as string;
 	const operator: string = row.operator;
+	if (row.path !== undefined && (type.startsWith('Enum_') || setKind(type) !== 'unknown')) {
+		return kindCondition(field, row, type);
+	}
 	if (type === 'Edm.String') {
 		// A model may send only GUID, date, number and boolean values to Condition=; enums are text.
 		if (opts.virtualTable && opts.toolMode && !row.fixed) {
@@ -55,6 +82,10 @@ function condition(row: FilterRow, target: FilterTarget, opts: FilterOptions): s
 			throw invalid(
 				`Text values cannot be sent in a virtual-table condition when the credential passes virtual-table parameters in the URL path. ${PATH_STYLE_HINT}`,
 			);
+		}
+		// 1C cannot compare a text of unlimited length with an empty one.
+		if (row.path !== undefined && row.value === '' && (operator === 'eq' || operator === 'ne')) {
+			return `${operator === 'eq' ? 'not ' : ''}like(${field}, '${NOT_EMPTY}')`;
 		}
 	}
 	const maxLength = opts.toolMode ? TOOL_MAX_LITERAL_LENGTH : MAX_LITERAL_LENGTH;
