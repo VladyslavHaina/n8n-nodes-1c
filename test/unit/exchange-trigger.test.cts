@@ -420,17 +420,16 @@ test('an orders file gives one item with its document count', TIMEOUT, async (t)
 	]);
 });
 
-test('plain http with no forwarding header is refused, from loopback too', TIMEOUT, async (t) => {
-	for (const peerAddress of [undefined, '::1', '::ffff:127.0.0.1', '192.0.2.10']) {
-		for (const proxyHops of [0, 1] as const) {
+test('plain http works only straight from the own network', TIMEOUT, async (t) => {
+	for (const proxyHops of [0, 1] as const) {
+		for (const peerAddress of [undefined, '::1', '192.168.1.20']) {
 			const site = await startSite(t, { peerAddress, proxyHops });
 			const run = await runCatalogExchange({ url: site.url, ...LOGIN, files: [] });
-			assert.deepEqual(
-				run.transcript,
-				[{ step: 'checkauth', status: 403, body: HTTPS_REQUIRED }],
-				JSON.stringify({ peerAddress, proxyHops }),
-			);
+			assert.equal(run.ok, true, JSON.stringify({ peerAddress, proxyHops }));
 		}
+		const outside = await startSite(t, { peerAddress: '192.0.2.10', proxyHops });
+		const run = await runCatalogExchange({ url: outside.url, ...LOGIN, files: [] });
+		assert.deepEqual(run.transcript, [{ step: 'checkauth', status: 403, body: HTTPS_REQUIRED }]);
 	}
 });
 

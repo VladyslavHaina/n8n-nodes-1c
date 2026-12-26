@@ -15,6 +15,7 @@ import {
 	SESSION_IDLE_MS,
 	SUPPORTED_VERSIONS,
 } from '../constants';
+import { isPrivateCaller } from '../credentials';
 import type { ExchangeConfig, ExchangeRequest, ExchangeResponse, ExchangeResult } from '../types';
 
 export type { ExchangeRequest, ExchangeResponse, ExchangeResult } from '../types';
@@ -74,9 +75,13 @@ export function failureKey(ip: string): string {
 	return ipv6Prefix64(address.split('%')[0]) ?? address;
 }
 
-/** 10.2 step 3: the 403 answer for plain HTTP, or for a client address that is not an IP. */
-export function transportCheck(scheme: string, ip: string): ExchangeResponse | undefined {
-	if (scheme !== 'https') {
+/** 10.2 step 3: the 403 answer for plain HTTP from outside, or for a client address that is not an IP. */
+export function transportCheck(
+	scheme: string,
+	ip: string,
+	headers: object,
+): ExchangeResponse | undefined {
+	if (scheme !== 'https' && !isPrivateCaller(ip, headers)) {
 		return text(
 			403,
 			'failure\nHTTPS is required (behind a TLS proxy, send X-Forwarded-Proto and set N8N_PROXY_HOPS)',

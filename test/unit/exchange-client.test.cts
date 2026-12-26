@@ -50,7 +50,11 @@ async function startSite(t: TestContext) {
 			if (query.mode === 'file') uploadTypes.push(req.headers['content-type']);
 			const ip = clientAddress(req.socket.remoteAddress ?? '');
 			// As n8n with N8N_PROXY_HOPS=1: the scheme comes from X-Forwarded-Proto.
-			const refused = transportCheck(String(req.headers['x-forwarded-proto'] ?? 'http'), ip);
+			const refused = transportCheck(
+				String(req.headers['x-forwarded-proto'] ?? 'http'),
+				ip,
+				req.headers,
+			);
 			const result: ExchangeResult = refused
 				? { response: refused }
 				: handle(
@@ -232,12 +236,12 @@ test('without the cookie the next step finds no session', TIMEOUT, async (t) => 
 	});
 });
 
-test('plain http is refused even from loopback', TIMEOUT, async (t) => {
+test('plain http that came through a proxy is refused even from loopback', TIMEOUT, async (t) => {
 	const site = await startSite(t);
 	const run = await runCatalogExchange({
 		...site.connection,
 		files: catalogFiles,
-		forwardedProto: undefined,
+		forwardedProto: 'http',
 	});
 	assert.deepEqual(run, {
 		ok: false,
