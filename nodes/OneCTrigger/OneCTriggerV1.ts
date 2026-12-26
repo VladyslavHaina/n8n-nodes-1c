@@ -169,23 +169,31 @@ function documentKey(
 	return NAIVE_DATE_TIME.test(date) ? { ref, version, date } : undefined;
 }
 
-// n8n 2 starts the next poll while a slow one still runs, and both would hand over the same records. They share one
-// state object there. n8n 3 gives each poll its own and abandons one after 45 seconds: that one must block nothing.
-const running = new WeakSet<object>();
+/** n8n 3 gives a poll up after this time, and what it still finds goes nowhere. */
+const POLL_GIVEN_UP_MS = 45_000;
 
-/** Runs a poll, unless one still runs that shares its state. */
+/** The poll that runs now, for each trigger node. */
+const running = new Map<string, { state: object; since: number }>();
+
+/**
+ * Runs a poll, unless another one of this node runs: both would start from the same state and hand over the same
+ * records. n8n 2 starts the next poll while a slow one still runs, and they share one state object. n8n 3 gives each
+ * poll its own, and after a crash repeats the poll that broke off beside the regular one.
+ */
 export async function pollOnce(
 	fn: IPollFunctions,
 	poll: (fn: IPollFunctions) => Promise<INodeExecutionData[]>,
 ): Promise<INodeExecutionData[]> {
 	if (fn.getMode() === 'manual') return await poll(fn);
-	const state = fn.getWorkflowStaticData('node');
-	if (running.has(state)) return [];
-	running.add(state);
+	const node = `${fn.getWorkflow().id} ${fn.getNode().id}`;
+	const own = { state: fn.getWorkflowStaticData('node'), since: Date.now() };
+	const other = running.get(node);
+	if (other && (other.state === own.state || own.since - other.since < POLL_GIVEN_UP_MS)) return [];
+	running.set(node, own);
 	try {
 		return await poll(fn);
 	} finally {
-		running.delete(state);
+		if (running.get(node) === own) running.delete(node);
 	}
 }
 
