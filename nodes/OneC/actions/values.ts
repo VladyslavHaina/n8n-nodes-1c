@@ -1,7 +1,7 @@
 import type { FieldInfo, ObjectInfo } from '../../shared/describe';
 import { invalid, isRow, parseJson } from '../../shared/odata/errors';
 import type { Near } from '../../shared/odata/links';
-import { fromLink, linkedRecord, linkKey, ownerDepth } from '../../shared/odata/links';
+import { fromLink, isForm, linkedRecord, linkKey, ownerDepth } from '../../shared/odata/links';
 import {
 	booleanLiteral,
 	EMPTY_DATE,
@@ -11,6 +11,7 @@ import {
 	normalizeDateTime,
 	numberLiteral,
 	NUMERIC_TYPES,
+	periodTime,
 } from '../../shared/odata/literals';
 import { navigationTargetSet } from '../../shared/odata/metadata';
 import type { ActionContext } from '../../shared/types';
@@ -32,6 +33,19 @@ export function fieldFor(types: Map<string, string>, name: string): string | und
 /** Without the noise of a calculation, such as 10.1 + 20.2 = 30.299999999999997. A long whole number has none. */
 function exact(value: number): number {
 	return Number.isInteger(value) ? value : Number(value.toPrecision(15));
+}
+
+/** A date as 1C's local time. In version 3 the first moment of a day, such as {{ $today }}, is that day in 1C too. */
+function dateOf(ctx: ActionContext, value: unknown): unknown {
+	if (!isForm(ctx)) return localTime(value, ctx.timeZone);
+	const date = periodTime(value, ctx.timeZone);
+	const isDay = date !== value && /^\d{4}-\d{2}-\d{2}$/.test(String(date));
+	return isDay ? `${String(date)}T00:00:00` : date;
+}
+
+/** A value for the extension, which itself knows the type that it must have. */
+export function untyped(ctx: ActionContext, value: unknown): unknown {
+	return typeof value === 'number' ? exact(value) : dateOf(ctx, value);
 }
 
 function valueFor(type: string, value: unknown): unknown {
@@ -87,7 +101,7 @@ export async function valueOf(
 		const link = field.slice(0, -'_Key'.length);
 		return await linkKey(ctx, await ctx.model(), owner, link, value, label, near);
 	}
-	return coerce(label, type, type === 'Edm.DateTime' ? localTime(value, ctx.timeZone) : value);
+	return coerce(label, type, type === 'Edm.DateTime' ? dateOf(ctx, value) : value);
 }
 
 /** What 1C says about the fields that need more than a type, by name; the columns of a table as Table.Column. */

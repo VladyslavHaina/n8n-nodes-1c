@@ -7,7 +7,7 @@ import { invalid, isRow, OneCError, oneCError } from '../../shared/odata/errors'
 import { buildFilter, wholeDay } from '../../shared/odata/filter';
 import type { Found } from '../../shared/odata/links';
 import { recordKey } from '../../shared/odata/links';
-import { assertCleanText, isGuid, localTime, nowLocal } from '../../shared/odata/literals';
+import { assertCleanText, isGuid, nowLocal } from '../../shared/odata/literals';
 import { fieldTypes, setKind } from '../../shared/odata/metadata';
 import { linksOf, NAME_SUFFIX } from '../../shared/odata/names';
 import { fetchRows } from '../../shared/odata/paging';
@@ -30,7 +30,7 @@ import {
 	yes,
 } from '../actions/record';
 import { rowValues } from '../actions/register';
-import { fieldFor, fieldRules, valueOf } from '../actions/values';
+import { fieldFor, fieldRules, untyped, valueOf } from '../actions/values';
 import type { FormData, Operation } from './form';
 import { field, filterForm, formData, idFor, picked, runOld, simplify } from './form';
 
@@ -319,7 +319,7 @@ function dated(ctx: ActionContext, { set }: Chosen, data: Row): Row {
 /** What a save hands over to the runner. */
 function writing({ set, info }: Chosen, ctx: ActionContext, form: FormData, more: Row = {}): Row {
 	const added = Object.fromEntries(
-		Object.entries(form.added).map(([key, value]) => [key, localTime(value, ctx.timeZone)]),
+		Object.entries(form.added).map(([key, value]) => [key, untyped(ctx, value)]),
 	);
 	const extra = Object.keys(added).length > 0 ? { ...more, added } : more;
 	return {
@@ -698,7 +698,7 @@ function addedKeys(
 			// 1C puts the set of a field after its title, such as Credit days (Main).
 			const bare = (title: string) => title.toLowerCase().replace(/ \([^()]*\)$/, '');
 			const same = exact.length > 0 ? exact : known.filter(({ title }) => bare(title) === wanted);
-			if (same.length === 1) return [same[0].key, localTime(value, ctx.timeZone)];
+			if (same.length === 1) return [same[0].key, untyped(ctx, value)];
 			const list = (same.length > 1 ? same : known).map(({ key, title }) => `${title} (${key})`);
 			throw invalid(
 				same.length > 1
