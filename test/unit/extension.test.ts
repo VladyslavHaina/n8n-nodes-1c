@@ -676,6 +676,7 @@ test('a file whose name cannot be read is still delivered', T, async (t) => {
 	const names: Array<[string, string]> = [
 		["attachment; filename*=UTF-8''%D0%A1%", 'file'],
 		["attachment; filename*=utf-8''Cont%20de%20plat%C4%83.pdf; size=3", 'Cont de plată.pdf'],
+		["attachment; filename*=UTF-8''..%2F..%2F.n8n%2Fconfig%00.pdf", '-..-.n8n-config-.pdf'],
 	];
 	for (const [disposition, name] of names) {
 		const headers = { 'Content-Disposition': disposition };

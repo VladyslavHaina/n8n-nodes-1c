@@ -279,6 +279,17 @@ test('the 10th failure locks the address and user name until the lock time ends;
 	assert.equal(state.failures.size, 0);
 });
 
+test('many wrong logins from one address give one warning, without the name or the password', () => {
+	const state = new ExchangeState();
+	const warnings: string[] = [];
+	for (let i = 0; i < LOGIN_FAILURES_MAX * 2; i++) {
+		const result = call(state, { type: 'catalog', mode: 'checkauth' }, { authorization: BAD });
+		warnings.push(...(result.warnings ?? []));
+	}
+	assert.equal(warnings.length, 1);
+	assert.match(warnings[0], /^10 wrong exchange logins from \S+: locked for a while\.$/);
+});
+
 test('failures from one IPv6 /64 share one key and lock the whole /64', () => {
 	const state = new ExchangeState();
 	const checkauth = { type: 'catalog', mode: 'checkauth' };

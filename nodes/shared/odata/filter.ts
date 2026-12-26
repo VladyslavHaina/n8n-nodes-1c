@@ -128,5 +128,12 @@ export function checkRawFilter(value: unknown, toolMode: boolean): string | unde
 		throw oneCError('TOOL_REFUSED', { message: 'A raw filter is not available to an AI agent.' });
 	}
 	assertCleanText(text, MAX_RAW_FILTER_LENGTH);
+	// An unbalanced text would close our parentheses and switch off the other conditions.
+	let depth = 0;
+	for (const c of text.replace(/'(?:[^']|'')*'/g, '')) {
+		if (c === '(') depth++;
+		else if (c === "'" || (c === ')' && --depth < 0)) depth = NaN;
+	}
+	if (depth !== 0) throw invalid('The raw filter has unbalanced parentheses or quotes.');
 	return text;
 }

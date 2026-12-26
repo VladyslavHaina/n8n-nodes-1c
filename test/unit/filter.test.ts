@@ -315,6 +315,16 @@ test('checkRawFilter passes clean text in normal mode and refuses it in tool mod
 	assert.throws(() => checkRawFilter('x'.repeat(MAX_RAW_FILTER_LENGTH + 1), false), invalidInput);
 	assert.throws(() => checkRawFilter('Code eq 1\nor Code eq 2', false), invalidInput);
 	assert.throws(() => checkRawFilter({ toString: () => 'x' }, false), invalidInput);
+	for (const broken of ['true) or (true', "Code eq 'a", '(Code eq 1', "Code eq 'a'')"]) {
+		assert.throws(() => checkRawFilter(broken, false), invalidInput, broken);
+	}
+	for (const fine of [
+		"Description eq 'a)b'",
+		"Description eq 'O''Neil ('",
+		"cast(X,'Catalog_Y') ne null",
+	]) {
+		assert.equal(checkRawFilter(fine, false), fine);
+	}
 	assert.throws(() => checkRawFilter('Code eq 1', true), hasCode('TOOL_REFUSED'));
 	assert.equal(checkRawFilter('', true), undefined);
 	assert.equal(

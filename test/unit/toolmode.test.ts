@@ -299,6 +299,17 @@ test('a name that looks like personal data or cost is refused in every structura
 		'PrețAchiziție',
 		'PrețFurnizor',
 		'SupplierPrice',
+		'Оклад',
+		'СуммаЗарплаты',
+		'Salariu',
+		'WageRate',
+		'Сотрудник_Key',
+		'Employee',
+		'Angajat',
+		'Пароль',
+		'PasswordHash',
+		'ApiToken',
+		'СекретныйКлюч',
 	]) {
 		assert.throws(
 			() => check({ ...GET_MANY, fields: ['Description', name] }),

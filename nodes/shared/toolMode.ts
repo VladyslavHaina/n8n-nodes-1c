@@ -110,6 +110,7 @@ const PRIVATE = [
 	'Фамили Отчеств Surname LastName Patronymic MiddleName',
 	'Себестоимост Наценк Закуп Achizit Purchase Марж Margin Markup Adaos Cost',
 	'Поставщик Furnizor Supplier Vendor Приобретени ЦеныНоменклатурыКонтрагентов',
+	'Зарплат Оклад Salar Salary Wage Сотрудник Employee Angaja Пароль Password Parol Токен Token Секрет Secret',
 ]
 	.join(' ')
 	.split(' ')

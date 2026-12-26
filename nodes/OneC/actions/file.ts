@@ -35,6 +35,8 @@ export async function toFile(
 	} catch {
 		// A name that is not encoded as it should be is no reason to lose the file.
 	}
+	// A later step may write this name to a disk.
+	name = name.replace(/[\\/\p{Cc}]/gu, '-').replace(/^\.+/, '') || 'file';
 	const type = (headers['content-type'] ?? 'application/octet-stream').split(';')[0].trim();
 	const file = await ctx.fn.helpers.prepareBinaryData(body, name, type);
 	return { json: { name, size: body.length }, binary: { [fileField(ctx)]: file } };
