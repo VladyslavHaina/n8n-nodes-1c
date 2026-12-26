@@ -878,9 +878,9 @@ The rest of this section is about **Document Dates**.
   the fake n8n context of the unit tests, not n8n itself. `trade` is a twin of the simulator's base with Russian names:
   catalogs with folders, documents that post, stock, prices, an accounting register, HTTP services, five users, one of
   them with record-level limits, and the extension with Safe mode on and off. `sales` is 1C's own English example "Sales
-  Invoice Document" with a few additions. For 0.4.0 they ran on the full platform 8.3.27.2342, where the few that expect
-  a limit of the free Training version do not apply. On the Training version 8.3.27.1688, for which the scripts of this
-  repository are made, they last ran for 0.3.0.
+  Invoice Document" with a few additions. For 0.4.0 all of them passed on the free Training version 8.3.27.1688, for
+  which the scripts of this repository are made, and on the full platform 8.3.27.2342 all but the few that expect a
+  limit of the Training version.
 - **By hand on that full platform, for 0.4.0:** a base of 50,000 items and 106,000 documents, also while people
   change it; locks, races and lost answers; backup and restore; messages of the 1C server in Russian, English and
   Romanian; the extension in compatibility mode 8.3.11 and with automatic locks.
