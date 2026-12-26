@@ -10,6 +10,7 @@ import { OneCError } from '../../nodes/shared/odata/errors';
 import {
 	assertNoAiStructure,
 	assertToolAllowed,
+	assertToolForm,
 	capProductOutput,
 	capToolOutput,
 	isToolMode,
@@ -585,4 +586,42 @@ test('the English names for people, surnames, tax numbers and vendors are refuse
 	const ordinary = ['Products', 'Manufacturer_Key', 'Warehouse_Key', 'Quantity', 'Kind'];
 	const alike = ['IndividualDiscount', 'PersonalPrice', 'Continent', 'Vending'];
 	assert.doesNotThrow(() => check({ ...GET_MANY, fields: [...ordinary, ...alike] }));
+});
+
+test('in version 3 only the value of a picker, a mapper or a row counts, not the titles beside it', () => {
+	const picked = (value: string, title = 'Телефон') => ({
+		__rl: true,
+		mode: 'list',
+		value,
+		cachedResultName: title,
+	});
+	const form = (parameters: IDataObject, key = 'record.getMany') => {
+		const node = createExecuteContext({ nodeType: 'oneCTool', parameters }).getNode();
+		assertToolForm(node, key);
+	};
+	const row = (field: string, value = '1') => ({
+		conditions: [{ field: picked(field), operator: 'eq', value }],
+	});
+	const object = picked('Catalog_Номенклатура');
+	const ai = "={{ $fromAI('value') }}";
+	assert.doesNotThrow(() =>
+		form({ object, filters: row('Артикул', ai), limit: ai, toolDescription: 'Finds a Contact' }),
+	);
+	assert.doesNotThrow(() => form({ object, record: { ...picked(ai), mode: 'key' } }, 'record.get'));
+	for (const [parameters, message] of [
+		[{ object: picked(ai) }, /"object" must be set in the node, not by the AI/],
+		[{ object: picked('=Catalog_Склады') }, /"object" must be typed in the node/],
+		[{ object: picked('Catalog_ФизическиеЛица') }, /may not name "Catalog_ФизическиеЛица"/],
+		[{ object, filters: row('Контрагент.ИНН') }, /"filters" may not name "Контрагент\.ИНН"/],
+		[{ object, filters: row(ai) }, /"filters" must be set in the node, not by the AI/],
+		[{ object, options: { fields: ['Телефон'] } }, /"fields" may not name "Телефон"/],
+		[{ object, options: ai }, /This operation is not available to an AI agent\.$/],
+		[{ object, searchText: '={{ $json.text }}' }, /not \$json\.$/],
+	] as Array<[IDataObject, RegExp]>) {
+		assert.throws(() => form(parameters), message);
+	}
+	const prices = JSON.stringify({ set: 'InformationRegister_Цены', price: 'Себестоимость' });
+	const settings = { mappingMode: 'defineBelow', value: { prices }, schema: [{ id: 'Телефон' }] };
+	assert.throws(() => form({ settings }, 'product.getMany'), /may not name "Себестоимость"/);
+	assert.throws(() => form({}, 'record.create'), refused());
 });

@@ -4,13 +4,14 @@ import { test } from 'node:test';
 import type { IDataObject } from 'n8n-workflow';
 import { NodeApiError, NodeOperationError } from 'n8n-workflow';
 import * as record from '../../nodes/OneC/actions/record';
-import { OneC } from '../../nodes/OneC/OneC.node';
+import { OPERATIONS } from '../../nodes/OneC/v3/operations';
 import { TOOL_MAX_OUTPUT_CHARS } from '../../nodes/shared/constants';
 import { odataRequest } from '../../nodes/shared/odata/client';
 import { MESSAGES, oneCError } from '../../nodes/shared/odata/errors';
 import type { ActionContext } from '../../nodes/shared/types';
 import type { ExecuteContextOptions, FakeExecuteContext } from '../helpers/fake-context.cjs';
 import { createExecuteContext } from '../helpers/fake-context.cjs';
+import { oneCV2, oneCV3 } from '../helpers/one-c.cjs';
 import { edmx } from '../mock/odata-edmx.cjs';
 import { MODEL } from '../mock/odata-model.cjs';
 import type { MockOData } from '../mock/odata-server.cjs';
@@ -49,7 +50,7 @@ function context(
 }
 
 async function run(fn: FakeExecuteContext) {
-	const [output] = await new OneC().execute.call(fn);
+	const [output] = await oneCV2.execute.call(fn);
 	return output;
 }
 
@@ -408,4 +409,31 @@ test('an action that has sent a write does not run again for a fresh name', T, a
 	});
 	await assert.rejects(run(context(mock, { access: 'readWrite', parameters: CREATE })));
 	assert.equal(ran.mock.callCount(), 1);
+});
+
+test('version 3 runs in the same loop, and items of one credential share the root of its caches', async (t) => {
+	const roots: object[] = [];
+	t.mock.method(OPERATIONS, 'record.get', async ({ root }: ActionContext) => {
+		roots.push(root);
+		return [{ json: { ran: true } }];
+	});
+	const fn = createExecuteContext({
+		items: [{ json: {} }, { json: {} }, { json: {} }, { json: {} }],
+		parameters: { resource: 'record', operation: 'get' },
+		itemParameters: [{}, {}, {}, { operation: 'delete' }],
+		credentials: { oneCODataApi: { baseUrl: 'https://1c.example.md/a', username: 'n8n' } },
+		itemCredentials: [{}, { username: 'other' }, {}, {}],
+		continueOnFail: true,
+	});
+	const [output] = await oneCV3.execute.call(fn);
+	assert.deepEqual(
+		output.map(({ json, pairedItem }) => [json, pairedItem]),
+		[
+			[{ ran: true }, { item: 0 }],
+			[{ ran: true }, { item: 1 }],
+			[{ ran: true }, { item: 2 }],
+			[{ error: 'Unknown operation.' }, { item: 3 }],
+		],
+	);
+	assert.ok(roots[0] === roots[2] && roots[0] !== roots[1]);
 });

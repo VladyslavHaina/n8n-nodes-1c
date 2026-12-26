@@ -83,12 +83,37 @@ export const TOOL_OPERATIONS = new Set([
 	'report.run',
 ]);
 
+// The operations of version 3 that an AI agent may use.
+const FORM_OPERATIONS = new Set([
+	'product.getMany',
+	'record.get',
+	'record.getMany',
+	'register.getRows',
+	'report.run',
+	'system.runQuery',
+]);
+
+// All an AI agent may fill in version 3, besides the values of rows. Every other field is typed in the node, so a field
+// that is added later is closed.
+const AI_VALUES = new Set([
+	'record',
+	'searchText',
+	'limit',
+	'period',
+	'start',
+	'end',
+	// n8n's own fields of a tool.
+	'descriptionType',
+	'toolDescription',
+]);
+
 const ROW_PARAMETERS = new Set([
 	'filters',
 	'conditions',
 	'queryParameters',
 	'reportFilters',
 	'reportParameters',
+	'parameters',
 ]);
 
 const FROM_AI = /\$fromai/i;
@@ -130,35 +155,56 @@ export function assertToolAllowed(resource: string, operation: string): void {
 export function assertNoAiStructure(node: INode, resource: string, operation: string): void {
 	const structural = STRUCTURAL[`${resource}.${operation}`];
 	if (structural === undefined) throw oneCError('TOOL_REFUSED');
-	const { options } = node.parameters;
-	// n8n itself empties an Options list that is one expression; this does not rely on it.
-	if (typeof options === 'string') throw oneCError('TOOL_REFUSED');
-	const inOptions: Record<string, unknown> = isRow(options) ? { ...options } : {};
+	const { parameters } = node;
+	const inOptions = optionsOf(node);
 	// Everything in the Options list of version 2 is structure, whether it is named above or not.
 	for (const name of new Set([...structural, ...Object.keys(inOptions)])) {
-		const texts = strings(structuralPart(name, inOptions[name] ?? node.parameters[name]));
-		if (texts.some((text) => FROM_AI.test(text))) {
-			throw oneCError('TOOL_REFUSED', {
-				message: `The parameter "${name}" must be set in the node, not by the AI. Use $fromAI() only for values such as the search text, a key, the limit or a filter value.`,
-			});
-		}
-		// $parameter, $evaluateExpression or another node's data can carry model or chat text past any pattern.
-		if (texts.some((text) => text.startsWith('='))) {
-			throw oneCError('TOOL_REFUSED', {
-				message: `In AI tool mode the parameter "${name}" must be typed in the node, not built by an expression. Use expressions only for values such as the search text, a key, the limit or a filter value.`,
-			});
-		}
-		// A raw filter is refused as a tool anyway, and this message would show the agent its values.
-		const found =
-			name === 'rawFilter'
-				? undefined
-				: texts.flatMap((text) => namesIn(name, text)).find(isPrivate);
-		if (found !== undefined) {
-			throw oneCError('TOOL_REFUSED', {
-				message: `In AI tool mode the parameter "${name}" may not name "${found}": it looks like personal data or cost. Remove it. For such data, call a sub-workflow with a 1C node (Call n8n Workflow Tool): there the node runs in normal mode, and you decide what the agent gets.`,
-			});
-		}
+		assertTyped(name, inOptions[name] ?? parameters[name]);
 	}
+	assertNoInputItem(node);
+}
+
+/** The same for version 3, by the list of what is open instead of what is closed. */
+export function assertToolForm(node: INode, key: string): void {
+	if (!FORM_OPERATIONS.has(key)) throw oneCError('TOOL_REFUSED');
+	const form: Record<string, unknown> = { ...node.parameters, options: undefined };
+	for (const [name, value] of [...Object.entries(form), ...Object.entries(optionsOf(node))]) {
+		if (!AI_VALUES.has(name)) assertTyped(name, value);
+	}
+	assertNoInputItem(node);
+}
+
+function optionsOf({ parameters: { options } }: INode): Record<string, unknown> {
+	// n8n itself empties an Options list that is one expression; this does not rely on it.
+	if (typeof options === 'string') throw oneCError('TOOL_REFUSED');
+	return isRow(options) ? options : {};
+}
+
+/** Refuses a parameter that the AI or an expression fills, or that names personal data or cost. */
+function assertTyped(name: string, value: unknown): void {
+	const texts = strings(structuralPart(name, value));
+	if (texts.some((text) => FROM_AI.test(text))) {
+		throw oneCError('TOOL_REFUSED', {
+			message: `The parameter "${name}" must be set in the node, not by the AI. Use $fromAI() only for values such as the search text, a key, the limit or a filter value.`,
+		});
+	}
+	// $parameter, $evaluateExpression or another node's data can carry model or chat text past any pattern.
+	if (texts.some((text) => text.startsWith('='))) {
+		throw oneCError('TOOL_REFUSED', {
+			message: `In AI tool mode the parameter "${name}" must be typed in the node, not built by an expression. Use expressions only for values such as the search text, a key, the limit or a filter value.`,
+		});
+	}
+	// A raw filter is refused as a tool anyway, and this message would show the agent its values.
+	const found =
+		name === 'rawFilter' ? undefined : texts.flatMap((text) => namesIn(name, text)).find(isPrivate);
+	if (found !== undefined) {
+		throw oneCError('TOOL_REFUSED', {
+			message: `In AI tool mode the parameter "${name}" may not name "${found}": it looks like personal data or cost. Remove it. For such data, call a sub-workflow with a 1C node (Call n8n Workflow Tool): there the node runs in normal mode, and you decide what the agent gets.`,
+		});
+	}
+}
+
+function assertNoInputItem(node: INode): void {
 	if (strings(node.parameters).some((text) => text.startsWith('=') && INPUT_ITEM.test(text))) {
 		throw oneCError('TOOL_REFUSED', { message: INPUT_ITEM_MESSAGE });
 	}
@@ -216,9 +262,10 @@ export function isPrivate(name: string): boolean {
 	return PRIVATE.some((stem) => words(name).includes(stem));
 }
 
-// A query holds many names, and a refusal must show the one it is about, not the whole text.
+// A query or a product setting (JSON) holds many names, and a refusal must show the one it is about.
 function namesIn(parameter: string, text: string): string[] {
-	return parameter === 'queryText' ? text.split(/[^\p{L}\p{N}_]+/u) : [text];
+	const many = parameter === 'queryText' || text.startsWith('{');
+	return many ? text.split(/[^\p{L}\p{N}_]+/u) : [text];
 }
 
 // In filter and condition rows everything except `value` is structural.
@@ -238,6 +285,9 @@ function structuralPart(name: string, raw: unknown): unknown {
 function strings(value: unknown): string[] {
 	if (typeof value === 'string') return [value];
 	if (value === null || typeof value !== 'object') return [];
+	// Of a picker or a form of fields only the value counts; the rest are titles that n8n keeps for the screen.
+	if ('__rl' in value || 'mappingMode' in value)
+		return strings((value as { value?: unknown }).value);
 	return Object.values(value).flatMap(strings);
 }
 

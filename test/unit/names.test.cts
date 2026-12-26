@@ -3,7 +3,6 @@ import type { TestContext } from 'node:test';
 import { test } from 'node:test';
 import type { IDataObject } from 'n8n-workflow';
 import { runRecord } from '../../nodes/OneC/actions/record';
-import { OneC } from '../../nodes/OneC/OneC.node';
 import { OneCError } from '../../nodes/shared/odata/errors';
 import {
 	ALL_NAMES,
@@ -15,6 +14,7 @@ import {
 } from '../../nodes/shared/odata/names';
 import { createActionContext } from '../helpers/action-context.cjs';
 import type { ExecuteContextOptions, FakeExecuteContext } from '../helpers/fake-context.cjs';
+import { oneCV2 } from '../helpers/one-c.cjs';
 import type { MockOData, MockODataOptions, RequestLog } from '../mock/odata-server.cjs';
 import { IDS, startMockOData, TRADE_BASE } from '../mock/odata-server.cjs';
 
@@ -57,7 +57,7 @@ async function run(
 }
 
 async function runNode(fn: FakeExecuteContext) {
-	const [output] = await new OneC().execute.call(fn);
+	const [output] = await oneCV2.execute.call(fn);
 	return output;
 }
 

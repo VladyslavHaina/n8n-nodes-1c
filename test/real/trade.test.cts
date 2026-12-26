@@ -5,7 +5,6 @@ import type { TestContext } from 'node:test';
 import { after, before, test } from 'node:test';
 import type { IDataObject, IHttpRequestOptions } from 'n8n-workflow';
 import { loadOptions } from '../../nodes/OneC/loadOptions';
-import { OneC } from '../../nodes/OneC/OneC.node';
 import { OneCTrigger } from '../../nodes/OneCTrigger/OneCTrigger.node';
 import { MESSAGES } from '../../nodes/shared/odata/errors';
 import { nowLocal } from '../../nodes/shared/odata/literals';
@@ -17,6 +16,7 @@ import {
 	createLoadOptionsContext,
 	createPollContext,
 } from '../helpers/fake-context.cjs';
+import { oneCV2 } from '../helpers/one-c.cjs';
 import type { MockOData } from '../mock/odata-server.cjs';
 import { IDS, startMockOData, TRADE_BASE } from '../mock/odata-server.cjs';
 
@@ -78,7 +78,7 @@ const sim = (mock: MockOData, call: Call) =>
 	context(`${mock.url}${TRADE_BASE}`, { password: 'secret', ...call });
 
 async function items(fn: FakeExecuteContext): Promise<IDataObject[]> {
-	const [output] = await new OneC().execute.call(fn);
+	const [output] = await oneCV2.execute.call(fn);
 	return output.map((item) => item.json);
 }
 
@@ -762,7 +762,7 @@ test('HTTP Service > Call reads JSON that the handler sent with no content type'
 
 test('HTTP Service > Call returns the PDF as a file and refuses the 33 MB answer', T, async () => {
 	const fn = real({ access: 'readWrite', parameters: service('GET', 'test/invoice.pdf') });
-	const [[item]] = await new OneC().execute.call(fn);
+	const [[item]] = await oneCV2.execute.call(fn);
 	const file = item.binary?.data;
 	assert.deepEqual([file?.mimeType, file?.fileName], ['application/pdf', 'invoice.pdf']);
 	const bytes = Buffer.from(file?.data ?? '', 'base64');

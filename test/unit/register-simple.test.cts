@@ -5,11 +5,11 @@ import type { IDataObject, IExecuteFunctions, IHttpRequestOptions } from 'n8n-wo
 import { NodeApiError, NodeOperationError } from 'n8n-workflow';
 import { runRegister } from '../../nodes/OneC/actions/register';
 import { registerProperties } from '../../nodes/OneC/descriptions/register';
-import { OneC } from '../../nodes/OneC/OneC.node';
 import { MESSAGES, OneCError } from '../../nodes/shared/odata/errors';
 import { createActionContext } from '../helpers/action-context.cjs';
 import type { ExecuteContextOptions, FakeExecuteContext } from '../helpers/fake-context.cjs';
 import { createExecuteContext } from '../helpers/fake-context.cjs';
+import { oneCV2 } from '../helpers/one-c.cjs';
 import { edmx } from '../mock/odata-edmx.cjs';
 import type { MockFunction, MockType } from '../mock/odata-model.cjs';
 import { EMPTY_GUID, MODEL } from '../mock/odata-model.cjs';
@@ -72,7 +72,7 @@ async function setup(
 async function execute(mock: MockOData, opts: ExecuteContextOptions, credential: IDataObject = {}) {
 	const fn = createExecuteContext({ credentials: credentials(mock, credential), ...opts });
 	useVersion(fn, 2);
-	const [output] = await new OneC().execute.call(fn);
+	const [output] = await oneCV2.execute.call(fn);
 	return output;
 }
 

@@ -5,7 +5,6 @@ import type { IDataObject, IHttpRequestOptions } from 'n8n-workflow';
 import { NodeApiError, NodeOperationError, sleep } from 'n8n-workflow';
 import { OneCODataApi } from '../../credentials/OneCODataApi.credentials';
 import { loadOptions } from '../../nodes/OneC/loadOptions';
-import { OneC } from '../../nodes/OneC/OneC.node';
 import { OneCTrigger } from '../../nodes/OneCTrigger/OneCTrigger.node';
 import { MESSAGES } from '../../nodes/shared/odata/errors';
 import { nowLocal } from '../../nodes/shared/odata/literals';
@@ -16,6 +15,7 @@ import {
 	createLoadOptionsContext,
 	createPollContext,
 } from '../helpers/fake-context.cjs';
+import { oneCV2 } from '../helpers/one-c.cjs';
 
 // The real base "sales" of test/real-1c/sales: 1C's own English example. It allows one request at a time, and this
 // file rebuilds it first and last, so nothing else may use the base while the file runs.
@@ -121,7 +121,7 @@ function context(parameters: IDataObject, { user, credential, ...opts }: Options
 
 async function attempt(parameters: IDataObject, opts?: Options): Promise<Attempt> {
 	const fn = context(parameters, opts);
-	const outcome = await new OneC().execute.call(fn).then(
+	const outcome = await oneCV2.execute.call(fn).then(
 		([items]) => ({ items: items.map((item) => item.json) }),
 		(error: unknown) => ({ error }),
 	);
@@ -466,7 +466,7 @@ test('G3: a create that loses a race for its key returns the record', T, async (
 		}
 		return await send.call(this, name, options);
 	} as typeof send;
-	const [[record]] = await new OneC().execute.call(fn);
+	const [[record]] = await oneCV2.execute.call(fn);
 	assert.equal(record.json.Ref_Key, key);
 	assert.equal(record.json._replayed, true);
 });

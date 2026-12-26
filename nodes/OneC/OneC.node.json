@@ -1,7 +1,19 @@
 {
 	"node": "@polidataverse/n8n-nodes-1c.oneC",
-	"nodeVersion": "2.0",
+	"nodeVersion": "3.0",
 	"codexVersion": "1.0",
 	"categories": ["Finance & Accounting", "Sales"],
+	"alias": [
+		"1С",
+		"1С Предприятие",
+		"Accounting",
+		"Contabilitate",
+		"Бухгалтерия",
+		"ERP",
+		"Invoice",
+		"Order",
+		"Stock",
+		"Price"
+	],
 	"resources": { "primaryDocumentation": [] }
 }

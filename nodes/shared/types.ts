@@ -132,6 +132,9 @@ export interface FilterRow {
 	value: unknown;
 	/** The value is typed in the node, not set by an expression. */
 	fixed?: boolean;
+	/** Set by fieldPath only, never read from the form: the field as OData names it, and its type. */
+	path?: string;
+	type?: string;
 }
 
 export interface FilterTarget {
@@ -282,6 +285,8 @@ export type CmlItem =
 
 export interface ActionContext {
 	fn: IExecuteFunctions;
+	/** One per credential and execution: the key of every cache. Version 3 gives the runners another `fn` each time. */
+	root: object;
 	itemIndex: number;
 	creds: OneCCredentials;
 	toolMode: boolean;

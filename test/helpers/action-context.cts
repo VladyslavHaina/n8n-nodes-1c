@@ -21,6 +21,7 @@ export function createActionContext(opts: ActionContextOptions = {}): {
 	const client: ClientContext = { fn, creds, toolMode };
 	const ctx: ActionContext = {
 		fn,
+		root: fn,
 		itemIndex: opts.itemIndex ?? 0,
 		creds,
 		toolMode,

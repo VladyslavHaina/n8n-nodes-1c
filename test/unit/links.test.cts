@@ -3,7 +3,6 @@ import type { TestContext } from 'node:test';
 import { test } from 'node:test';
 import type { IDataObject } from 'n8n-workflow';
 import { runRecord } from '../../nodes/OneC/actions/record';
-import { OneC } from '../../nodes/OneC/OneC.node';
 import { OneCError } from '../../nodes/shared/odata/errors';
 import { findLinks, linkKey } from '../../nodes/shared/odata/links';
 import type { ODataModel } from '../../nodes/shared/types';
@@ -11,6 +10,7 @@ import { uuidFromKey } from '../../nodes/shared/uuid';
 import { createActionContext } from '../helpers/action-context.cjs';
 import type { ExecuteContextOptions } from '../helpers/fake-context.cjs';
 import { AxiosError } from '../helpers/fake-context.cjs';
+import { oneCV2 } from '../helpers/one-c.cjs';
 import type { MockOData, MockODataOptions, RequestLog } from '../mock/odata-server.cjs';
 import { IDS, startMockOData, TRADE_BASE } from '../mock/odata-server.cjs';
 
@@ -642,7 +642,7 @@ test('one item with a bad link does not stop the others, and says why', T, async
 		parameters: { resource: 'record', operation: 'create' },
 		itemParameters: names.map((name) => creating({ Контрагент: name })),
 	});
-	const [[unknown, two, order, ...rest]] = await new OneC().execute.call(fn);
+	const [[unknown, two, order, ...rest]] = await oneCV2.execute.call(fn);
 	assert.deepEqual(rest, []);
 	assert.deepEqual(unknown.json, {
 		error:

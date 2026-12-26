@@ -35,6 +35,7 @@ interface ExtensionCall {
 }
 
 export interface ExtensionAnswer {
+	status: number;
 	body: Buffer;
 	headers: Record<string, string>;
 }
@@ -134,6 +135,29 @@ export function extensionLost(ctx: ClientContext, error: unknown): boolean {
 	if (lost) batchVersions.delete(ctx.creds.cacheKey);
 	return lost;
 }
+
+/**
+ * Refuses when 1C has no extension, an older one than `version`, or one in Safe mode where `safeModeOff`. The answer of
+ * info is kept 10 minutes.
+ */
+export const requireExtension: (
+	ctx: ClientContext,
+	version: string,
+	safeModeOff?: boolean,
+) => Promise<void> = async () => {
+	throw new Error('Not built yet');
+};
+
+/**
+ * Runs a report as a job of 1C and asks for its result, up to one hour; a cancelled run cancels the job. In tool mode one
+ * direct call.
+ */
+export const reportCall: (
+	ctx: ClientContext,
+	body: Record<string, unknown>,
+) => Promise<ExtensionAnswer> = async () => {
+	throw new Error('Not built yet');
+};
 
 function explain(error: OneCError, toolMode: boolean): OneCError {
 	const parsed = parseJson(error.body ?? '');

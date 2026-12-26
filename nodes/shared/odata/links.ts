@@ -269,3 +269,36 @@ function byFields(
 		throw invalid(`${label}: the object that describes the record is empty.`);
 	return [filter];
 }
+
+export interface Found {
+	set: string;
+	key: string;
+}
+
+/** The record of a link copied in 1C (e1cib/data/…?ref=…), with Russian or English kinds of objects. */
+export const fromLink: (text: string) => Found | undefined = () => {
+	throw new Error('Not built yet');
+};
+
+/** A key, 1C link, number, code, name, {field: value} or {sourceId}. Exactly one record, not marked for deletion. */
+export const recordKey: (
+	ctx: ActionContext,
+	set: string,
+	value: unknown,
+	label: string,
+) => Promise<string> = async () => {
+	throw new Error('Not built yet');
+};
+
+/**
+ * A link that may take several kinds; undefined for an empty value. Without `kinds` 1C does not say which, and the value
+ * needs `object`.
+ */
+export const linkedRecord: (
+	ctx: ActionContext,
+	kinds: string[] | undefined,
+	value: unknown,
+	label: string,
+) => Promise<Found | undefined> = async () => {
+	throw new Error('Not built yet');
+};

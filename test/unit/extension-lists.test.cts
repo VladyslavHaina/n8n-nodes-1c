@@ -9,9 +9,9 @@ import type {
 } from 'n8n-workflow';
 import { NodeApiError, NodeHelpers, NodeOperationError } from 'n8n-workflow';
 import { loadOptions } from '../../nodes/OneC/loadOptions';
-import { OneC } from '../../nodes/OneC/OneC.node';
 import { MESSAGES } from '../../nodes/shared/odata/errors';
 import { createLoadOptionsContext } from '../helpers/fake-context.cjs';
+import { oneCV2 } from '../helpers/one-c.cjs';
 import type { ExtensionSettings, MockExtension } from '../mock/extension-server.cjs';
 import { SERVICE, startMockExtension } from '../mock/extension-server.cjs';
 import { TRADE_BASE } from '../mock/odata-server.cjs';
@@ -163,7 +163,7 @@ test('a list that fails says why, and shows neither the password nor the request
 type Version = 1 | 2;
 type Values = Record<string, unknown>;
 
-const { description } = new OneC();
+const { description } = oneCV2;
 const { properties } = description;
 
 /** `[resource, operation]` for every operation of the node. */
@@ -210,7 +210,6 @@ function atRunTime(version: Version, values: Values): INodeParameters {
 }
 
 test('version 2 has every field of version 1, on the form or under Options', () => {
-	assert.equal(description.defaultVersion, 2);
 	assert.ok(OPERATIONS.length > 25, String(OPERATIONS.length));
 	for (const [resource, operation] of OPERATIONS) {
 		const second = names([...form(2, resource, operation), ...optionsOf(resource, operation)]);

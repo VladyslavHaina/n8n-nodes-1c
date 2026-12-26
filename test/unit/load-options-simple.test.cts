@@ -4,11 +4,11 @@ import { test } from 'node:test';
 import type { IDataObject, INodeProperties, INodePropertyOptions } from 'n8n-workflow';
 import { NodeApiError, NodeOperationError } from 'n8n-workflow';
 import { loadOptions } from '../../nodes/OneC/loadOptions';
-import { OneC } from '../../nodes/OneC/OneC.node';
 import { OneCTrigger } from '../../nodes/OneCTrigger/OneCTrigger.node';
 import { METADATA_TTL_MS } from '../../nodes/shared/constants';
 import { MESSAGES } from '../../nodes/shared/odata/errors';
 import { createLoadOptionsContext } from '../helpers/fake-context.cjs';
+import { oneCV2 } from '../helpers/one-c.cjs';
 import { edmx } from '../mock/odata-edmx.cjs';
 import type { MockType } from '../mock/odata-model.cjs';
 import { MODEL } from '../mock/odata-model.cjs';
@@ -53,7 +53,7 @@ async function list(
 }
 
 async function form(mock: MockOData, entitySet: string, operation = 'create') {
-	const { getRecordColumns } = new OneC().methods.resourceMapping;
+	const { getRecordColumns } = oneCV2.methods.resourceMapping;
 	return await getRecordColumns.call(
 		context(mock, { resource: 'record', operation, entitySet, dataMode: 'form' }),
 	);
@@ -199,7 +199,7 @@ test(
 
 test('the fields searched by default are in the list for them', T, async (t) => {
 	const usual = names(await list(await start(t), 'getStringFields', { resource: 'product' }));
-	const defaults = new OneC().description.properties
+	const defaults = oneCV2.description.properties
 		.flatMap((property) => [property, ...((property.options ?? []) as INodeProperties[])])
 		.filter((property) => property.name === 'searchFields' && Array.isArray(property.default))
 		.map((property) => property.default as string[]);
@@ -230,7 +230,7 @@ test('an expression in the options lists nothing and asks 1C for nothing', T, as
 });
 
 test('a list in the options loads again when the option it depends on changes', T, () => {
-	const shown = new OneC().description.properties.filter((property) => {
+	const shown = oneCV2.description.properties.filter((property) => {
 		const version = property.displayOptions?.show?.['@version'];
 		return version === undefined || version.includes(2);
 	});

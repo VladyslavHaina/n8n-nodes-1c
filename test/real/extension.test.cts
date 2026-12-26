@@ -6,7 +6,6 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import type { IDataObject, INodeExecutionData } from 'n8n-workflow';
 import { loadOptions } from '../../nodes/OneC/loadOptions';
-import { OneC } from '../../nodes/OneC/OneC.node';
 import { OneCTrigger } from '../../nodes/OneCTrigger/OneCTrigger.node';
 import { MESSAGES } from '../../nodes/shared/odata/errors';
 import { uuidFromKey } from '../../nodes/shared/uuid';
@@ -16,6 +15,7 @@ import {
 	createLoadOptionsContext,
 	createPollContext,
 } from '../helpers/fake-context.cjs';
+import { oneCV2 } from '../helpers/one-c.cjs';
 import { IDS, TRADE_BASE } from '../mock/odata-server.cjs';
 
 // Version 2 of the node, our 1C extension and the trigger against the real 1C: Training version 8.3.27 in the
@@ -99,7 +99,7 @@ function context({ user, access, ...options }: Call): FakeExecuteContext {
 }
 
 async function output(fn: FakeExecuteContext): Promise<INodeExecutionData[]> {
-	return (await new OneC().execute.call(fn))[0];
+	return (await oneCV2.execute.call(fn))[0];
 }
 
 async function run(parameters: IDataObject, call: Call = {}): Promise<IDataObject[]> {

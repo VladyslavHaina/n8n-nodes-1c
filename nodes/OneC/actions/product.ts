@@ -26,6 +26,7 @@ import {
 import { assertName, entityPath, searchFilter, selectList } from '../../shared/odata/url';
 import { cleanRecord, sanitizeText } from '../../shared/output';
 import { capProductOutput, limitOf } from '../../shared/toolMode';
+import type { AccountPlan, PricePlan, ServiceMark, StockPlan } from '../../shared/finder';
 import type { ActionContext, ActionRunner, FilterRow, ODataModel } from '../../shared/types';
 import type { Row } from './common';
 import { chunks, notInMetadata, param as readParam, textOf } from './common';
@@ -533,4 +534,40 @@ export const runProduct: ActionRunner = async (ctx) => {
 			: {}),
 	};
 	return [{ json: ctx.toolMode ? capProductOutput(result) : result }];
+};
+
+export interface PriceRow {
+	price: number;
+	currency?: string;
+	pack?: string;
+}
+
+export interface ProductPlan {
+	items: string;
+	search: string[];
+	stock?: StockPlan | AccountPlan;
+	company?: string;
+	prices?: PricePlan;
+	priceType?: string;
+	/** The currency of every price, when it is a constant of 1C or typed in the node. */
+	currency?: string;
+	service?: ServiceMark;
+}
+
+/** The quantity of each product by its key; without keys that of every product. */
+export const stockLookup: (
+	ctx: ActionContext,
+	model: ODataModel,
+	plan: ProductPlan,
+	warehouses: string[],
+) => (keys?: string[]) => Promise<Map<string, number>> = () => {
+	throw new Error('Not built yet');
+};
+
+export const priceLookup: (
+	ctx: ActionContext,
+	model: ODataModel,
+	plan: ProductPlan,
+) => (keys?: string[]) => Promise<Map<string, PriceRow[]>> = () => {
+	throw new Error('Not built yet');
 };

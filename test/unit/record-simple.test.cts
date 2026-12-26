@@ -4,7 +4,6 @@ import { test } from 'node:test';
 import type { IDataObject, INodeExecutionData } from 'n8n-workflow';
 import { NodeOperationError } from 'n8n-workflow';
 import { runRecord } from '../../nodes/OneC/actions/record';
-import { OneC } from '../../nodes/OneC/OneC.node';
 import { PAGE_SIZE } from '../../nodes/shared/constants';
 import { MESSAGES, OneCError } from '../../nodes/shared/odata/errors';
 import type { ActionContext, EdmProperty } from '../../nodes/shared/types';
@@ -12,6 +11,7 @@ import { uuidFromKey } from '../../nodes/shared/uuid';
 import { createActionContext } from '../helpers/action-context.cjs';
 import type { ExecuteContextOptions, FakeExecuteContext } from '../helpers/fake-context.cjs';
 import { AxiosError } from '../helpers/fake-context.cjs';
+import { oneCV2 } from '../helpers/one-c.cjs';
 import type { MockOData, MockODataOptions, RequestLog } from '../mock/odata-server.cjs';
 import { IDS, startMockOData, TRADE_BASE } from '../mock/odata-server.cjs';
 
@@ -63,7 +63,7 @@ async function run(
 }
 
 async function runNode(fn: FakeExecuteContext): Promise<INodeExecutionData[]> {
-	const [output] = await new OneC().execute.call(fn);
+	const [output] = await oneCV2.execute.call(fn);
 	return output;
 }
 

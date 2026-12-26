@@ -3,7 +3,6 @@ import type { TestContext } from 'node:test';
 import { test } from 'node:test';
 import type { IDataObject, IHttpRequestOptions, INodeExecutionData } from 'n8n-workflow';
 import { NodeApiError, NodeOperationError } from 'n8n-workflow';
-import { OneC } from '../../nodes/OneC/OneC.node';
 import {
 	MAX_BYTES_TOOL,
 	TIMEOUT_TOOL_MS,
@@ -16,6 +15,7 @@ import { uuidFromKey } from '../../nodes/shared/uuid';
 import { createActionContext } from '../helpers/action-context.cjs';
 import type { ExecuteContextOptions, FakeExecuteContext } from '../helpers/fake-context.cjs';
 import { createExecuteContext } from '../helpers/fake-context.cjs';
+import { oneCV2 } from '../helpers/one-c.cjs';
 import type { ExtensionLog, ExtensionSettings, MockExtension } from '../mock/extension-server.cjs';
 import {
 	REQUEST_ID,
@@ -76,7 +76,7 @@ function context(
 }
 
 async function execute(fn: FakeExecuteContext): Promise<INodeExecutionData[]> {
-	const [output] = await new OneC().execute.call(fn);
+	const [output] = await oneCV2.execute.call(fn);
 	return output;
 }
 
