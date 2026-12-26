@@ -221,6 +221,9 @@ const CANNOT_COMPARE =
 	/Нельзя сравнивать поля неограниченной длины|Cannot compare fields of unbounded length|Câmpurile cu lungime nelimitată și cele de tipuri incompatibile/;
 const CANNOT_SORT =
 	/Недопустимое поле для упорядочивания|Field may not be ordered|Aranjarea în acest câmp este interzisă/;
+/** What 1C says to Contains, Starts With or Is Empty on a field that takes a value of a list. */
+const CANNOT_LIKE =
+	/(?:Неверные параметры|Invalid parameters|Parametri incorecți) "(?:ПОДОБНО|LIKE)"/;
 // "deadlock detected", "was deadlocked on" and "lock request time out" are the words of the database behind a 1C server.
 export const LOCKED = new RegExp(
 	[
@@ -277,6 +280,8 @@ const CANNOT_COMPARE_MESSAGE =
 	'1C cannot compare this field that way. For a text of unlimited length use Contains or Starts With. For a field that holds several types use cast() in a raw filter.';
 const CANNOT_SORT_MESSAGE =
 	'1C cannot sort by this field: it is a text of unlimited length. Sort by another field.';
+const CANNOT_LIKE_MESSAGE =
+	'This field takes one value of a list. Use Equals with one of its values.';
 const ERROR_PAGE_MESSAGE =
 	'A web page with an error came back instead of data. It is from the web server in front of 1C or from 1C itself. Check the publication address and the web server.';
 // 1C words a plain HTTP refusal in the body of a platform exception too; these statuses mean what they say.
@@ -370,6 +375,7 @@ function ownMessage(
 	if (code === 'NOT_PUBLISHED' && isPlatform) return ODATA_OFF_MESSAGE;
 	if (code !== 'BAD_QUERY') return undefined;
 	if (CANNOT_COMPARE.test(said)) return CANNOT_COMPARE_MESSAGE;
+	if (CANNOT_LIKE.test(said)) return CANNOT_LIKE_MESSAGE;
 	return CANNOT_SORT.test(said) ? CANNOT_SORT_MESSAGE : undefined;
 }
 

@@ -414,6 +414,13 @@ test('a comparison or a sort that 1C cannot run on a field gets an explanation',
 	const sorted = mapHttpError(500, odataBody('-1', sort), {}, 'data', 'GET');
 	assert.equal(sorted.code, 'BAD_QUERY');
 	assert.match(sorted.message, /^1C cannot sort by this field: it is a text of unlimited length\./);
+	const like =
+		'{(3, 1)}: Неверные параметры "ПОДОБНО"\n<<?>>sourceAlias.ВидНоменклатуры LIKE &fc_param0';
+	const contains = mapHttpError(500, odataBody('-1', like), {}, 'data', 'GET');
+	assert.deepEqual(
+		[contains.code, contains.message],
+		['BAD_QUERY', 'This field takes one value of a list. Use Equals with one of its values.'],
+	);
 	// The model gets the explanation, never the query text of 1C.
 	assert.doesNotMatch(JSON.stringify(toToolResult(compared)), /sourceAlias|Комментарий/);
 });
