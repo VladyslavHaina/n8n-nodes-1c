@@ -305,15 +305,22 @@ function moreFilter(ctx: ActionContext): string | undefined {
 	return (param(ctx, 'moreFilter', null) as string | null) ?? undefined;
 }
 
-/** The values of a register row as 1C takes them. Links may be codes or names. */
+/** The values of a register row as 1C takes them, with one for each key field. Links may be codes or names. */
 export async function rowValues(
 	ctx: ActionContext,
 	register: string,
-	types: Map<string, string>,
 	given: Row,
 	rules: FieldRules | null,
 	place: string,
 ): Promise<Row> {
+	const model = await ctx.model();
+	const type = entityTypeOf(model, register);
+	const types = typesOf(type.properties);
+	if (!isWritable(model, register)) {
+		throw invalid(
+			`${register} gets its rows from documents. Only an information register without a recorder can be written directly.`,
+		);
+	}
 	const row: Row = {};
 	const near = [{ set: register, row: () => row }];
 	for (const [name, value] of await ownersFirst(ctx, register, rules, '', given)) {
@@ -330,29 +337,26 @@ export async function rowValues(
 		const empty = value === null && edm !== 'Edm.Guid';
 		row[field] = empty ? null : await valueOf(ctx, register, field, edm, value, label, near);
 	}
+	const absent = type.keys.filter((key) => row[key] === undefined || row[key] === null);
+	if (absent.length > 0) {
+		throw invalid(
+			`${place} needs a value for each key field of ${register}: ${absent.join(', ')}.`,
+		);
+	}
 	return row;
 }
 
 /** The row a Save or Delete means: its key fields in the URL, and the values to write. */
 async function rowOf(ctx: ActionContext, model: ODataModel, register: string) {
-	const type = entityTypeOf(model, register);
-	const types = typesOf(type.properties);
-	if (!isWritable(model, register)) {
-		throw invalid(
-			`${register} gets its rows from documents. Only an information register without a recorder can be written directly.`,
-		);
-	}
+	const { keys, properties } = entityTypeOf(model, register);
+	const types = typesOf(properties);
 	const raw = param(ctx, 'row', '{}');
 	const given = typeof raw === 'string' ? parseJson(raw) : raw;
 	if (!isRow(given))
 		throw invalid('Row must be a JSON object, such as {"Period": "2026-12-25", "Курс": 19.5}.');
 	const rules = param(ctx, 'fieldRules', null) as FieldRules | null;
-	const row = await rowValues(ctx, register, types, given, rules, 'Row');
-	const absent = type.keys.filter((key) => row[key] === undefined || row[key] === null);
-	if (absent.length > 0) {
-		throw invalid(`Row needs a value for each key field of ${register}: ${absent.join(', ')}.`);
-	}
-	const key = type.keys
+	const row = await rowValues(ctx, register, given, rules, 'Row');
+	const key = keys
 		.map((name) => {
 			const edm = types.get(name) as string;
 			const literal =

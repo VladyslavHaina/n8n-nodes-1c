@@ -607,7 +607,7 @@ async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<
 	const o = await chosen(ctx, set);
 	const rules = fieldRules(o.info);
 	if (isRegister(record)) {
-		const row = await rowValues(ctx, set, o.types, data, rules, place);
+		const row = await rowValues(ctx, set, data, rules, place);
 		return { type: set, mode: 'save', data: row };
 	}
 	const t = await target(ctx, set);
