@@ -9,10 +9,12 @@ import type { Found } from '../../shared/odata/links';
 import { recordKey } from '../../shared/odata/links';
 import {
 	assertCleanText,
+	EMPTY_DATE,
 	EMPTY_GUID,
 	guidLiteral,
 	isGuid,
 	nowLocal,
+	NUMERIC_TYPES,
 } from '../../shared/odata/literals';
 import { fieldTypes, setKind } from '../../shared/odata/metadata';
 import { linksOf, NAME_SUFFIX } from '../../shared/odata/names';
@@ -24,7 +26,7 @@ import { keysByRows } from '../../shared/rowQuery';
 import type { ActionContext, ODataModel } from '../../shared/types';
 import { uuidFromKey } from '../../shared/uuid';
 import type { Row } from '../actions/common';
-import { chunks, limitsOf, readRows, textOf } from '../actions/common';
+import { chunks, inOrder, limitsOf, readRows, textOf } from '../actions/common';
 import { runPrintForm } from '../actions/file';
 import {
 	findTogether,
@@ -36,7 +38,7 @@ import {
 	yes,
 } from '../actions/record';
 import { rowValues } from '../actions/register';
-import { fieldFor, fieldRules, untyped, valueOf } from '../actions/values';
+import { differences, fieldFor, fieldRules, untyped, valueOf } from '../actions/values';
 import type { FormData, Operation } from './form';
 import {
 	field,
@@ -362,23 +364,41 @@ function recordForm(ctx: ActionContext, { info }: Chosen): FormData {
 	return { ...form, data, added };
 }
 
+/** The most columns or rows that one message names. */
+const MAX_NAMED = 6;
+
+function firstOf(list: unknown[]): string {
+	const more = list.length - MAX_NAMED;
+	return `${list.slice(0, MAX_NAMED).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+}
+
+/** Whether 1C holds more in a cell than its empty value. */
+function hasValue(type: string, value: unknown): boolean {
+	const text = textOf(value);
+	if (text === '' || type === 'StandardODATA.Undefined') return false;
+	if (NUMERIC_TYPES.has(type)) return Number(text) !== 0;
+	return type === 'Edm.Boolean' ? text === 'true' : text !== EMPTY_DATE && text !== EMPTY_GUID;
+}
+
 /**
- * 1C replaces all rows of a table that is written. When the new rows do not say what the old ones do, such as the item,
- * the builder meant to change one column, and the others would be lost.
+ * 1C replaces all rows of a table that is written. When the new rows do not say what the old ones do, such as the item
+ * or the quantity, the builder meant to change one column, and the others would be lost. Returns the data
+ * without the tables that are in 1C as given: 1C can fill in a column by itself, and a second run of the same data must not stop at it.
  */
-async function refuseLostLinks(
+async function checkRows(
 	ctx: ActionContext,
 	{ set, info }: Chosen,
 	key: string,
 	data: Row,
 	place = '',
-): Promise<void> {
+): Promise<Row> {
 	const rowsOf = (from: Row | undefined, name: string) => {
 		const rows = from?.[name];
 		return Array.isArray(rows) ? rows.filter(isRow) : [];
 	};
 	const tables = info.tables.filter(({ name }) => rowsOf(data, name).length > 0);
-	if (tables.length === 0) return;
+	const result = { ...data };
+	if (tables.length === 0) return result;
 	const query: Array<[string, string]> = [
 		['$select', selectList(['Ref_Key', ...tables.map(({ name }) => name)])],
 		['$filter', `Ref_Key eq ${guidLiteral(key)}`],
@@ -386,26 +406,50 @@ async function refuseLostLinks(
 	];
 	const [record] = await fetchRows(ctx.client, entityPath(set), query, 1);
 	for (const { name, label, fields } of tables) {
-		const stored = rowsOf(record, name);
+		const stored = inOrder(rowsOf(record, name)) as Row[];
+		const has = `${place}${label} has ${stored.length} ${stored.length === 1 ? 'row' : 'rows'} in 1C, and`;
 		const given = new Set(
 			rowsOf(data, name).flatMap((row) => Object.keys(row).map((one) => one.replace(/_Key$/, ''))),
 		);
 		const lost = fields.filter(
-			({ name: column, field: own, mixed }) =>
-				own !== 'Ref_Key' &&
+			({ name: column, field: own, type, mixed }) =>
+				!['Ref_Key', 'LineNumber'].includes(own) &&
 				!given.has(column) &&
-				stored.some((row) =>
-					mixed
-						? /^StandardODATA\.(?!Undefined)/.test(textOf(row[`${own}_Type`])) && row[own] !== ''
-						: own.endsWith('_Key') && ![EMPTY_GUID, ''].includes(textOf(row[own])),
-				),
+				stored.some((row) => hasValue(mixed ? textOf(row[`${own}_Type`]) : type, row[own])),
 		);
 		if (lost.length === 0) continue;
+		if (await isSame(ctx, set, key, name, data[name], stored, info)) {
+			delete result[name];
+			continue;
+		}
 		const example = JSON.stringify({ [name]: [{ [lost[0].name]: null }] });
+		const names = firstOf(lost.map((one) => one.label));
 		throw invalid(
-			`${place}${label} has ${stored.length} ${stored.length === 1 ? 'row' : 'rows'} in 1C, and the new rows would replace them all without ${lost.map((one) => one.label).join(', ')}. Nothing was saved. Fill in ${lost.length === 1 ? 'this column' : 'these columns'} too. For one that must be empty write null in JSON, such as ${example}.`,
+			`${has} the new rows would replace them all without ${names}. Nothing was saved. Fill in ${lost.length === 1 ? 'this column' : 'these columns'} too. For one that must be empty write 0 if it is a number, else null in JSON, such as ${example}.`,
 		);
 	}
+	return result;
+}
+
+/** Whether the rows of a table in 1C hold what the new ones say. */
+async function isSame(
+	ctx: ActionContext,
+	set: string,
+	key: string,
+	table: string,
+	given: unknown,
+	stored: Row[],
+	info: ObjectInfo,
+): Promise<boolean> {
+	const t = await target(ctx, set);
+	const at = { key, base: { set, key } };
+	const { [table]: rows } = await prepare(ctx, t, { [table]: given }, at, true, fieldRules(info));
+	const types = t.sections.get(table) ?? new Map<string, string>();
+	const lines = rows as Row[];
+	return (
+		lines.length === stored.length &&
+		lines.every((line, i) => differences(line, stored[i], types).length === 0)
+	);
 }
 
 /** What a save hands over to the runner. */
@@ -628,8 +672,8 @@ async function changeRecord(
 	expectedDataVersion = '',
 ): Promise<INodeExecutionData[]> {
 	refuseAddedTables(o.info, values.data as Row, false);
-	await refuseLostLinks(ctx, o, key, values.data as Row);
-	const how = { key, repost: true, oneStepOnly: true, expectedDataVersion };
+	const data = await checkRows(ctx, o, key, values.data as Row);
+	const how = { data, key, repost: true, oneStepOnly: true, expectedDataVersion };
 	return await withReason(ctx, o.set, key, runOld(ctx, runRecord, 'update', { ...values, ...how }));
 }
 
@@ -748,8 +792,9 @@ async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<
 	if (set === '') {
 		throw invalid(`${place}: object is missing, such as "object": "Catalog_Контрагенты".`);
 	}
-	const data = record.data ?? {};
-	if (!isRow(data)) throw invalid(`${place}: data must be an object with field values.`);
+	const given = record.data ?? {};
+	if (!isRow(given)) throw invalid(`${place}: data must be an object with field values.`);
+	let data = given;
 	const o = await chosen(ctx, set);
 	const rules = fieldRules(o.info);
 	if (isRegister(record)) {
@@ -758,9 +803,9 @@ async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<
 	}
 	const t = await target(ctx, set);
 	const { sourceId, match, record: known = record.Ref_Key, basedOn, copyOf } = record;
-	const given = [sourceId, match, known].filter((one) => one !== undefined).length;
+	const ways = [sourceId, match, known].filter((one) => one !== undefined).length;
 	const filled = basedOn !== undefined || copyOf !== undefined;
-	if (given > 1 || (given === 0 && !filled)) {
+	if (ways > 1 || (ways === 0 && !filled)) {
 		throw invalid(
 			`${place}: give one of sourceId, to create the record once, match, a list of fields to create or update it by, or record, the key, number or name of the one to change.`,
 		);
@@ -808,7 +853,7 @@ async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<
 	const key = String(item.id);
 	if (item.mode === 'update') {
 		base = { set, key };
-		await refuseLostLinks(ctx, o, key, data, `${place}: `);
+		data = await checkRows(ctx, o, key, data, `${place}: `);
 	}
 	const full = undated ? dated(ctx, o, data) : data;
 	item.data = await prepare(ctx, t, full, { key, base }, true, rules);

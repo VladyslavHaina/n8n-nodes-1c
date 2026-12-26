@@ -86,7 +86,7 @@ test(
 		const before = rows();
 		const update = (value: IDataObject, data: unknown = '') =>
 			record('update', ORDERS, { record: IDS.orderPosted, ...form(value, [], data) });
-		const message = `Товары has 1 row in 1C, and the new rows would replace them all without Номенклатура. Nothing was saved. Fill in this column too. For one that must be empty write null in JSON, such as {"Товары":[{"Номенклатура":null}]}.`;
+		const message = `Товары has 1 row in 1C, and the new rows would replace them all without Номенклатура, Количество, Сумма. Nothing was saved. Fill in these columns too. For one that must be empty write 0 if it is a number, else null in JSON, such as {"Товары":[{"Номенклатура":null}]}.`;
 		const { Number: number } = inOneC(mock, ORDERS, IDS.orderPosted);
 		const row = { Цена: 12 };
 		await assert.rejects(run(mock, update({ 'Товары.Цена': 12 })), { message });
@@ -101,14 +101,20 @@ test(
 		);
 		assert.deepEqual([written(mock), rows()], [0, before]);
 
-		const full = { 'Товары.Номенклатура': ['SM-A155F', 'TS-100'], 'Товары.Цена': [12, 13] };
+		const full = {
+			'Товары.Номенклатура': ['SM-A155F', 'TS-100'],
+			'Товары.Количество': [1, 2],
+			'Товары.Цена': [12, 13],
+			'Товары.Сумма': [12, 26],
+		};
 		assert.deepEqual((await run(mock, update(full)))._rows, { Товары: 2 });
 		assert.deepEqual(
 			(inOneC(mock, ORDERS, IDS.orderPosted).Товары as IDataObject[]).map((one) => one.Цена),
 			[12, 13],
 		);
 		// Empty on purpose, and a change that leaves the table alone.
-		await run(mock, update({}, { Товары: [{ Номенклатура: null, Цена: 1 }] }));
+		const empty = { Номенклатура: null, Количество: null, Сумма: 0 };
+		await run(mock, update({}, { Товары: [{ ...empty, Цена: 1 }] }));
 		await run(mock, update({ Комментарий: 'x' }));
 		assert.equal((inOneC(mock, ORDERS, IDS.orderPosted).Товары as IDataObject[]).length, 1);
 	},
