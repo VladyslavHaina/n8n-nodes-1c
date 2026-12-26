@@ -270,13 +270,13 @@ An administrator clears it in the list of extensions. Keep it on only if queries
 it, all users must close 1C and open it again, or the administrator ends their sessions: 1C applies the change to new
 sessions only, and what is saved in an old one does not reach the trigger. 1C's event log then has a warning from `n8n`.
 
-**How the trigger by events works.** 1C writes each change to a queue in the same transaction as the change, so none
-is lost while the extension is on and its Safe mode off, and n8n fetches and confirms them. After eight days in which
-nobody asks for a queue, 1C stops writing to it, so let the trigger poll at least once a week. What is stored waits until the thirtieth day: a trigger that comes back
-gets it, and one failed execution says that the later changes are missing. After that the next poll of any trigger, or
-Metadata > Check Connection, deletes the queue. One base serves at most 100 triggers; a new one then takes the place of
-the one that has been silent longest, if that is more than a day. On the test base the queue added less than one
-millisecond to a save.
+**How the trigger by events works.** 1C writes each change to a queue in the same transaction as the change, so none is
+lost while the extension is on and its Safe mode off, and n8n fetches and confirms them. After eight days in which
+nobody asks for a queue, 1C stops writing to it, so let the trigger poll at least once a week. What is stored waits
+until the thirtieth day: a trigger that comes back gets it, and one failed execution says that the later changes are
+missing. After that the next poll of any trigger, or Metadata > Check Connection, deletes the queue. One base serves at
+most 100 triggers; a new one then takes the place of the one that has been silent longest, if that is more than a day.
+On the test base the queue added less than one millisecond to a save.
 
 The extension also records saves over COM and in the ordinary application, but only saves on the server have been tested.
 If other programs write to your base over COM, try it on a copy first.
@@ -314,11 +314,11 @@ If other programs write to your base over COM, try it on a copy first.
   choose cost, margin or personal data. As a tool, the node refuses an object, field, register or filter whose name
   holds a common Russian, Romanian or English word for one: phone, e-mail, address, contact, passport, birth, fiscal
   code (in either word order, such as `КодФискальный`), tax number (`ИНН`, TIN), IDNP, bank account, IBAN, people
-  (`ФизическиеЛица`, Individuals, People), surname, patronymic, cost, purchase, margin, markup, supplier, vendor,
-  pay, salary, wage, employee, password, token, secret.
-  Two words written as one, such as `Lastname` or `CODFISCAL`, are refused too. The check goes by name only, so a
-  field with another name passes: give an agent its own 1C user with the fewest rights. For such data, call a sub-workflow with a 1C node (Call n8n Workflow Tool): there
-  the node runs in normal mode, and you decide what the agent gets.
+  (`ФизическиеЛица`, Individuals, People), surname, patronymic, cost, purchase, margin, markup, supplier, vendor, pay,
+  salary, wage, employee, password, token, secret. Two words written as one, such as `Lastname` or `CODFISCAL`, are
+  refused too. The check goes by name only, so a field with another name passes: give an agent its own 1C user with the
+  fewest rights. For such data, call a sub-workflow with a 1C node (Call n8n Workflow Tool): there the node runs in
+  normal mode, and you decide what the agent gets.
 - **A query as a tool:** the model can fill only the parameters. When the query has ПОДОБНО (LIKE), the node refuses
   `%`, `_` and `[` in a parameter given by an expression, because a lone `%` would match every row, and wants at least
   3 characters for a parameter of such a pattern. Put the wildcards in the query: `ПОДОБНО "%" + &Name + "%"`.
@@ -589,9 +589,9 @@ What only version 2 does:
 - **If somebody posts the document while an Update runs,** 1C can save the change and keep the old register movements.
   The node then stops with an error that says so: unpost the document and post it again.
 - **A record that a colleague has open in 1C:** a plain Update, Post and Unpost go through OData, which does not look at
-  that lock. The change is saved, and the colleague's own save then fails. Save Several Together respects the lock, and so
-  does Update with Post Again or Expected Data Version when it goes through the extension with Safe mode off: after a few
-  seconds they save nothing and say so. Use them where people edit the same records.
+  that lock. The change is saved, and the colleague's own save then fails. Save Several Together respects the lock, and
+  so does Update with Post Again or Expected Data Version when it goes through the extension with Safe mode off: after a
+  few seconds they save nothing and say so. Use them where people edit the same records.
 - **Processes and tasks:** Started, Completed and Executed cannot be written. 1C would only change the field: the
   process would not start and the next user would get no task.
 - **When the answer to a write is lost** (a time-out, a broken connection, a 502, 503 or 504 of a proxy), the error says
@@ -886,9 +886,9 @@ The rest of this section is about **Document Dates**.
 - **The extension with 1C's Standard Subsystems Library** 3.1.12 (international edition, demo configuration): its print
   forms and reports as cells, rows, PDF and Excel, and attached files, were run by hand. The Russian edition and older
   versions were compared with their published source, not run.
-- **n8n against the real 1C,** by hand: version 2 of the node ran in n8n 3.8.2 against both bases, and ten workflows built
-  with version 1 ran in 2.48.4 and 3.8.2 against `trade`, all with 0.3.0. The trigger of 0.4.0 ran in 3.7.6 against the
-  simulator.
+- **n8n against the real 1C,** by hand: version 2 of the node ran in n8n 3.8.2 against both bases, and ten workflows
+  built with version 1 ran in 2.48.4 and 3.8.2 against `trade`, all with 0.3.0. The trigger of 0.4.0 ran in 3.7.6
+  against the simulator.
 - **End-to-end:** in n8n 3.7.6 in Docker, against the simulator. The test installs the packed file, imports credentials
   and workflows, tests the credentials over n8n's API, runs reads and a create, a refused read that must leave through
   the error output, the MCP Server Trigger, an AI Agent on a mock model, a CommerceML exchange, the polling trigger, a
