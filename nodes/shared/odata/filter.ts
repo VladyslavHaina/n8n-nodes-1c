@@ -79,6 +79,11 @@ function kindCondition(field: string, { operator, value }: FilterRow, type: stri
 }
 
 function condition(row: FilterRow, target: FilterTarget, opts: FilterOptions): string {
+	const own = comparison(row, target, opts);
+	return row.gone ? [own, ...row.gone].map((one) => `(${one})`).join(' or ') : own;
+}
+
+function comparison(row: FilterRow, target: FilterTarget, opts: FilterOptions): string {
 	if (row.path !== undefined && !PATH.test(row.path)) assertName(row.path);
 	const field = row.path ?? resolveField(row.field, target);
 	const type = (row.path === undefined ? target.fields.get(field) : row.type) as string;

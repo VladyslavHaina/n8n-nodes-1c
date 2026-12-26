@@ -123,7 +123,9 @@ export async function keysByRows(
 	for (const row of rows) {
 		const path = await fieldPath(ctx, model, set, types, row.field, row.field);
 		const { table } = path;
-		const condition = test(ctx, table === undefined ? 'T' : 'R', path, row, add);
+		const alias = table === undefined ? 'T' : 'R';
+		const own = test(ctx, alias, path, row, add);
+		const condition = row.gone ? `(${own} OR ${column(alias, path.odata)} IS NULL)` : own;
 		onRows ||= table !== undefined;
 		if (table === undefined) conditions.push(condition);
 		else if (q.combine === 'or') conditions.push(inTable(table, [condition]));

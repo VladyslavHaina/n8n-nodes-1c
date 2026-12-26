@@ -3,7 +3,7 @@ import { describeObject, recordKinds } from '../describe';
 import type { ActionContext, FilterOperator, FilterRow, ODataModel } from '../types';
 import { invalid, isRow, oneCError } from './errors';
 import { linkedRecord, linkKey, publishLinked, recordKey } from './links';
-import { EMPTY_DATE, EMPTY_GUID, NUMERIC_TYPES } from './literals';
+import { EMPTY_DATE, EMPTY_GUID, guidLiteral, NUMERIC_TYPES } from './literals';
 import { fieldTypes, navigationTargetSet, OBJECT_KINDS, setKind } from './metadata';
 import { assertName } from './url';
 
@@ -23,6 +23,8 @@ export interface FieldPath {
 	mixed: boolean;
 	/** The table of the object that the field is in. */
 	table?: string;
+	/** For each link on the way: the condition that it leads to no such record. */
+	gone: string[];
 }
 
 /** Nobody chooses by these. */
@@ -66,6 +68,7 @@ export async function fieldPath(
 	let fields = types;
 	let odata = '';
 	let table: string | undefined;
+	const gone: string[] = [];
 	for (let i = 0; ; i++) {
 		const step = steps[i];
 		assertName(step);
@@ -80,7 +83,10 @@ export async function fieldPath(
 			continue;
 		}
 		const link = step.replace(/_Key$/, '');
-		const to = navigationTargetSet(model, at, link);
+		// A total has one Currency, and the rows of its register a CurrencyDr and a CurrencyCr.
+		const to =
+			navigationTargetSet(model, at, link) ??
+			navigationTargetSet(model, at, `${link.replace(/Balanced$/, '')}Dr`);
 		const field = [step, `${link}_Key`, link].find((one) => fields.has(one));
 		if (field === undefined) {
 			throw oneCError('NAME_NOT_FOUND', {
@@ -99,6 +105,7 @@ export async function fieldPath(
 				...(target === undefined ? {} : { to: target }),
 				mixed,
 				...(table === undefined ? {} : { table }),
+				gone,
 			};
 		}
 		if (mixed) {
@@ -122,9 +129,11 @@ export async function fieldPath(
 			if (i === steps.length - 1) {
 				throw invalid(`${label}: add a field of ${kind}, such as ${name}.Description.`);
 			}
+			gone.push(`${odata}${link}_Type ne 'StandardODATA.${kind}'`);
 			odata = `cast(${odata}${link},'${kind}')/`;
 			at = kind;
 		} else if (to !== undefined) {
+			gone.push(`${odata}${link}_Key eq ${guidLiteral(EMPTY_GUID)}`);
 			odata += `${link}/`;
 			at = to;
 		} else {
@@ -190,7 +199,13 @@ async function resolveRow(
 		type: path.type,
 	};
 	if (missing || operator !== chosen) {
-		return { ...resolved, fixed: true, ...emptyValue(path, about, operator as 'eq' | 'ne') };
+		return {
+			...resolved,
+			fixed: true,
+			...emptyValue(path, about, operator as 'eq' | 'ne'),
+			// 1C has no value at all for a field of a record that is not there.
+			...(chosen === 'empty' && path.gone.length > 0 ? { gone: path.gone } : {}),
+		};
 	}
 	if (path.mixed || (path.type === 'Edm.Guid' && path.field.endsWith('_Key'))) {
 		if (!compares) {
@@ -232,7 +247,7 @@ const STANDARD_TEXTS = new Set(['Description', 'Code', 'Number']);
  * a link or a value of a list it gives wrong answers without an error, so what may be one goes to the query.
  */
 function fitsOData(path: FieldPath, about: DescribedField | undefined, row: FilterRow): boolean {
-	if (path.table !== undefined) return false;
+	if (path.table !== undefined || row.gone?.some((one) => one.startsWith('cast('))) return false;
 	if (!path.odata.startsWith('cast(') || NUMERIC_TYPES.has(path.type)) return true;
 	if (path.type === 'Edm.DateTime' || path.type === 'Edm.Boolean') return true;
 	const isText = about?.types?.join() === 'text' || STANDARD_TEXTS.has(path.field);
