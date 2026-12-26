@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import type { ICredentialDataDecryptedObject, IHttpRequestMethods } from 'n8n-workflow';
 import { sleep } from 'n8n-workflow';
@@ -136,6 +139,36 @@ test(
 		on = false;
 		await asking;
 		assert.equal(await run(state), 'done');
+	},
+);
+
+test(
+	'a web address that is not proved to be this base gets only the question for that',
+	WITH_CODE,
+	async (t) => {
+		const asked = new Set<string>();
+		const server = createServer((req, res) => {
+			const [path] = String(req.url).split('?');
+			asked.add(path);
+			res.writeHead(path.endsWith('/mark') ? 503 : 200, { 'Content-Type': 'application/json' });
+			res.end('{"value": []}');
+		}).listen(0);
+		t.after(() => server.close());
+		await once(server, 'listening');
+		const { port } = server.address() as AddressInfo;
+		// The test runs beside n8n. As long as this call works, the other loops of 1C ask the server of the test.
+		const away = run(
+			`Н = n8n_Соединитель.Настройки(); Б = Н.ЛокальныйАдрес; Н.ЛокальныйАдрес = "http://" + СтрРазделить(СтрРазделить(Н.Адрес, "/")[2], ":")[0] + ":${port}/x"; n8n_Соединитель.Включить(Н); К = ТекущаяУниверсальнаяДата() + 12; Пока ТекущаяУниверсальнаяДата() < К Цикл КонецЦикла; Н.ЛокальныйАдрес = Б; n8n_Соединитель.Включить(Н); A = "back";`,
+		);
+		await sleep(1000);
+		for (let i = 0; i < 20 && asked.size < 2; i++) {
+			await odataRequest(client(), { method: 'GET', path: '', kind: 'data' }).catch(
+				() => undefined,
+			);
+			await sleep(200);
+		}
+		assert.equal(await away, 'back');
+		assert.deepEqual([...asked], ['/x/hs/n8n-polidataverse/v1/mark']);
 	},
 );
 

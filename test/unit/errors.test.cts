@@ -290,6 +290,9 @@ test("the platform's refusals are told apart, on a Russian, an English and a Rom
 			for (const error of [
 				mapHttpError(status, odata, {}, 'data', 'GET'),
 				mapHttpError(500, reason, {}, 'hs', 'POST'),
+				// The connector hands it over for an OData request too.
+				mapHttpError(500, reason, {}, 'data', 'GET'),
+				mapHttpError(500, reason, {}, 'metadata', 'GET'),
 			]) {
 				assert.deepEqual([error.code, error.retryable], [code, retryable], reason);
 				assert.match(error.message, message);
