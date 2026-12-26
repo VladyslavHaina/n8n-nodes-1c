@@ -114,6 +114,9 @@ export const ADDED_TABLES = new Set([
 	'AdditionalAttributes',
 ]);
 
+// Contacts and added fields have entries of their own in the form, and 1C itself keeps the translations.
+export const LIBRARY_TABLES = new Set([...ADDED_TABLES, 'Представления', 'Presentations']);
+
 /**
  * An update replaces all rows of a table, and the library drops rows that lack a part. A new record may get its
  * contacts as rows only where the extension does not offer them as fields.

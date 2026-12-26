@@ -1,6 +1,6 @@
 import type { IExecuteFunctions, INodeExecutionData } from 'n8n-workflow';
 import type { AddedField, ObjectInfo } from '../../shared/describe';
-import { ADDED_TABLES } from '../../shared/describe';
+import { LIBRARY_TABLES } from '../../shared/describe';
 import { invalid, isRow, parseJson } from '../../shared/odata/errors';
 import { fromLink } from '../../shared/odata/links';
 import {
@@ -391,9 +391,7 @@ const bareOf = (name: string) => name.replace(/_Key$/, '');
  * each row.
  */
 const OWN = new Set([
-	...ADDED_TABLES,
-	'Представления',
-	'Presentations',
+	...LIBRARY_TABLES,
 	'Ref_Key',
 	'DataVersion',
 	'LineNumber',
