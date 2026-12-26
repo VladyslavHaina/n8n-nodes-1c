@@ -305,7 +305,7 @@ export function formData(ctx: ActionContext, parameter: string): FormData {
 		unused: input ? unusedOf(ctx, parameter, input.unknown) : [],
 		twice: input?.twice ?? [],
 		// An update is often told by the code which record to change.
-		codes: input?.codes.filter((name) => !textOf(parameters.record).includes(name)) ?? [],
+		codes: input?.codes.filter((name) => !textOf(picked(parameters.record)).includes(name)) ?? [],
 	};
 	const tables = new Map<string, Map<string, Column>>();
 	for (const [name, value] of Object.entries(values)) {
@@ -482,7 +482,9 @@ function fromInput(json: Row, schema: Map<unknown, Row>, match: string[]) {
 	}
 	if (Object.keys(values).length === 0) {
 		const hint =
-			codes.length > 0 ? ` For 1C's own code or number name ${codes[0]} Code or Number.` : '';
+			codes.length > 0
+				? ` If you mean 1C's own code, rename ${codes[0]} to Code, or to Number in a document.`
+				: '';
 		throw invalid(`The input item has no field of this form, so there is nothing to write.${hint}`);
 	}
 	return { values, unknown, twice, codes };

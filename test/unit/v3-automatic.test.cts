@@ -189,7 +189,9 @@ test('the code in the sheet of a supplier does not replace the one of 1C', T, as
 	const order = await automatic(mock, 'create', ORDERS, id);
 	const made = await run(mock, order, { Номер: 'S-05701', Клиент: 'Alfa-Trade SRL' });
 	assert.match(String(made._warnings), /1C's own code or number: Номер\./);
-	const update = await automatic(mock, 'update', ITEMS, { record: '={{ $json["Код"] }}' });
+	const update = await automatic(mock, 'update', ITEMS, {
+		record: { __rl: true, mode: 'id', value: '={{ $json["Код"] }}' },
+	});
 	const known = { Код: 'F-77812', Наименование: 'Samsung A15' };
 	assert.equal((await run(mock, update, known))._warnings, undefined);
 	// A code with a title of its own, such as that of a bank, is a field like others.

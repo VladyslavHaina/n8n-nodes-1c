@@ -337,7 +337,9 @@ test('a value that 1C itself holds with a space finds its record', T, async (t) 
 
 	// A duplicate that somebody has marked does not stand in the way of the good record.
 	const good = mock.odata.addRow(CLIENTS, { Description: 'Good', КодФискальный: 'MD780' });
-	mock.odata.addRow(CLIENTS, { КодФискальный: ' MD780', DeletionMark: true });
+	for (let i = 0; i < 2; i++) {
+		mock.odata.addRow(CLIENTS, { КодФискальный: ' MD780', DeletionMark: true });
+	}
 	assert.equal((await upsert(' MD780')).Ref_Key, good.Ref_Key);
 	mock.odata.addRow(CLIENTS, { КодФискальный: ' MD781', DeletionMark: true });
 	await assert.rejects(upsert(' MD781'), /The only match, .* is marked for deletion/);

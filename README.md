@@ -361,8 +361,8 @@ if only another one has it. If several have that name, add the owner, `{"Descrip
   `|| 0`, or 0 in JSON, only where 0 is right. A number column that you leave out altogether is 0 in 1C.
 - **Map Automatically** takes input fields by their name in 1C or in the form. A new record stops without a field that
   has a star, and a table at a column that 1C does not know. A document without rows is saved. `_warnings` says so, and
-  names other unknown fields. A column Код or Номер is used only to match on: 1C has its own code. If you mean that one,
-  name the column `Code` or `Number`.
+  names other unknown fields. A column Код or Номер is used only to match on, because 1C gives its own code. If you mean
+  that one, or the catalog gives none, name the column `Code` or `Number`.
 - **Rows of a table:** `[0]` stands for each row; for one value in every row write `.first()`. An update replaces all
   rows in 1C, so the node stops when a column that has a value there is missing in yours. Give 0 for a number to empty,
   or that 1C itself fills in again, and `null` in JSON for any other column. `_warnings` says when 1C had more rows than

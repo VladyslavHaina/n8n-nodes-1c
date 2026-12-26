@@ -842,6 +842,9 @@ async function matched(
 	const byKey = `(Ref_Key eq guid'${newKey}')`;
 	if (match.includes('sourceId')) tests.push(byKey);
 	if (types.has('IsFolder') && data.IsFolder !== true) tests.push('(IsFolder eq false)');
+	// A marked duplicate must not stand in the way of the good record.
+	if (clean?.found !== undefined && types.has('DeletionMark'))
+		tests.push('(DeletionMark eq false)');
 	const select = selectList(['Ref_Key', ...SHOWN.filter((name) => types.has(name))]);
 	// Marked records too, and never only the allowed ones: a hidden one must not lead to a second.
 	const read = async (filter: string) =>
@@ -859,7 +862,6 @@ async function matched(
 	if (found.length === 1) {
 		const [record] = found;
 		if (record.DeletionMark !== true) return { newKey, found: String(record.Ref_Key) };
-		if (clean?.found !== undefined) return { newKey };
 		throw invalid(
 			`${place}The only match, ${nameOf({ ...record, DeletionMark: false })}, is marked for deletion. Clear the mark in 1C or match on another field.`,
 		);
