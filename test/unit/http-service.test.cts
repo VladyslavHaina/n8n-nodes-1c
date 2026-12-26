@@ -332,6 +332,18 @@ test(
 	},
 );
 
+test('a write that got no answer may have been done, a read may just be repeated', T, async (t) => {
+	const mock = await start(t);
+	const unknown = /It is not known whether 1C did this\. Check in 1C before you run it again\.$/;
+	for (const method of ['POST', 'GET']) {
+		mock.set({ failNext: { status: 504, times: 9 } });
+		const error: unknown = await runHttpService(context(mock, { method }), 'call').catch(
+			(reason: unknown) => reason,
+		);
+		assert.equal(unknown.test((error as Error).message), method === 'POST');
+	}
+});
+
 test('a query parameter name outside the rule is refused before any request', T, async (t) => {
 	const mock = await start(t);
 	for (const name of ['a b', 'x&y', 'a=b', '', 'n'.repeat(65)]) {

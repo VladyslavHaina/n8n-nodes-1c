@@ -18,6 +18,8 @@ import { nowLocal } from '../../nodes/shared/odata/literals';
 import { createActionContext } from '../helpers/action-context.cjs';
 import { pressTest } from '../helpers/credential-test.cjs';
 import { createExecuteContext, createWebhookContext } from '../helpers/fake-context.cjs';
+import type { Work } from '../mock/one-c-connector.cjs';
+import { startOneC } from '../mock/one-c-connector.cjs';
 
 const KEY = 'k'.repeat(64);
 const NONE = Buffer.alloc(0);
@@ -250,39 +252,6 @@ async function post(
 	};
 }
 
-type Work = (head: Record<string, unknown>, body: Buffer) => Record<string, unknown> | Uint8Array;
-
-/** Stands in for the job in 1C: asks, runs `work`, brings the answer in parts with the next call. */
-function startOneC(t: TestContext, url: string, work: Work): void {
-	let on = true;
-	t.after(() => (on = false));
-	const loop = async () => {
-		let last = '';
-		let head: Record<string, unknown> = {};
-		let body: Uint8Array = NONE;
-		while (on) {
-			const parts = Math.max(1, Math.ceil(body.length / 1_000_000));
-			let reply;
-			for (let part = 1; part <= parts; part++) {
-				const wait = part === parts ? 0.5 : 0;
-				const chunk = Buffer.from(body.subarray((part - 1) * 1_000_000, part * 1_000_000));
-				reply = await post(url, frame({ poll: 'p', last, wait, ...head, part, parts }, chunk));
-			}
-			head = {};
-			body = NONE;
-			const message = reply?.status === 200 ? unframe(reply.body) : undefined;
-			if (!message) continue;
-			last = String(message.head.id);
-			const done = work(message.head, message.body);
-			head = { id: last, ...(done instanceof Uint8Array ? { status: 200, headers: {} } : done) };
-			if (done instanceof Uint8Array) body = done;
-		}
-	};
-	loop().catch((error: unknown) => {
-		if (on) throw error;
-	});
-}
-
 const CREDENTIAL = { connection: 'connector', connectorSecret: KEY, username: 'n8n' };
 
 function node(url: string, toolMode = false) {
@@ -336,10 +305,11 @@ test(
 	async (t) => {
 		const site = await startSite(t);
 		const seen: Array<Record<string, unknown>> = [];
-		startOneC(t, site.url, (head, body) => {
+		const twice: Work = (head, body) => {
 			seen.push(head);
 			return Buffer.concat([body, body]);
-		});
+		};
+		t.after(startOneC(site.url, KEY, twice));
 		const ctx = node(site.url);
 		const body = Buffer.alloc(2_500_000, 'я');
 		const answer = await hsRequest(ctx, {
@@ -368,7 +338,8 @@ test(
 
 test('an AI agent does not learn how 1C is connected', TIMEOUT, async (t) => {
 	const site = await startSite(t);
-	startOneC(t, site.url, () => ({ error: 'Put the user Анна into the credential', code: 'user' }));
+	const refusal = { error: 'Put the user Анна into the credential', code: 'user' };
+	t.after(startOneC(site.url, KEY, () => refusal));
 	const request = { method: 'GET', path: 'shop/orders' };
 	const person = await failure(hsRequest(node(site.url), request));
 	assert.deepEqual(
@@ -381,11 +352,12 @@ test('an AI agent does not learn how 1C is connected', TIMEOUT, async (t) => {
 
 test('Check Connection works through a connector without a web server', TIMEOUT, async (t) => {
 	const site = await startSite(t);
-	startOneC(t, site.url, ({ path }) => {
+	const work: Work = ({ path }) => {
 		const info = String(path).endsWith('/info');
 		const json = { version: '1.2.0', time: nowLocal('Europe/Chisinau'), capabilities: {} };
 		return info ? Buffer.from(JSON.stringify(json)) : { error: 'no web server', code: 'no-web' };
-	});
+	};
+	t.after(startOneC(site.url, KEY, work));
 	const raw = { ...CREDENTIAL, baseUrl: site.url, password: '', timeZone: 'Europe/Chisinau' };
 	const { ctx } = createActionContext({ credentials: { oneCODataApi: raw } });
 	const [{ json }] = await runMetadata(ctx, 'checkConnection');
@@ -399,10 +371,11 @@ test('Test of the credential asks the extension, and says what is wrong', TIMEOU
 	const site = await startSite(t);
 	const paths: unknown[] = [];
 	let answer: ReturnType<Work> = Buffer.from('{"version":"1.2.0"}');
-	startOneC(t, site.url, ({ path }) => {
+	const work: Work = ({ path }) => {
 		paths.push(path);
 		return answer;
-	});
+	};
+	t.after(startOneC(site.url, KEY, work));
 	const press = async (more = {}) =>
 		(await pressTest({ ...CREDENTIAL, baseUrl: site.url, password: '', ...more })).shown;
 	assert.equal(await press(), 'Connection successful!');

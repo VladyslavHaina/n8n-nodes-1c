@@ -972,6 +972,24 @@ test('six runs at once for one new client make one client', T, async (t) => {
 	assert.equal(mock.odata.state.rows.get(CLIENTS)?.length, before + 1);
 });
 
+test('a client that another run makes after this one looked for it is used', T, async (t) => {
+	const mock = await start(t);
+	const client = byCode({ Description: 'Client nou', КодФискальный: '888' });
+	const fn = context(mock, client);
+	const send = fn.helpers.httpRequestWithAuthentication;
+	let other: IDataObject[] | undefined;
+	fn.helpers.httpRequestWithAuthentication = async function (this: unknown, name, options) {
+		const answer: unknown = await send.call(this as never, name, options);
+		if (!other && decodeURIComponent(String(options.url)).includes("eq '888'")) {
+			other = await run(mock, client);
+		}
+		return answer;
+	} as typeof send;
+	const [{ json }] = await items(fn);
+	assert.deepEqual([other?.[0]._created, json._created], [true, false]);
+	assert.equal(json.Ref_Key, other?.[0].Ref_Key);
+});
+
 test('Create or Update stops where it is not clear which record is meant', T, async (t) => {
 	const mock = await start(t);
 	const says = async (parameters: IDataObject, message: RegExp) =>
@@ -1186,6 +1204,21 @@ test('one list of a report holds its own settings and its filters', T, async (t)
 	]);
 	const { message } = await failure(mock, report(['Валюта', 'contains', 'MD']));
 	assert.equal(message, 'Валюта is a setting of the report. Use Equals for it.');
+});
+
+test('an older extension that takes only keys in a filter is named', T, async (t) => {
+	const mock = await start(t, { version: '1.1.0' });
+	const byName = filters(['Склад', 'eq', 'Magazinul Bălți']);
+	const report = { resource: 'report', operation: 'run', report: 'ОстаткиТоваров' };
+	const fn = context(mock, { ...report, ...byName });
+	const send = fn.helpers.httpRequestWithAuthentication;
+	fn.helpers.httpRequestWithAuthentication = async function (this: unknown, name, options) {
+		if (options.method === 'POST') {
+			mock.refuseNext(400, 'bad_value', '"Magazinul Bălți" is not a record key.');
+		}
+		return (await send.call(this as never, name, options)) as unknown;
+	} as typeof send;
+	await assert.rejects(items(fn), /and 1C has 1\.1\.0\. Update it: https:/);
 });
 
 test(

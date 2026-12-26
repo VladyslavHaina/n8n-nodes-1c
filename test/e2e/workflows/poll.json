@@ -4,7 +4,8 @@
 	"active": false,
 	"settings": { "executionOrder": "v1", "timezone": "Europe/Chisinau" },
 	"connections": {
-		"New order": { "main": [[{ "node": "To sink", "type": "main", "index": 0 }]] }
+		"New order": { "main": [[{ "node": "To sink", "type": "main", "index": 0 }]] },
+		"New order, version 2": { "main": [[{ "node": "To sink", "type": "main", "index": 0 }]] }
 	},
 	"nodes": [
 		{
@@ -17,6 +18,20 @@
 				"pollTimes": { "item": [{ "mode": "everyMinute" }] },
 				"documentType": "Document_ЗаказКлиента",
 				"event": "new"
+			},
+			"credentials": { "oneCODataApi": { "id": "e2eODataRO000001", "name": "1C trade read-only" } }
+		},
+		{
+			"id": "0b5c1e0a-0009-4000-8000-000000000003",
+			"name": "New order, version 2",
+			"type": "@polidataverse/n8n-nodes-1c.oneCTrigger",
+			"typeVersion": 2,
+			"position": [0, 200],
+			"parameters": {
+				"pollTimes": { "item": [{ "mode": "everyMinute" }] },
+				"objects": ["Document_ЗаказКлиента"],
+				"events": ["created"],
+				"options": {}
 			},
 			"credentials": { "oneCODataApi": { "id": "e2eODataRO000001", "name": "1C trade read-only" } }
 		},

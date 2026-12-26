@@ -121,13 +121,14 @@ test('forty writes at once are saved once each', WITH_CODE, async () => {
 test(
 	'a background job of the firm is done within 5 s while n8n keeps asking',
 	WITH_CODE,
-	async () => {
+	async (t) => {
 		let on = true;
+		t.after(() => (on = false));
 		const asking = (async () => {
 			while (on) await extension(client(), 'GET', 'info');
 		})();
 		const id = await run(
-			'A = "" + ФоновыеЗадания.Выполнить("n8n_Соединитель.ЭтоМесто").УникальныйИдентификатор;',
+			'A = "" + ФоновыеЗадания.Выполнить("n8n_Соединитель.Настройки").УникальныйИдентификатор;',
 		);
 		const state = `З = ФоновыеЗадания.НайтиПоУникальномуИдентификатору(Новый УникальныйИдентификатор("${id}")); A = ?(З.Состояние = СостояниеФоновогоЗадания.Активно, "active", "done");`;
 		const start = Date.now();

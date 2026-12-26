@@ -1,0 +1,68 @@
+{
+	"id": "e2e1cThroughCon1",
+	"name": "e2e through the 1C Connector",
+	"active": false,
+	"settings": { "executionOrder": "v1", "timezone": "Europe/Chisinau" },
+	"connections": {
+		"Start": { "main": [[{ "node": "Get many", "type": "main", "index": 0 }]] },
+		"Get many": { "main": [[{ "node": "New client", "type": "main", "index": 0 }]] },
+		"New client": { "main": [[{ "node": "Run query", "type": "main", "index": 0 }]] }
+	},
+	"nodes": [
+		{
+			"id": "0b5c1e0a-0011-4000-8000-000000000001",
+			"name": "Start",
+			"type": "n8n-nodes-base.manualTrigger",
+			"typeVersion": 1,
+			"position": [0, 0],
+			"parameters": {}
+		},
+		{
+			"id": "0b5c1e0a-0011-4000-8000-000000000002",
+			"name": "Get many",
+			"type": "@polidataverse/n8n-nodes-1c.oneC",
+			"typeVersion": 3,
+			"position": [300, 0],
+			"parameters": {
+				"resource": "record",
+				"operation": "getMany",
+				"object": { "__rl": true, "mode": "name", "value": "Catalog_Номенклатура" },
+				"searchText": "samsung"
+			},
+			"credentials": { "oneCODataApi": { "id": "e2eODataConnect1", "name": "1C by connector" } }
+		},
+		{
+			"id": "0b5c1e0a-0011-4000-8000-000000000003",
+			"name": "New client",
+			"type": "@polidataverse/n8n-nodes-1c.oneC",
+			"typeVersion": 3,
+			"position": [600, 0],
+			"parameters": {
+				"resource": "record",
+				"operation": "create",
+				"object": { "__rl": true, "mode": "name", "value": "Catalog_Контрагенты" },
+				"sourceId": "e2e-connector",
+				"columns": {
+					"mappingMode": "defineBelow",
+					"value": { "Description": "Client nou SRL" },
+					"matchingColumns": [],
+					"schema": []
+				}
+			},
+			"credentials": { "oneCODataApi": { "id": "e2eODataConnect1", "name": "1C by connector" } }
+		},
+		{
+			"id": "0b5c1e0a-0011-4000-8000-000000000004",
+			"name": "Run query",
+			"type": "@polidataverse/n8n-nodes-1c.oneC",
+			"typeVersion": 3,
+			"position": [900, 0],
+			"parameters": {
+				"resource": "system",
+				"operation": "runQuery",
+				"queryText": "ВЫБРАТЬ КОЛИЧЕСТВО(*) КАК Всего ИЗ Документ.ЗаказКлиента КАК Т"
+			},
+			"credentials": { "oneCODataApi": { "id": "e2eODataConnect1", "name": "1C by connector" } }
+		}
+	]
+}

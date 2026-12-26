@@ -28,6 +28,7 @@ const RECEIPTS = 'Document_ПриобретениеТоваровУслуг';
 const STOCK = 'AccumulationRegister_ТоварыНаСкладах';
 const RATES = 'InformationRegister_КурсыВалют';
 const LEDGER = 'AccountingRegister_Хозрасчетный';
+const ACCOUNTS = 'ChartOfAccounts_Хозрасчетный';
 
 const SCRIPTS = path.resolve(__dirname, '../../../test/real-1c/trade');
 const script = (name: string, ...more: string[]) =>
@@ -40,6 +41,20 @@ if (IS_ONEC_REAL) {
 const credentials = (username = 'n8n') => ({
 	oneCODataApi: { baseUrl: `${REAL}${TRADE_BASE}`, username, password: '', access: 'readWrite' },
 });
+
+/** A request of another program, as the user Интеграция. */
+async function other(method: string, address: string, body?: IDataObject | string) {
+	const response = await fetch(`${REAL}${TRADE_BASE}/${encodeURI(address)}?$format=json`, {
+		method,
+		headers: {
+			Authorization: `Basic ${Buffer.from('Интеграция:').toString('base64')}`,
+			'Content-Type': 'application/json',
+		},
+		body: typeof body === 'object' ? JSON.stringify(body) : body,
+	});
+	assert.ok(response.ok, `${method} ${address}: ${response.status}`);
+}
+const at = (set: string, key: unknown) => `odata/standard.odata/${set}(guid'${String(key)}')`;
 
 interface Call extends ExecuteContextOptions {
 	user?: string;
@@ -84,9 +99,10 @@ const goods = (item: string | string[], count: number): IDataObject => ({
 	'Товары.Сумма': 10,
 });
 
+/** Each call is one poll of the same trigger. `gaps` gets the errors that it shows while it goes on. */
 function trigger(events: string[], objects = [ORDERS], options: IDataObject = {}) {
 	const staticData: IDataObject = {};
-	return async () => {
+	return async (gaps?: string[]) => {
 		const parameters = { objects, events, options: { includeOwn: true, ...options } };
 		const fn = createPollContext({
 			typeVersion: 2,
@@ -94,6 +110,10 @@ function trigger(events: string[], objects = [ORDERS], options: IDataObject = {}
 			staticData,
 			credentials: credentials(),
 		});
+		fn.__emitError = (error) => {
+			if (gaps === undefined) throw error;
+			gaps.push(error.message);
+		};
 		const items = await oneCTriggerV2.poll.call(fn);
 		return (items?.[0] ?? []).map(({ json }) => [json.Ref_Key, (json._events as string[]).join()]);
 	};
@@ -123,6 +143,12 @@ test(
 		assert.deepEqual(await created(), [[draft, 'created']]);
 		assert.deepEqual(await posted(), []);
 		assert.deepEqual(await compared(), [[client, 'created']]);
+		await run(
+			record('update', CLIENTS, { record: client, ...fields({ НаименованиеПолное: 'x' }) }),
+		);
+		assert.deepEqual(await compared(), [[client, 'changed']]);
+		await other('DELETE', at(CLIENTS, client));
+		assert.deepEqual(await compared(), [[client, 'deleted']]);
 		await run(record('changeState', ORDERS, { record: draft, state: 'posted' }));
 		assert.deepEqual(await posted(), [[draft, 'posted']]);
 		assert.match(
@@ -192,6 +218,50 @@ test('Create or Update makes a client once, then changes it', T, async () => {
 	const [changed] = await save('Nou și bun SRL');
 	assert.deepEqual([made._created, changed._created], [true, false]);
 	assert.deepEqual([changed.Ref_Key, changed.Description], [made.Ref_Key, 'Nou și bun SRL']);
+});
+
+test('six orders at once for one new client give one client', T, async () => {
+	const КодФискальный = '1016600008888';
+	const save = record('createOrUpdate', CLIENTS, {
+		...fields({ Description: 'Șase SRL', КодФискальный }, ['КодФискальный']),
+	});
+	// The Training version has one session, so some of the six may hear that 1C is busy.
+	const six = await Promise.allSettled(Array.from({ length: 6 }, () => run(save)));
+	for (const one of six) {
+		if (one.status === 'rejected') assert.match(String(one.reason), /1C is busy/);
+	}
+	const made = six.flatMap((one) => (one.status === 'fulfilled' ? one.value : []));
+	const more = filters(['КодФискальный', 'eq', КодФискальный]);
+	const saved = await run(record('getMany', CLIENTS, more));
+	assert.deepEqual([saved.length, made.filter(({ _created }) => _created).length], [1, 1]);
+	assert.ok(made.every(({ Ref_Key }) => Ref_Key === saved[0].Ref_Key));
+});
+
+test('a copy, and records of several kinds saved together', T, async () => {
+	const source = { startFrom: 'copy', sourceRecord: 'ЗК00-000002', sourceId: 'v3-copy' };
+	const [copy] = await run(
+		record('create', ORDERS, { ...source, ...fields({ Комментарий: 'copie' }) }),
+	);
+	const [origin] = await run(record('get', ORDERS, { record: 'ЗК00-000002' }));
+	assert.deepEqual([copy.Комментарий, copy.Posted], ['copie', false]);
+	const goodsOf = ({ Товары }: IDataObject) =>
+		(Товары as IDataObject[]).map((row) => [row.Номенклатура_Key, row.Количество]);
+	assert.deepEqual(goodsOf(copy), goodsOf(origin));
+
+	const client = { КодФискальный: '1016600007777', Description: 'Împreună SRL' };
+	const line = { Номенклатура: '000000011', Количество: 1, Цена: 5, Сумма: 5 };
+	const records = [
+		{ object: CLIENTS, match: ['КодФискальный'], data: client },
+		{ object: ORDERS, sourceId: 'v3-together', post: true, data: { Товары: [line] } },
+		{ object: RATES, data: { Period: '2026-12-21', Валюта: 'EUR', Курс: 19.5, Кратность: 1 } },
+	];
+	const together = record('saveTogether', '', { records });
+	const results = async () => (await run(together)).map((row) => row.result);
+	assert.deepEqual(await results(), ['created', 'created', 'saved']);
+	assert.notEqual((await results())[1], 'created');
+	const rate = filters(['Period', 'eq', '2026-12-21']);
+	const [saved] = await run(register('getRows', RATES, { view: 'records', ...rate }));
+	assert.equal(saved.Курс, 19.5);
 });
 
 test('a posted document is changed in one step, and its stock follows', T, async () => {
@@ -285,3 +355,46 @@ test('an order that is created and posted at once starts the workflow once', T, 
 	await run(record('changeState', ORDERS, { record: key, state: 'marked' }));
 	assert.deepEqual(await poll(), [[key, 'unposted,marked']]);
 });
+
+test(
+	'an account beside an order is compared, because the extension does not record it',
+	T,
+	async () => {
+		const poll = trigger(['created', 'changed'], [ORDERS, ACCOUNTS]);
+		assert.deepEqual(await poll(), []);
+		const [{ Ref_Key: key }] = await run(order('v3-beside'));
+		const [account] = await run(record('getMany', ACCOUNTS, { limit: 1 }));
+		await other('PATCH', at(ACCOUNTS, account.Ref_Key), { Description: 'Cont nou' });
+		assert.deepEqual(await poll(), [
+			[key, 'created'],
+			[account.Ref_Key, 'changed'],
+		]);
+		assert.match(
+			(await failure(trigger(['posted', 'marked'], [ACCOUNTS])())).message,
+			/can be watched only for Created, Changed and Deleted\.$/,
+		);
+	},
+);
+
+test(
+	'Safe mode stops a new trigger; a running one says so, and later what it missed',
+	T,
+	async (t) => {
+		const setSafeMode = (mode: string) => other('POST', 'hs/setup/extension', mode);
+		t.after(() => setSafeMode('unsafe'));
+		const running = trigger(['created']);
+		await running();
+		const [{ Ref_Key: waiting }] = await run(order('v3-before-safe'));
+		await setSafeMode('safe');
+		const gaps: string[] = [];
+		assert.deepEqual(await running(gaps), []);
+		assert.match(gaps.join(), /^The extension runs in safe mode\./);
+		for (const poll of [running, trigger(['created'])]) {
+			assert.match((await failure(poll())).message, /^The extension runs in safe mode\./);
+		}
+		await setSafeMode('unsafe');
+		assert.deepEqual(await running(gaps), [[waiting, 'created']]);
+		assert.match(gaps[1], /^1C answered without the extension for a while\./);
+		assert.deepEqual([await running(gaps), gaps.length], [[], 2]);
+	},
+);
