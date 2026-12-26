@@ -16,6 +16,7 @@ import {
 	pollExtension,
 	readRecords,
 	readRows,
+	readVersions,
 	RECORDS_AT_ONCE,
 	RECORDS_PER_RUN,
 	watched,
@@ -224,6 +225,8 @@ async function sampleOf(
 	const now = nowLocal(client.creds.timeZone || client.fn.getTimezone());
 	const items: IDataObject[] = [];
 	for (const [set, way] of Object.entries(ways)) {
+		// Too many records to compare are refused here too.
+		if (way === 'compare' && !(model instanceof OneCError)) await readVersions(client, set);
 		const events = eventsOf(set, form.events);
 		const event = events.find((one) => one !== 'deleted') ?? 'deleted';
 		for (const record of await newest(client, model, set, way, event, form.fields)) {

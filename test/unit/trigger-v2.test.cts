@@ -286,6 +286,23 @@ test('without a web server an event brings its key alone', T, async (t) => {
 		},
 	]);
 	assert.equal(reads(mock).length, 0);
+	// A test run finds the newest keys with a query.
+	const { status, body } = extension.info();
+	const row = [IDS.orderPosted, ORDERS];
+	const answer = { ...(body as object), columns: ['Ref_Key', 'Ref_Type'], rows: [row] };
+	extension.info = () => ({ status, body: answer });
+	const [sample] = (await it.poll({ see, mode: 'manual' })) ?? [];
+	assert.deepEqual(
+		{ ...sample, _time: '' },
+		{
+			Ref_Key: IDS.orderPosted,
+			_object: ORDERS,
+			_time: '',
+			_user: 'n8n',
+			_events: ['created'],
+			_watch: 'extension',
+		},
+	);
 	// Accounts are not recorded by the extension, and to compare them needs OData.
 	it.parameters.objects = [ACCOUNTS];
 	it.parameters.events = ['created'];
@@ -699,6 +716,16 @@ test(
 		assert.equal(gone._watch, 'compare');
 	},
 );
+
+test('a test run refuses too many records to compare, as the trigger does', T, async (t) => {
+	const { mock, url } = await startBase(t);
+	const [client] = mock.state.rows.get(CLIENTS) ?? [];
+	mock.state.rows.set(CLIENTS, Array<typeof client>(20_001).fill(client));
+	const it = trigger(url, [CLIENTS], ['created'], { watch: 'compare' });
+	const message = /^Catalog_Контрагенты has 20001 records, and at most 20000 can be compared\./;
+	await assert.rejects(it.poll({ mode: 'manual' }), { message });
+	await assert.rejects(it.poll(), { message });
+});
 
 test('a test run for Posted shows posted documents', T, async (t) => {
 	const { url } = await startBase(t);

@@ -199,14 +199,11 @@ async function extensionSample(
 	});
 }
 
-/** Compares the key and version of every record with those of the last poll. Works with any 1C, without an extension. */
-export async function pollByComparing(
-	fn: IPollFunctions,
+/** The key and version of every record. */
+export async function readVersions(
 	client: ClientContext,
-	model: ODataModel,
-): Promise<INodeExecutionData[]> {
-	const set = watched(model, fn.getNodeParameter('compareSet', ''));
-	const events = chosen(fn, 'compareEvents', ['new', 'changed']);
+	set: string,
+): Promise<Map<string, string>> {
 	// All in one answer: between two pages a record could move from one to the other.
 	const { json } = await odataRequest(client, {
 		method: 'GET',
@@ -229,11 +226,19 @@ export async function pollByComparing(
 			message: `${set} has ${count} records, and at most ${COMPARE_MAX} can be compared. Watch it with the 1C extension, or documents by their date.`,
 		});
 	}
-	if (fn.getMode() === 'manual') return await sample(client, model, set, 'new');
+	return new Map(rows.map((row) => [String(row.Ref_Key).toLowerCase(), String(row.DataVersion)]));
+}
 
-	const now = new Map(
-		rows.map((row) => [String(row.Ref_Key).toLowerCase(), String(row.DataVersion)]),
-	);
+/** Compares the key and version of every record with those of the last poll. Works with any 1C, without an extension. */
+export async function pollByComparing(
+	fn: IPollFunctions,
+	client: ClientContext,
+	model: ODataModel,
+): Promise<INodeExecutionData[]> {
+	const set = watched(model, fn.getNodeParameter('compareSet', ''));
+	const events = chosen(fn, 'compareEvents', ['new', 'changed']);
+	const now = await readVersions(client, set);
+	if (fn.getMode() === 'manual') return await sample(client, model, set, 'new');
 
 	const data = fn.getWorkflowStaticData('node');
 	const id = `${client.creds.origin}${client.creds.basePath}\n${set}`;
