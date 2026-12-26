@@ -7,7 +7,7 @@
 			"typeVersion": 1,
 			"position": [-20, -270],
 			"parameters": {
-				"content": "## Daily sales report\n1. In 1C open the sales report, set it up as you like it and save the settings (Сохранить вариант отчета).\n2. In the 1C node choose your credential, the report and these settings. It needs the 1C extension.\n3. In Send Email choose your mail credential, the sender and who gets it.\n4. Press Execute once, then Publish. In Settings of the workflow check the time zone: it runs at 8:00 there.",
+				"content": "## Daily sales report\n1. In 1C open the sales report, set it up as you like it and save the settings for all users.\n2. In the 1C node choose your credential, the report and these settings. It needs the 1C extension.\n3. In Send Email choose your mail credential, the sender and who gets it.\n4. Press Execute once, then Publish. In Settings of the workflow check the time zone: it runs at 8:00 there.",
 				"width": 640,
 				"height": 220
 			}
