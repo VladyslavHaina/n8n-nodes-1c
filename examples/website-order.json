@@ -5,11 +5,11 @@
 			"name": "Set Up",
 			"type": "n8n-nodes-base.stickyNote",
 			"typeVersion": 1,
-			"position": [-20, -320],
+			"position": [-20, -360],
 			"parameters": {
-				"content": "## Website order with customer\n1. In both 1C nodes choose your credential (Access: Read and write) and your own objects. Another object empties the form: fill it again. The same object: press the round arrow beside Values to Send.\n2. In the webhook choose a Header Auth credential, and give its name and value to the website.\n3. The website sends one order as `{\"order_number\": \"1042\", \"customer\": {\"name\", \"fiscal_code\"}, \"items\": [{\"sku\", \"quantity\", \"price\"}]}`.\n4. `[0]` in a table column stands for every row. The node counts no sums and no VAT: give them.\n5. The order is saved as a draft. Turn on Post Document when the figures are right.",
-				"width": 800,
-				"height": 270
+				"content": "## Website order with customer\n1. In the three 1C nodes choose your credential (Access: Read and write) and your own objects. Another object empties the form: fill it again. The same object: press the round arrow beside Values to Send.\n2. In the webhook choose a Header Auth credential, and give its name and value to the website.\n3. The website sends one order as `{\"order_number\": \"1042\", \"customer\": {\"name\", \"fiscal_code\"}, \"items\": [{\"sku\", \"quantity\", \"price\"}]}`.\n4. A customer that 1C has stays as it is: anybody can type the fiscal code of a firm. The typed name goes into the comment of the order.\n5. `[0]` in a table column stands for every row. The node counts no sums and no VAT: give them.\n6. The order is saved as a draft. Turn on Post Document when the figures are right.",
+				"width": 900,
+				"height": 310
 			}
 		},
 		{
@@ -27,25 +27,91 @@
 			}
 		},
 		{
-			"name": "Customer",
+			"name": "Find the Customer",
 			"type": "@polidataverse/n8n-nodes-1c.oneC",
 			"typeVersion": 3,
-			"position": [260, 0],
+			"position": [220, 0],
+			"alwaysOutputData": true,
 			"parameters": {
 				"resource": "record",
-				"operation": "createOrUpdate",
+				"operation": "getMany",
 				"object": {
 					"__rl": true,
 					"mode": "list",
 					"value": "Catalog_Контрагенты"
 				},
+				"searchText": "",
+				"filters": {
+					"conditions": [
+						{
+							"field": {
+								"__rl": true,
+								"mode": "list",
+								"value": "КодФискальный"
+							},
+							"operator": "eq",
+							"value": "={{ $json.body.customer.fiscal_code || 'none' }}"
+						}
+					]
+				},
+				"returnAll": false,
+				"limit": 2,
+				"simplify": true,
+				"options": {}
+			}
+		},
+		{
+			"name": "Is It in 1C?",
+			"type": "n8n-nodes-base.if",
+			"typeVersion": 2.2,
+			"position": [440, 0],
+			"parameters": {
+				"conditions": {
+					"options": {
+						"caseSensitive": true,
+						"leftValue": "",
+						"typeValidation": "strict",
+						"version": 2
+					},
+					"conditions": [
+						{
+							"id": "2f6c0a52-0e0b-4b58-a7a7-6a4de6c7b501",
+							"leftValue": "={{ $json.Ref_Key }}",
+							"rightValue": "",
+							"operator": {
+								"type": "string",
+								"operation": "notEmpty",
+								"singleValue": true
+							}
+						}
+					],
+					"combinator": "and"
+				},
+				"options": {}
+			}
+		},
+		{
+			"name": "New Customer",
+			"type": "@polidataverse/n8n-nodes-1c.oneC",
+			"typeVersion": 3,
+			"position": [660, 160],
+			"parameters": {
+				"resource": "record",
+				"operation": "create",
+				"object": {
+					"__rl": true,
+					"mode": "list",
+					"value": "Catalog_Контрагенты"
+				},
+				"startFrom": "empty",
+				"sourceId": "={{ $('Order from the Website').item.json.body.customer.fiscal_code ? 'shop-customer-' + $('Order from the Website').item.json.body.customer.fiscal_code : '' }}",
 				"columns": {
 					"mappingMode": "defineBelow",
 					"value": {
-						"Description": "={{ $json.body.customer.name }}",
-						"КодФискальный": "={{ $json.body.customer.fiscal_code }}"
+						"Description": "={{ $('Order from the Website').item.json.body.customer.name }}",
+						"КодФискальный": "={{ $('Order from the Website').item.json.body.customer.fiscal_code }}"
 					},
-					"matchingColumns": ["КодФискальный"],
+					"matchingColumns": [],
 					"schema": [
 						{
 							"id": "Description",
@@ -78,7 +144,7 @@
 			"name": "Order",
 			"type": "@polidataverse/n8n-nodes-1c.oneC",
 			"typeVersion": 3,
-			"position": [520, 0],
+			"position": [880, 0],
 			"parameters": {
 				"resource": "record",
 				"operation": "create",
@@ -94,6 +160,7 @@
 					"value": {
 						"Контрагент": "={{ $json.Ref_Key }}",
 						"СуммаДокумента": "={{ $('Order from the Website').item.json.body.items.reduce((sum, row) => sum + row.quantity * row.price, 0) }}",
+						"Комментарий": "=Website order {{ $('Order from the Website').item.json.body.order_number }}, {{ $('Order from the Website').item.json.body.customer.name }}",
 						"Товары.Номенклатура": "={{ $('Order from the Website').item.json.body.items[0].sku }}",
 						"Товары.Количество": "={{ $('Order from the Website').item.json.body.items[0].quantity }}",
 						"Товары.Цена": "={{ $('Order from the Website').item.json.body.items[0].price }}",
@@ -119,6 +186,16 @@
 							"canBeUsedToMatch": true,
 							"display": true,
 							"type": "number",
+							"removed": false
+						},
+						{
+							"id": "Комментарий",
+							"displayName": "Комментарий",
+							"required": false,
+							"defaultMatch": false,
+							"canBeUsedToMatch": false,
+							"display": true,
+							"type": "string",
 							"removed": false
 						},
 						{
@@ -169,7 +246,7 @@
 			"name": "Answer the Website",
 			"type": "n8n-nodes-base.respondToWebhook",
 			"typeVersion": 1.5,
-			"position": [780, 0],
+			"position": [1100, 0],
 			"parameters": {
 				"respondWith": "json",
 				"responseBody": "={{ { order: $json.Number, key: $json.Ref_Key, repeated: $json._replayed === true } }}",
@@ -182,14 +259,43 @@
 			"main": [
 				[
 					{
-						"node": "Customer",
+						"node": "Find the Customer",
 						"type": "main",
 						"index": 0
 					}
 				]
 			]
 		},
-		"Customer": {
+		"Find the Customer": {
+			"main": [
+				[
+					{
+						"node": "Is It in 1C?",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Is It in 1C?": {
+			"main": [
+				[
+					{
+						"node": "Order",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "New Customer",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"New Customer": {
 			"main": [
 				[
 					{
