@@ -165,7 +165,7 @@ export async function linkKey(
 	near: Near = [],
 ): Promise<string> {
 	if (value === null || value === undefined || value === '') return EMPTY_GUID;
-	const target = navigationTargetSet(model, owner, link);
+	const target = navigationTargetSet(model, owner, link) ?? sideTarget(model, owner, link);
 	const { set = target, key, wanted } = meant(ctx, value, label);
 	if (target !== undefined && set !== target) throw wrongKind(label, set, [target]);
 	if (key !== undefined) return key;
@@ -176,6 +176,12 @@ export async function linkKey(
 	}
 	// A folder can only be a parent, and only a folder can be one.
 	return (await find(ctx, model, [set], wanted, { label, folder: link === 'Parent', near })).key;
+}
+
+/** Totals of an accounting register have the field Currency, and 1C describes only the links CurrencyDr and CurrencyCr. */
+function sideTarget(model: ODataModel, set: string, link: string): string | undefined {
+	if (setKind(set) !== 'accountingRegister') return undefined;
+	return navigationTargetSet(model, set, `${link.replace(/Balanced$/, '')}Dr`);
 }
 
 /**

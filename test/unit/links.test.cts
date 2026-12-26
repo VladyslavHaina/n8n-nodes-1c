@@ -930,3 +930,18 @@ test('what is found stays with the execution, whatever context a runner gets', T
 	await recordKey({ ...ctx, root: {} }, CLIENTS, 'Alfa-Trade SRL', 'Record');
 	assert.equal(lookups(mock).length, 2);
 });
+
+test('a field of accounting totals takes the link of its debit side', T, async (t) => {
+	const mock = await start(t);
+	const { ctx } = context(mock, {});
+	const model = await ctx.model();
+	const ledger = 'AccountingRegister_Хозрасчетный';
+	const key = await linkKey(ctx, model, ledger, 'AccountDr', '216', 'Account');
+	for (const link of ['Account', 'AccountBalanced']) {
+		assert.equal(await linkKey(ctx, model, ledger, link, '216', link), key);
+	}
+	await assert.rejects(
+		linkKey(ctx, model, ledger, 'Валюта', 'EUR', 'Валюта'),
+		fails('INVALID_INPUT', /^Валюта: give the key .* not published for OData/),
+	);
+});
