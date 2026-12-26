@@ -53,6 +53,7 @@ import {
 	chosenFields,
 	chunks,
 	filterOf,
+	inOrder,
 	isSimple,
 	limitsOf,
 	namesIfPossible,
@@ -224,7 +225,7 @@ function output(row: Row, t: Target, toolMode: boolean, keep?: Set<string>): IDa
 		const lines = named[name];
 		// 1C gives a table row the Ref_Key of its object in a list, and not when the object is read or written by key.
 		if (Array.isArray(lines)) {
-			named[name] = lines.map((line: unknown) =>
+			named[name] = inOrder(lines).map((line) =>
 				isRow(line) ? { Ref_Key: row.Ref_Key, ...withNames(line, types) } : line,
 			);
 		}
@@ -579,9 +580,10 @@ function written(
 	const json = output(answer, t, ctx.toolMode);
 	const warnings = differences(sent, answer, t.fields);
 	for (const [name, types] of t.sections) {
-		const [lines, back] = [sent[name], answer[name]];
+		const lines = sent[name];
+		const back = Array.isArray(answer[name]) ? inOrder(answer[name]) : [];
 		// A table that came back with all its rows is compared cell by cell.
-		if (!Array.isArray(lines) || !Array.isArray(back) || back.length !== lines.length) continue;
+		if (!Array.isArray(lines) || back.length !== lines.length) continue;
 		lines.forEach((line: Row, row) => {
 			const stored = isRow(back[row]) ? back[row] : {};
 			warnings.push(...differences(line, stored, types, `${name}, row ${row + 1}, `));
