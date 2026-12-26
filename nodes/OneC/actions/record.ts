@@ -116,6 +116,8 @@ const MAX_NAMES = 30;
 const BATCH_KINDS = new Set<SetKind>(['catalog', 'document']);
 const SAFE = 'Running it again is safe.';
 // A second run finds an unposted document and leaves it so.
+const EARLIER =
+	'An earlier run saved this record, and the data of this run was not used. Change it with Update, then post it.';
 const POST_FIRST = 'Post it yourself before you run this again.';
 const POSTED =
 	'The document is posted. Set it to Unposted with Change State, update it, then set it to Posted. With the 1C extension this is one step.';
@@ -600,7 +602,9 @@ async function create(ctx: ActionContext): Promise<INodeExecutionData[]> {
 		: more === null
 			? await createOnce(ctx, t, key, data)
 			: await createFilled(ctx, t, key, data, more);
-	return [{ json: post ? { ...json, ...(await postSaved(ctx, t, key)) } : json }];
+	// createOnce also finds what this run itself has saved, after an answer that got lost.
+	const earlier = existing !== undefined || (more !== null && json._replayed === true);
+	return [{ json: post ? { ...json, ...(await postSaved(ctx, t, key, earlier)) } : json }];
 }
 
 /** What only the extension can do with a record: basedOn or copyOf, and added. */
@@ -658,8 +662,13 @@ async function createOnce(
 	return { ...written(ctx, t, key, data, recovered), _replayed: true };
 }
 
-/** Posts a document this run has just saved. A failure must say that the document stays in 1C, unposted. */
-async function postSaved(ctx: ActionContext, t: Target, key: string): Promise<IDataObject> {
+/** Posts a document that this run, or an `earlier` one, has saved. A failure must say that it stays in 1C, unposted. */
+async function postSaved(
+	ctx: ActionContext,
+	t: Target,
+	key: string,
+	earlier = false,
+): Promise<IDataObject> {
 	const posted = await setPosted(ctx, t, key, true).catch(async (error: unknown) => {
 		// 1C may have posted it and only the answer was lost.
 		const path = keyPath(t.set, key);
@@ -668,7 +677,7 @@ async function postSaved(ctx: ActionContext, t: Target, key: string): Promise<ID
 		if (error instanceof OneCError) {
 			const state = now ? 'but not posted.' : 'but may not be posted. Check it in 1C.';
 			const reason = error.message.replace(` ${NOTHING_SAVED}`, '');
-			error.message = `${reason} The document is saved in 1C ${state}`;
+			error.message = `${reason} The document is saved in 1C ${state}${earlier ? ` ${EARLIER}` : ''}`;
 		}
 		throw error;
 	});
