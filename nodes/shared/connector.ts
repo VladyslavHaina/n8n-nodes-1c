@@ -48,7 +48,7 @@ interface Poll {
 	wake: () => void;
 }
 
-const REFUSALS = ['no-web', 'user'];
+const REFUSALS = ['no-web', 'refused'];
 const EMPTY = Buffer.alloc(0);
 
 /** One JSON line, then the bytes as they are. 1C reads and writes this without Base64. */

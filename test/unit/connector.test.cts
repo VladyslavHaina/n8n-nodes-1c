@@ -211,7 +211,7 @@ test('no answer, a second base, an answer above the limit', async () => {
 test('a refusal of 1C keeps its word and its reason, any other word is a failure', async () => {
 	for (const [code, expected] of [
 		['no-web', 'no-web'],
-		['user', 'user'],
+		['refused', 'refused'],
 		[undefined, 'failed'],
 		['key', 'failed'],
 	]) {
@@ -417,7 +417,7 @@ test(
 
 test('an AI agent does not learn how 1C is connected', TIMEOUT, async (t) => {
 	const site = await startSite(t);
-	const refusal = { error: 'Put the user Анна into the credential', code: 'user' };
+	const refusal = { error: 'Put the user Анна into the credential', code: 'refused' };
 	t.after(startOneC(site.url, KEY, () => refusal));
 	const request = { method: 'GET', path: 'shop/orders' };
 	const person = await failure(hsRequest(node(site.url), request));
@@ -466,7 +466,7 @@ test('Test of the credential asks the extension, and says what is wrong', TIMEOU
 		await press(),
 		/^Nothing answers.*let the web server of 1C serve extension services/,
 	);
-	answer = { error: 'x', code: 'user' };
+	answer = { error: 'x', code: 'refused' };
 	assert.match(await press(), /^1C did not answer.*another 1C user is chosen there/);
 	assert.match(
 		await press({ connectorSecret: 'x'.repeat(64) }),

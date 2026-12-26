@@ -91,7 +91,7 @@ test('each word of the connector has its code, and only a lost answer leaves a w
 		/last called n8n at 2026-12-25 10:00/,
 	);
 	assert.equal(say('failed', 'Нет сервера').oneCMessage, 'Нет сервера');
-	assert.equal(say('user', 'Put the user into it').message, 'Put the user into it');
+	assert.equal(say('refused', 'Put the user into it').message, 'Put the user into it');
 });
 
 test('parseODataError reads the JSON and XML error bodies of 1C', () => {

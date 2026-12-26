@@ -481,7 +481,7 @@ export function mapConnectorError(
 			});
 		case 'no-web':
 			return oneCError('NOT_SUPPORTED', { message: NO_WEB_SERVER });
-		case 'user':
+		case 'refused':
 			return oneCError('AUTH_FAILED', { message: said });
 		case 'too-large':
 			return oneCError('RESPONSE_TOO_LARGE');
