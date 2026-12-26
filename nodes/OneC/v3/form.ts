@@ -1,5 +1,6 @@
 import type { IExecuteFunctions, INodeExecutionData } from 'n8n-workflow';
 import type { AddedField, ObjectInfo } from '../../shared/describe';
+import { ADDED_TABLES } from '../../shared/describe';
 import { invalid, isRow, parseJson } from '../../shared/odata/errors';
 import { fromLink } from '../../shared/odata/links';
 import {
@@ -116,7 +117,7 @@ const DRAGGED = new RegExp(String.raw`^=\s*\{\{\s*${PATH}\s*\}\}\s*$`, 'u');
 /** What a column of a table gives: a value for each row, or one for all of them. */
 interface Column {
 	cells: unknown;
-	/** It is an expression, so nothing in it means that the input lacks something. */
+	/** It is an expression, or a column of the input, so nothing in it means that the input lacks something. */
 	isExpression: boolean;
 	/** The list that its rows come from is not in the input. */
 	isLost?: boolean;
@@ -239,15 +240,22 @@ export interface FormData {
 	added: Record<string, unknown>;
 	/** How many rows each table got. */
 	rows: Record<string, number>;
-	/** Fields of the record whose expression gave nothing. */
+	/** Fields of the record whose expression gave nothing, or that are empty in the input of Map Automatically. */
 	blank: Set<string>;
 	/**
 	 * Tables without rows, and why: the input lacks the list of their expressions, or has it without rows. With Map
-	 * Automatically the item itself has an empty list.
+	 * Automatically the item itself has no rows for them.
 	 */
 	rowless: Map<string, 'lost' | 'empty' | 'mapped'>;
-	/** By table and column, the numbers of the rows in which an expression gave nothing. */
+	/** By table and column, the numbers of the rows in which an expression gave nothing, or the input has nothing. */
 	holes: Map<string, Map<string, number[]>>;
+	/** Map Automatically: the values are the fields of the input item. */
+	automatic: boolean;
+	/** What the item lacks: fields of the form, and columns of the tables that have rows. */
+	missing: Set<string>;
+	/** Fields of the item that the form does not know, and titles of fields that the item has by their inner name too. */
+	unused: string[];
+	twice: string[];
 }
 
 /** The Fields form with More Fields (JSON), which wins: fields of the record, and tables put together from columns. */
@@ -261,11 +269,8 @@ export function formData(ctx: ActionContext, parameter: string): FormData {
 	const schema = new Map(
 		(Array.isArray(form.schema) ? form.schema.filter(isRow) : []).map((entry) => [entry.id, entry]),
 	);
-	const values = automatic
-		? fromInput(fn.getInputData()[itemIndex].json, schema)
-		: isRow(form.value)
-			? form.value
-			: {};
+	const input = automatic ? fromInput(fn.getInputData()[itemIndex].json, schema) : undefined;
+	const values = input?.values ?? (isRow(form.value) ? form.value : {});
 	const result: FormData = {
 		data: {},
 		match: Array.isArray(form.matchingColumns) ? form.matchingColumns.map(String) : [],
@@ -274,6 +279,10 @@ export function formData(ctx: ActionContext, parameter: string): FormData {
 		blank: new Set(),
 		rowless: new Map(),
 		holes: new Map(),
+		automatic,
+		missing: new Set(),
+		unused: input ? unusedOf(ctx, parameter, input.unknown) : [],
+		twice: input?.twice ?? [],
 	};
 	const tables = new Map<string, Map<string, Column>>();
 	for (const [name, value] of Object.entries(values)) {
@@ -291,10 +300,14 @@ export function formData(ctx: ActionContext, parameter: string): FormData {
 			if (!isEmpty(value)) result.sourceId = value;
 		} else if (column === undefined) {
 			if (!isEmpty(value)) result.data[name] = value;
-			if (textOf(value) === '' && isExpression(raw[name])) result.blank.add(name);
+			if (textOf(value) === '' && (automatic || isExpression(raw[name]))) {
+				result.blank.add(bareOf(name));
+			}
 		} else {
-			const label = labelOf(schema, name);
-			const cells = columnValues(fn, raw[name], value, itemIndex, label.join('.'));
+			const label = labelOf(schema, name).join('.');
+			const cells = automatic
+				? { cells: value, isExpression: true }
+				: columnValues(fn, raw[name], value, itemIndex, label);
 			const columns = tables.get(table) ?? new Map<string, Column>();
 			tables.set(table, columns.set(column, cells));
 		}
@@ -306,29 +319,40 @@ export function formData(ctx: ActionContext, parameter: string): FormData {
 		const isLost = !hasList && all.some((column) => column.isLost);
 		const lines = isLost ? undefined : linesOf(table, columns, schema);
 		if (lines === undefined) {
-			if (!all.some((column) => column.isExpression)) continue;
+			if (automatic || !all.some((column) => column.isExpression)) continue;
 			result.rowless.set(table, 'lost');
 			result.rows[table] = 0;
 			continue;
 		}
 		result.data[table] = lines;
 		result.rows[table] = lines.length;
-		if (lines.length === 0) result.rowless.set(table, automatic ? 'mapped' : 'empty');
+		if (lines.length === 0) result.rowless.set(table, 'empty');
 		const holes = new Map<string, number[]>();
 		for (const [column, { cells, isExpression: isDynamic }] of columns) {
 			const empty = lines.flatMap((_, n) => (isEmpty(cellOf(cells, n)) ? [n + 1] : []));
-			if (isDynamic && empty.length > 0) holes.set(column, empty);
+			if (isDynamic && empty.length > 0) holes.set(bareOf(column), empty);
 		}
 		if (holes.size > 0) result.holes.set(table, holes);
 	}
+	if (automatic) {
+		const given = new Set(Object.keys(values).map(bareOf));
+		for (const id of [...schema.keys()].map(String)) {
+			const [table, column] = id.split('.');
+			if (column !== undefined && !result.rows[table]) result.rowless.set(table, 'mapped');
+			else if (!given.has(id)) result.missing.add(id);
+		}
+	}
 	for (const [name, value] of Object.entries(moreFields(ctx))) {
-		const bare = name.replace(/_Key$/, '');
+		const bare = bareOf(name);
 		delete result.data[bare];
 		delete result.data[`${bare}_Key`];
 		result.data[name] = value;
 		result.blank.delete(bare);
 		result.rowless.delete(name);
 		result.holes.delete(name);
+		for (const id of result.missing) {
+			if (id === bare || id.startsWith(`${name}.`)) result.missing.delete(id);
+		}
 		if (Array.isArray(value)) result.rows[name] = value.length;
 	}
 	return result;
@@ -343,35 +367,119 @@ function moreFields(ctx: ActionContext): Row {
 	);
 }
 
-/** What an input item has for the form; a table as a list of rows. */
-function fromInput(json: Row, schema: Map<unknown, Row>): Row {
-	const known = (name: string) => {
-		const bare = name.replace(/_Key$/, '');
-		return [name, bare, `${bare}_Key`].some((id) => schema.has(id));
-	};
+const bareOf = (name: string) => name.replace(/_Key$/, '');
+
+/**
+ * What the node's own answers have beside the fields of the form, and the number that n8n's Google Sheets node gives
+ * each row.
+ */
+const OWN = new Set([
+	...ADDED_TABLES,
+	'Представления',
+	'Presentations',
+	'Ref_Key',
+	'DataVersion',
+	'LineNumber',
+	'Posted',
+	'DeletionMark',
+	'IsFolder',
+	'Predefined',
+	'PredefinedDataName',
+	'Contacts',
+	'AddedFields',
+	'row_number',
+]);
+
+/** What the names in the input mean: the inner name of a field, else the title that the form shows for it. */
+function understood(names: string[], titles: Map<string, string>) {
+	const plain = (title: string) => titleOnly(title).trim().toLowerCase();
+	const byTitle = new Map<string, string[]>();
+	for (const [id, title] of titles) {
+		byTitle.set(plain(title), [...(byTitle.get(plain(title)) ?? []), id]);
+	}
+	const innerOf = (name: string) => [name, bareOf(name)].find((id) => titles.has(id));
+	const ids = new Map(names.filter(innerOf).map((name) => [name, name]));
+	const taken = new Set([...ids.keys()].map(innerOf));
+	const all = new Set(names);
+	const unknown: string[] = [];
+	const twice: string[] = [];
+	for (const name of names) {
+		const link = name.replace(/_(?:Name|Type)$/, '');
+		const isBeside = link !== name && (all.has(link) || all.has(`${link}_Key`));
+		if (ids.has(name) || name.startsWith('_') || OWN.has(name) || isBeside) continue;
+		const [id, ...others] = byTitle.get(plain(name)) ?? [];
+		if (id === undefined || others.length > 0) unknown.push(name);
+		else if (taken.has(id)) twice.push(name);
+		else {
+			taken.add(id);
+			ids.set(name, id);
+		}
+	}
+	return { ids, unknown, twice };
+}
+
+/** What an input item has for the form, by its names; a table as a list for each column. */
+function fromInput(json: Row, schema: Map<unknown, Row>) {
+	const titles = new Map<string, string>();
+	const tables = new Map<string, Map<string, string>>();
+	for (const id of [...schema.keys()].map(String)) {
+		titles.set(id, titleIn(schema, id));
+		const [table, column] = id.split('.');
+		if (column === undefined) continue;
+		const [title, own] = labelOf(schema, id);
+		titles.set(table, title);
+		tables.set(table, (tables.get(table) ?? new Map<string, string>()).set(column, own));
+	}
+	const { ids, unknown, twice } = understood(Object.keys(json), titles);
 	const values: Row = {};
-	for (const [name, value] of Object.entries(json)) {
-		if (known(name)) values[name] = value;
-		else if (Array.isArray(value)) {
-			const rows = value.filter(isRow);
-			const columns = new Set(rows.flatMap((row) => Object.keys(row)));
-			for (const column of columns) {
-				const id = `${name}.${column}`;
-				if (known(id)) values[id] = rows.map((row) => row[column]);
-			}
-			const first = [...schema.keys()].find((id) => String(id).startsWith(`${name}.`));
-			if (value.length === 0 && first !== undefined) values[String(first)] = [];
+	for (const [name, id] of ids) {
+		const value = json[name];
+		const columns = tables.get(id);
+		if (columns === undefined || !Array.isArray(value) || !value.every(isRow)) {
+			values[id] = value;
+			continue;
+		}
+		const cells = understood([...new Set(value.flatMap((row) => Object.keys(row)))], columns);
+		if (cells.unknown.length > 0)
+			throw unknownColumns(titles.get(id) ?? id, cells.unknown, columns);
+		twice.push(...cells.twice.map((column) => `${name}.${column}`));
+		// Rows in which nothing is known are rows all the same.
+		if (cells.ids.size === 0) cells.ids.set('', [...columns.keys()][0]);
+		for (const [column, own] of cells.ids) {
+			values[`${id}.${own}`] = value.map((row) => row[column]);
 		}
 	}
 	if (Object.keys(values).length === 0) {
 		throw invalid('The input item has no field of this form, so there is nothing to write.');
 	}
-	return values;
+	return { values, unknown, twice };
 }
 
-function titleIn(schema: Map<unknown, Row>, id: string): string {
-	return textOf(schema.get(id)?.displayName).replace(/ \*$| \(name or code\)/g, '');
+/** The titles that share the most pairs of letters with the names come first. */
+function unknownColumns(table: string, names: string[], columns: Map<string, string>): Error {
+	const pairs = (text: string) =>
+		[...text.toLowerCase()].map((letter, i, all) => letter + (all[i + 1] ?? ''));
+	const wanted = new Set(names.flatMap(pairs));
+	const likeness = (title: string) =>
+		pairs(title).filter((pair) => wanted.has(pair)).length / title.length;
+	const nearest = [...columns.values()].sort((a, b) => likeness(b) - likeness(a)).slice(0, 6);
+	return invalid(
+		`${table} has no column ${names.slice(0, 6).join(' or ')} in 1C. The nearest are ${nearest.join(', ')}. Rename it in the input, or take it out.`,
+	);
 }
+
+/** Without the fields of the item that other parameters use, such as the order number in the Source ID. */
+function unusedOf(ctx: ActionContext, parameter: string, names: string[]): string[] {
+	const wordsOf = (text: string) => text.split(/[^\p{L}\p{N}_]+/u).filter(Boolean);
+	const others = JSON.stringify({ ...ctx.fn.getNode().parameters, [parameter]: null });
+	const used = new Set(wordsOf((others.match(PARTS) ?? []).join(' ')));
+	return names.filter((name) => !wordsOf(name).every((word) => used.has(word)));
+}
+
+const titleOnly = (title: string) => title.replace(/ \*(?=$| \()| \(name or code\)/g, '');
+
+const titleIn = (schema: Map<unknown, Row>, id: string) =>
+	titleOnly(textOf(schema.get(id)?.displayName));
 
 /** The names of a table and its column as the form shows them. */
 function labelOf(schema: Map<unknown, Row>, id: string): string[] {
