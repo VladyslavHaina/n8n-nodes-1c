@@ -3,6 +3,7 @@ import { deepCopy } from 'n8n-workflow';
 import { MANUAL_SAMPLE } from '../shared/constants';
 import { EXTENSION_DOCS, extensionRequest, rowsOf } from '../shared/extension';
 import { invalid, isRow, OneCError, oneCError, PUBLISH_HINT } from '../shared/odata/errors';
+import { nowLocal } from '../shared/odata/literals';
 import type { ODataModel } from '../shared/odata/metadata';
 import { entityTypeOf, getModel, setKind } from '../shared/odata/metadata';
 import { linkOfName } from '../shared/odata/names';
@@ -48,31 +49,32 @@ interface Form {
 	/** Empty for the whole record. */
 	fields: string[];
 	includeOwn: boolean;
-	lookBackHours: unknown;
+	lookBackHours: IDataObject[string];
 }
 
-function listOf(value: unknown, message: string): string[] {
-	if (!Array.isArray(value)) throw invalid(message);
+function chosen(value: unknown, message: string): string[] {
+	if (!Array.isArray(value) || value.length === 0) throw invalid(message);
 	return [...new Set(value.map(String))];
 }
 
 function readForm(fn: IPollFunctions): Form {
-	const objects = listOf(fn.getNodeParameter('objects', []), 'Choose what to watch.');
-	const events = listOf(fn.getNodeParameter('events', []), 'Choose at least one event.');
+	const objects = chosen(fn.getNodeParameter('objects', []), 'Choose what to watch.');
+	const events = chosen(fn.getNodeParameter('events', []), 'Choose at least one event.');
 	const options = fn.getNodeParameter('options', {}) as IDataObject;
-	const watch = options.watch as Way | undefined;
-	if (objects.length === 0) throw invalid('Choose what to watch.');
-	if (events.length === 0) throw invalid('Choose at least one event.');
+	const { watch, fields = [], includeOwn, lookBackHours = 24 } = options;
 	const unknown = events.find((event) => !(event in LABELS));
 	if (unknown !== undefined) throw invalid(`Trigger On has no event ${unknown}.`);
-	if (watch !== undefined && !(watch in WAYS)) throw invalid(`Watch By has no way ${watch}.`);
+	if (watch !== undefined && !(String(watch) in WAYS)) {
+		throw invalid(`Watch By has no way ${String(watch)}.`);
+	}
+	if (!Array.isArray(fields)) throw invalid('Field Names or IDs must be a list of field names.');
 	return {
 		objects,
 		events,
-		watch,
-		fields: listOf(options.fields ?? [], 'Field Names or IDs must be a list of field names.'),
-		includeOwn: options.includeOwn === true,
-		lookBackHours: options.lookBackHours ?? 24,
+		watch: watch as Way | undefined,
+		fields: fields.map(String),
+		includeOwn: includeOwn === true,
+		lookBackHours,
 	};
 }
 
@@ -85,8 +87,8 @@ function eventsOf(set: string, events: string[]): string[] {
 }
 
 /** Why this object cannot be watched for these events in this way. */
-function refusal(set: string, way: Way, chosen: string[], byOption: boolean): string | undefined {
-	const events = eventsOf(set, chosen);
+function refusal(set: string, way: Way, asked: string[], byOption: boolean): string | undefined {
+	const events = eventsOf(set, asked);
 	const without = 'Take out the option Watch By.';
 	if (events.length === 0) {
 		return `${set} is never posted. Choose another event, or take it off the list.`;
@@ -175,7 +177,7 @@ async function pollDates(
 	const { events, fields, lookBackHours } = form;
 	const [event] = events;
 	const values = { documentType: set, onlyPosted: event === 'posted', lookBackHours };
-	const found = await pollDocuments(asVersion1(fn, values as IDataObject, part), client, model);
+	const found = await pollDocuments(asVersion1(fn, values, part), client, model);
 	if (found instanceof OneCError) throw found;
 	const waiting = [
 		...((part.waiting as string[] | undefined) ?? []),
@@ -200,12 +202,12 @@ function happened(event: unknown, isNew: unknown): string[] {
 }
 
 /** One item for each record, with all that happened to it since the last poll. */
-function onePerRecord(found: IDataObject[], chosen: string[]): IDataObject[] {
+function onePerRecord(found: IDataObject[], asked: string[]): IDataObject[] {
 	const records = new Map<string, IDataObject & { _events: string[] }>();
 	for (const { _event, _isNew, ...rest } of found) {
 		const id = `${String(rest._object)}\n${String(rest.Ref_Key)}`;
 		const events = [...(records.get(id)?._events ?? []), ...happened(_event, _isNew)];
-		const _events = [...new Set(events)].filter((event) => chosen.includes(event));
+		const _events = [...new Set(events)].filter((event) => asked.includes(event));
 		records.set(id, { ...rest, _events });
 	}
 	return [...records.values()];
@@ -219,16 +221,16 @@ async function sampleOf(
 	ways: Record<string, Way>,
 ): Promise<IDataObject[]> {
 	if (Object.values(ways).includes('extension')) await assertRecording(client);
+	const now = nowLocal(client.creds.timeZone || client.fn.getTimezone());
 	const items: IDataObject[] = [];
 	for (const [set, way] of Object.entries(ways)) {
 		const events = eventsOf(set, form.events);
 		const event = events.find((one) => one !== 'deleted') ?? 'deleted';
 		for (const record of await newest(client, model, set, way, event, form.fields)) {
-			const { Ref_Key, Date: date = null } = record;
 			items.push({
-				...(event === 'deleted' ? { Ref_Key } : record),
+				...(event === 'deleted' ? { Ref_Key: record.Ref_Key } : record),
 				_object: set,
-				...(way === 'extension' ? { _time: date, _user: client.creds.username } : {}),
+				...(way === 'extension' ? { _time: now, _user: client.creds.username } : {}),
 				_events: [event],
 				_watch: way,
 			});
@@ -273,8 +275,12 @@ export async function pollObjects(
 	}
 	const data = fn.getWorkflowStaticData('node');
 	const { origin, basePath } = client.creds;
-	const asked = [origin + basePath, form.watch ?? '', [...objects].sort(), [...events].sort()];
-	const id = JSON.stringify(asked);
+	const id = JSON.stringify([
+		origin + basePath,
+		form.watch,
+		[...objects].sort(),
+		[...events].sort(),
+	]);
 	const ways =
 		data.asked === id ? (data.ways as Record<string, Way>) : await findWays(client, form);
 	if (fn.getMode() === 'manual') {
