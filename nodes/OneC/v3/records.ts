@@ -267,7 +267,9 @@ function refuseTwins(ctx: ActionContext): void {
 			}
 			const first = seen.get(own.id);
 			if (first === undefined) seen.set(own.id, { index, data: own.data });
-			else if (first.data !== own.data) pairs.set(own.id, [first.index, index]);
+			else if (first.data !== own.data && !pairs.has(own.id)) {
+				pairs.set(own.id, [first.index, index]);
+			}
 		}
 	}
 	const pair = pairs.size > 0 ? pairs.get(what(ctx.itemIndex).id) : undefined;
@@ -291,7 +293,10 @@ async function withReason<T>(
 			const item = { type: set, mode: 'update', id: key, data: {}, post: true };
 			const trial = { dryRun: true, items: [{ ...item, checkRequired: false }] };
 			const reason: unknown = await saveBatch(ctx.client, trial).catch((said: unknown) => said);
-			if (reason instanceof OneCError && reason.oneCMessage) error.oneCMessage = reason.oneCMessage;
+			if (reason instanceof OneCError && reason.oneCMessage) {
+				error.oneCMessage = reason.oneCMessage;
+				error.oneCCode = undefined;
+			}
 		}
 		throw error;
 	});
