@@ -167,9 +167,9 @@ export function assertNoAiStructure(node: INode, resource: string, operation: st
 /** The same for version 3, by the list of what is open instead of what is closed. */
 export function assertToolForm(node: INode, key: string): void {
 	if (!FORM_OPERATIONS.has(key)) throw oneCError('TOOL_REFUSED');
-	const form: Record<string, unknown> = { ...node.parameters, options: undefined };
-	for (const [name, value] of [...Object.entries(form), ...Object.entries(optionsOf(node))]) {
-		if (!AI_VALUES.has(name)) assertTyped(name, value);
+	const fields = [...Object.entries(node.parameters), ...Object.entries(optionsOf(node))];
+	for (const [name, value] of fields) {
+		if (name !== 'options' && !AI_VALUES.has(name)) assertTyped(name, value);
 	}
 	assertNoInputItem(node);
 }

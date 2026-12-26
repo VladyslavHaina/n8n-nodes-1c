@@ -96,6 +96,8 @@ const sha256 = (value: unknown) => createHash('sha256').update(JSON.stringify(va
 test('versions 1 and 2 of the node and version 1 of the trigger look as in 0.4.0', () => {
 	const { defaultVersion, properties: fields, ...head } = oneCV2.description;
 	assert.equal(defaultVersion, 3);
+	// A list, or n8n offers Custom API Call in every menu of the default version.
+	assert.deepEqual(oneCV3.description.version, [3]);
 	assert.deepEqual(head, {
 		displayName: '1C:Enterprise',
 		name: 'oneC',
