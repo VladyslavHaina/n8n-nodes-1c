@@ -353,7 +353,7 @@ export async function getPriceTypes(this: ILoadOptionsFunctions): Promise<INodeP
 }
 
 /** A list the 1C extension gives, in its own order. */
-async function fromExtension(
+export async function fromExtension(
 	fn: ILoadOptionsFunctions,
 	action: string,
 	list: string,

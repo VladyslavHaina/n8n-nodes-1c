@@ -54,7 +54,15 @@ const COLLECTED = new Set([
 	'Association',
 	'EntitySet',
 	'FunctionImport',
+	'EnumType',
 ]);
+
+const lists = new WeakMap<ODataModel, string[][]>();
+
+/** The lists of values that 1C has. $metadata does not say which field takes which. */
+export function valueLists(model: ODataModel): string[][] {
+	return lists.get(model) ?? [];
+}
 
 function unreadable(reason: string) {
 	return oneCError('BAD_RESPONSE', {
@@ -157,6 +165,12 @@ function addElement(model: ODataModel, el: XmlElement): void {
 			break;
 		case 'FunctionImport':
 			addFunction(model, el, name);
+			break;
+		case 'EnumType':
+			lists.set(
+				model,
+				valueLists(model).concat([childrenNamed(el, 'Member').map((one) => attr(one, 'Name'))]),
+			);
 			break;
 	}
 }
