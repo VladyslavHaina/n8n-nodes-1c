@@ -4,6 +4,7 @@ import { hsRequest } from '../../shared/odata/client';
 import { invalid, isRow, oneCError, parseJson } from '../../shared/odata/errors';
 import { assertCleanText } from '../../shared/odata/literals';
 import type { ActionRunner } from '../../shared/types';
+import { unanswered } from './record';
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 const FORMATS = ['auto', 'json', 'text', 'binary'];
@@ -96,7 +97,12 @@ export const runHttpService: ActionRunner = async (ctx, operation) => {
 		throw invalid('Enter the output field for the file.');
 	}
 
-	const response = await hsRequest(ctx.client, { method, path, query, body });
+	const response = await hsRequest(ctx.client, { method, path, query, body }).catch(
+		(error: unknown) => {
+			if (method === 'GET') throw error;
+			return unanswered(error, 'Check in 1C before you run it again.');
+		},
+	);
 
 	const type = (response.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
 	const kind =
