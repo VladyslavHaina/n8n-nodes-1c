@@ -3,6 +3,7 @@ import type { TestContext } from 'node:test';
 import { afterEach, mock as timers, test } from 'node:test';
 import type { IDataObject, IHttpRequestOptions, IPollFunctions } from 'n8n-workflow';
 import { MANUAL_SAMPLE } from '../../nodes/shared/constants';
+import { MESSAGES } from '../../nodes/shared/odata/errors';
 import { createLoadOptionsContext, createPollContext } from '../helpers/fake-context.cjs';
 import { oneCTriggerV2 } from '../helpers/one-c.cjs';
 import type { Extension } from '../mock/event-queue.cjs';
@@ -56,7 +57,11 @@ function trigger(url: string, objects: string[], events: string[], options: IDat
 			fn.__emitError = (error) => gaps.push(error.message);
 			if (budgetMs !== undefined) fn.getPollBudgetMs = () => budgetMs;
 			see?.(fn);
-			const items = await oneCTriggerV2.poll.call(fn);
+			const items = await oneCTriggerV2.poll.call(fn).catch((error: unknown) => {
+				// n8n 2 keeps the state also after a failure.
+				assert.deepEqual(staticData, it.state);
+				throw error;
+			});
 			if (mode === undefined && !abandoned) it.state = structuredClone(staticData);
 			return items && items[0].map(({ json }) => json);
 		},
@@ -164,7 +169,7 @@ test('the events of 1C are the events of the form', T, async (t) => {
 		] as const) {
 			extension.changed(event, ORDERS, IDS.orderPosted, { isNew });
 			const items = await it.poll();
-			seen.push(items === null ? '' : String((items[0]._events as string[]).join()));
+			seen.push(items === null ? '-' : (items[0]._events as string[]).join());
 		}
 		return seen;
 	};
@@ -177,9 +182,9 @@ test('the events of 1C are the events of the form', T, async (t) => {
 		'marked',
 		'deleted',
 	]);
-	assert.deepEqual(await happened(['created']), ['created', '', 'created', '', '', '', '']);
-	assert.deepEqual(await happened(['changed']), ['', 'changed', '', 'changed', '', '', '']);
-	assert.deepEqual(await happened(['posted']), ['', '', 'posted', 'posted', '', '', '']);
+	assert.deepEqual(await happened(['created']), ['created', '-', 'created', '-', '-', '-', '-']);
+	assert.deepEqual(await happened(['changed']), ['-', 'changed', '-', 'changed', '-', '-', '-']);
+	assert.deepEqual(await happened(['posted']), ['-', '-', 'posted', 'posted', '-', '-', '-']);
 	const subscriptions = new Set(extension.asked.map(({ subscription }) => subscription));
 	assert.equal(subscriptions.size, 1, 'another choice of events keeps the queue in 1C');
 });
@@ -620,7 +625,7 @@ test('what an abandoned or failed poll had comes with the next one, once', T, as
 			return await send.call(this, name, options);
 		} as typeof send;
 	};
-	await assert.rejects(ofExtension.it.poll({ see }));
+	await assert.rejects(ofExtension.it.poll({ see }), { message: MESSAGES.UNREACHABLE });
 	assert.deepEqual(brief(await ofExtension.it.poll()), both);
 	assert.equal(await ofExtension.it.poll(), null);
 	assert.deepEqual(confirmed(ofExtension.extension), [order]);
