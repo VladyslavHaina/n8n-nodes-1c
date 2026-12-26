@@ -7,7 +7,7 @@ Connects n8n to 1C:Enterprise 8.3, any configuration.
 - **Starts a workflow** when something is created, changed, posted or deleted in 1C.
 - **Finds things by itself:** where your 1C keeps stock and prices, how to watch it, which reports and print forms it
   has. You choose from lists with 1C's own names. You need to know nothing of 1C's language.
-- **Works without a public address,** because 1C can call n8n, and as a tool of an AI agent, for reading only.
+- **Works without a public address,** because 1C can call n8n. An AI agent can use it too, for reading only.
 
 It needs n8n 3 and a 1C whose licence allows web access. Most of it also needs a small free [extension in
 1C](#the-1c-extension), which one administrator installs once. Free, MIT licence. Version 0.5.0, see `CHANGELOG.md`.
@@ -38,7 +38,8 @@ movements. To *post* a document is to make it count: it then moves stock and mon
 | Nobody may add an extension to 1C | [Without the extension](#without-the-extension) | Records, registers, products, a simpler trigger |
 | A Basic licence, or no web access, but an exchange with a website | [Exchange with a website](#exchange-with-a-website) | 1C sends catalog, prices and stock |
 
-By 1C's administrator guide a Basic licence allows no web services and no extensions. First try it on a copy.
+By 1C's administrator guide a Basic licence allows no web services and no extensions. Try it on a copy of the base
+first.
 
 ### Install the package in n8n
 
@@ -406,7 +407,8 @@ execution says so.
 - **Report > Run:** Rows come from the report's data, without the code and subtotals of the report. Compare them once
   with Cells. A report that builds its table in code gives only cells and files.
 - **Print:** forms made as Word files come as `.docx`, one record at a time. PDF and Excel use the fonts of the 1C
-  server: on Linux install the fonts of your forms there. The free Training version cannot save such files.
+  server: on Linux install the fonts of your forms there. The free Training version cannot save such files. A stamp
+  appears only on forms that have a place for it.
 - **Upload** stores what it is given, up to 100 MB, except types that 1C forbids. The same file is attached once.
 - **Call HTTP Service:** the path is case-sensitive and without a slash at the end. A call is sent once and never
   repeated by the node, but 1C's own web server may send it twice, so the service must bear that.
