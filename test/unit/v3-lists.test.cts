@@ -2,14 +2,11 @@ import assert from 'node:assert/strict';
 import type { TestContext } from 'node:test';
 import { test } from 'node:test';
 import type { IDataObject, ResourceMapperField } from 'n8n-workflow';
-import { automaticView, listSearch, loadOptions, resourceMapping } from '../../nodes/OneC/v3/lists';
-import { parseMetadata } from '../../nodes/shared/odata/metadata';
+import { listSearch, loadOptions, resourceMapping } from '../../nodes/OneC/v3/lists';
 import { createLoadOptionsContext } from '../helpers/fake-context.cjs';
 import { CREDIT_DAYS, EMAIL } from '../mock/extension-describe.cjs';
 import type { ExtensionSettings, MockExtension } from '../mock/extension-server.cjs';
 import { ADDED_REPORT, startMockExtension } from '../mock/extension-server.cjs';
-import { edmx } from '../mock/odata-edmx.cjs';
-import { MODEL } from '../mock/odata-model.cjs';
 import { IDS, TRADE_BASE } from '../mock/odata-server.cjs';
 
 const T = { timeout: 20_000 };
@@ -199,10 +196,8 @@ test('a total is filtered by what it is grouped by, and sorted by its amounts', 
 	assert.deepEqual(await options(mock, 'getDimensions', { ...stock, view: 'records' }), []);
 	assert.deepEqual(await options(mock, 'getReadableRegisterFields', stock), [
 		['В наличии balance', 'ВНаличииBalance'],
-		['Номенклатура', 'Номенклатура_Name'],
-		['Номенклатура (key)', 'Номенклатура_Key'],
-		['Склад', 'Склад_Name'],
-		['Склад (key)', 'Склад_Key'],
+		['Номенклатура', 'Номенклатура'],
+		['Склад', 'Склад'],
 	]);
 });
 
@@ -216,12 +211,10 @@ test('the views of a register are those it has, with what Automatic means', T, a
 		stock.map(({ value }) => value),
 		['', 'balance', 'turnovers', 'balanceAndTurnovers', 'records'],
 	);
-	const model = parseMetadata(edmx(MODEL));
-	const automatic = [STOCK, 'AccumulationRegister_Продажи', RATES, 'InformationRegister_Штрихкоды'];
-	assert.deepEqual(
-		automatic.map((register) => automaticView(model, register)),
-		['balance', 'turnovers', 'sliceLast', 'records'],
-	);
+	const automatic = async (register: string) => (await views(register))[0].description;
+	assert.equal(await automatic('AccumulationRegister_Продажи'), 'Here: Turnovers');
+	assert.equal(await automatic(RATES), 'Here: Latest Values');
+	assert.equal(await automatic('InformationRegister_Штрихкоды'), 'Here: All Rows');
 });
 
 test('reports, their settings and fields, print forms, languages and commands', T, async (t) => {
@@ -277,9 +270,10 @@ test('fields to return, text fields and tables of an object', T, async (t) => {
 	const mock = await start(t);
 	const object = { object: picked(ORDER) };
 	const fields = new Map(await options(mock, 'getReadableFields', object));
-	assert.equal(fields.get('Клиент'), 'Контрагент_Name');
-	assert.equal(fields.get('Клиент (key)'), 'Контрагент_Key');
-	assert.equal(fields.get('Основание (key)'), 'ДокументОснование');
+	assert.equal(fields.get('Клиент'), 'Контрагент');
+	assert.equal(fields.get('Основание'), 'ДокументОснование');
+	assert.equal(fields.get('Data version'), 'DataVersion');
+	assert.ok(![...fields.values()].includes('Ref_Key'));
 	assert.deepEqual(await options(mock, 'getStringFields', object), [
 		['Number', 'Number'],
 		['Комментарий', 'Комментарий'],
@@ -333,10 +327,10 @@ test('the form of a record opens with what 1C requires, then the first fields', 
 		'Сумма документа',
 		'Комментарий',
 		'Основание (name or code)',
-		'Товары: Номенклатура (name or code)',
-		'Товары: Количество',
-		'Товары: Цена',
-		'Товары: Сумма',
+		'Товары › Номенклатура (name or code)',
+		'Товары › Количество',
+		'Товары › Цена',
+		'Товары › Сумма',
 	]);
 	const ids = fields.map(({ id }) => id);
 	assert.ok(ids.includes('Контрагент') && ids.includes('Товары.Количество'));

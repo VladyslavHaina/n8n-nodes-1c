@@ -27,7 +27,6 @@ import {
 	TABLES,
 	withFreshNames,
 } from '../../shared/odata/metadata';
-import { NAME_SUFFIX } from '../../shared/odata/names';
 import { fetchRows } from '../../shared/odata/paging';
 import { entityPath, searchFilter } from '../../shared/odata/url';
 import type { ClientContext, ODataModel } from '../../shared/types';
@@ -234,21 +233,13 @@ async function withLinked(
 	];
 }
 
-/** The fields as they are returned: of a link its name, and its key. */
+/** The fields that can be returned. The data version is of use here, and of no use in a filter. */
 function readableEntries(fields: FieldInfo[]): Ranked[] {
-	const names = new Set(fields.map(({ field }) => field));
-	return fields
-		.filter(({ field }) => field !== 'Ref_Key' && !field.startsWith('Predefined'))
-		.flatMap((one): Ranked[] => {
-			const { label, name, field } = one;
-			const rank = isLast(one) ? BOTTOM : 0;
-			if (!isLink(one) || names.has(name + NAME_SUFFIX))
-				return [{ name: label, value: field, rank }];
-			return [
-				{ name: label, value: name + NAME_SUFFIX, rank },
-				{ name: `${label} (key)`, value: field, rank },
-			];
-		});
+	const version = fields.filter(({ field: name }) => name === 'DataVersion');
+	return [
+		...fieldEntries(fields, 0),
+		...version.map(({ label, name }) => ({ name: label, value: name, rank: BOTTOM })),
+	];
 }
 
 const VIEWS: Record<string, { table: string; name: string }> = {
@@ -263,7 +254,7 @@ const TOTALS = new Set(['balance', 'turnovers', 'balanceAndTurnovers']);
 const ALL_ROWS = 'All Rows';
 
 /** The view that Automatic means for a register. */
-export function automaticView(model: ODataModel, register: string): string {
+function automaticView(model: ODataModel, register: string): string {
 	const has = (view: string) => findFunction(model, register, VIEWS[view].table) !== undefined;
 	return ['balance', 'turnovers', 'sliceLast'].find(has) ?? 'records';
 }
@@ -757,7 +748,7 @@ const getRecordColumns: Mapping = async function () {
 			const open = table === first && isOpen ? opened(columns, FORM_COLUMNS) : new Set();
 			return columns.map((one) => ({
 				// Without a type n8n does not check a column, so it may hold a list.
-				entry: field(`${table.name}.${one.name}`, `${table.label}: ${formLabel(one)}`, {
+				entry: field(`${table.name}.${one.name}`, `${table.label} › ${formLabel(one)}`, {
 					removed: !open.has(one),
 				}),
 				last: !isOwn(table) || isLast(one),
