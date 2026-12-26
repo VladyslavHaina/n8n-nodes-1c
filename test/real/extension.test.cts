@@ -42,6 +42,8 @@ const NO_ROLE =
 	'The 1C user may not use the extension. Give the user the role "Access to the n8n service" (n8n_Доступ). A user with full rights needs it too.';
 const SAFE_MODE =
 	'The extension runs in safe mode. An administrator can clear Safe mode for it in Configuration extensions.';
+const NO_COMMANDS =
+	'This 1C configuration has no standard additional reports and data processors subsystem.';
 const PARTLY = / Until then 1C may refuse /;
 const LOGGED = /(?:^| )Request [0-9a-f-]{36} in 1C's event log\.$/;
 
@@ -153,11 +155,18 @@ async function other(method: string, address: string, body?: IDataObject): Promi
 	assert.ok(response.ok, `${method} ${address}: ${response.status} ${text}`);
 	return (text === '' ? {} : JSON.parse(text)) as IDataObject;
 }
-/** A call of the extension without the node, which may not know a new field yet. */
-async function extension(action: string, body: IDataObject, user = 'n8n') {
-	const request = { method: 'POST', headers: headers(user), body: JSON.stringify(body) };
-	const response = await fetch(`${BASE}/hs/n8n-polidataverse/v1/${action}`, request);
+/** A call of the extension without the node, which may not know a new field yet. Without a body it is a GET. */
+async function extension(action: string, body?: IDataObject, user = 'n8n') {
+	const method = body === undefined ? 'GET' : 'POST';
+	const request = { method, headers: headers(user), body: body && JSON.stringify(body) };
+	const response = await fetch(`${BASE}/hs/n8n-polidataverse/v1/${encodeURI(action)}`, request);
 	return { status: response.status, json: (await response.json()) as IDataObject };
+}
+/** Status, code and message of a refusal. */
+async function refusal(...call: Parameters<typeof extension>) {
+	const { status, json } = await extension(...call);
+	const { code, message } = json.error as IDataObject;
+	return [status, code, message];
 }
 const at = (set: string, key: unknown) => `${set}(guid'${String(key)}')`;
 
@@ -360,7 +369,7 @@ test('Check Connection says what works in this base, and why the rest does not',
 	assert.deepEqual(rest, {
 		installed: true,
 		api: 1,
-		version: '1.1.0',
+		version: '1.2.0',
 		safeMode: false,
 		configuration: 'Торговля',
 		configurationVersion: '',
@@ -384,6 +393,10 @@ test('Check Connection says what works in this base, and why the rest does not',
 			reason: 'This 1C configuration has no standard print subsystem.',
 		},
 		files: { available: false, reason: 'This 1C configuration has no standard file subsystem.' },
+		describe: { available: true },
+		publish: { available: true },
+		commands: { available: false, reason: NO_COMMANDS },
+		eventLog: { available: true },
 	});
 	// The full platform saves PDF files, the Training version refuses.
 	if (pdf.available !== true) assert.match(String(pdf.reason), /в учебной версии недоступны/);
@@ -425,6 +438,133 @@ test('reports, print forms and files say what this base does not have', T, async
 		assert.equal(error.message, message);
 		assert.match(String(error.description), LOGGED);
 	}
+});
+
+// ---- Version 1.2.0 of the extension, called without the node ----
+
+test(
+	'describe lists what the user may read, and gives fields, kinds and rights of one object',
+	T,
+	async () => {
+		const list = async (user?: string) => {
+			const { json } = await extension('describe', undefined, user);
+			return json.objects as IDataObject[];
+		};
+		const all = await list();
+		assert.equal(all.length, 21);
+		assert.deepEqual(
+			all.find(({ name }) => name === CLIENTS),
+			{ name: CLIENTS, title: 'Контрагенты', create: true, update: true },
+		);
+		assert.ok(all.every(({ name }) => !String(name).includes('n8n_')));
+		assert.deepEqual(
+			(await list('limited')).map(({ name }) => name),
+			[ITEMS],
+		);
+
+		const { fields, tables, ...order } = (await extension(`describe?name=${ORDERS}`)).json;
+		assert.deepEqual(order, {
+			name: ORDERS,
+			title: 'ЗаказКлиента',
+			create: true,
+			update: true,
+			post: true,
+			search: ['Number'],
+			basedOn: [],
+			added: [],
+		});
+		const field = (name: string) => (fields as IDataObject[]).find((one) => one.name === name);
+		assert.deepEqual(field('Контрагент')?.types, [CLIENTS]);
+		assert.deepEqual(field('ДокументОснование')?.types, [ORDERS, SALES]);
+		assert.deepEqual([field('Date')?.types, field('Комментарий')?.length], [['dateTime'], 0]);
+		assert.equal((tables as IDataObject[])[0].name, 'Товары');
+		const item = (await extension(`describe?name=${ITEMS}`)).json.fields as IDataObject[];
+		const { values } = item.find(({ name }) => name === 'ВидНоменклатуры') as IDataObject;
+		assert.deepEqual((values as IDataObject[])[0], { value: 'Товар', title: 'Товар' });
+
+		// OData gives an entry two accounts, and the amounts that are not of the balance once for each.
+		const entries = 'AccountingRegister_Хозрасчетный';
+		const names = ((await extension(`describe?name=${entries}`)).json.fields as IDataObject[]).map(
+			({ name }) => name,
+		);
+		for (const name of ['Account', 'AccountDr', 'AccountCr', 'КоличествоDr', 'КоличествоCr']) {
+			assert.ok(names.includes(name), name);
+		}
+		const unknown = (name: string) => [
+			404,
+			'name_not_found',
+			`1C has no object ${name} that this user may read.`,
+		];
+		for (const name of ['Catalog_Нет', 'InformationRegister_n8n_Очередь']) {
+			assert.deepEqual(await refusal(`describe?name=${name}`), unknown(name));
+		}
+		const hidden = `describe?name=${CLIENTS}`;
+		assert.deepEqual(await refusal(hidden, undefined, 'limited'), unknown(CLIENTS));
+	},
+);
+
+test('publish is for administrators, and one unknown name stops all of it', T, async () => {
+	const { json } = await extension('publish', { objects: [ORDERS] });
+	assert.deepEqual(json, {
+		saved: false,
+		added: [],
+		already: [{ name: ORDERS, title: 'ЗаказКлиента' }],
+		linkedNotPublished: [],
+		publishedTotal: 21,
+	});
+	const denied = await refusal('publish', { objects: [ORDERS] }, 'reader');
+	assert.deepEqual(denied.slice(0, 2), [403, 'access_denied']);
+	const wrong = { objects: [ORDERS, 'InformationRegister_n8n_Очередь'], dryRun: false };
+	assert.deepEqual((await refusal('publish', wrong)).slice(0, 2), [404, 'name_not_found']);
+});
+
+test('a query parameter without a type takes the one that 1C sees in the query', T, async () => {
+	const numbers = async (condition: string, value: unknown, user?: string) => {
+		const text = `ВЫБРАТЬ Т.Номер КАК N ИЗ Документ.ЗаказКлиента КАК Т ГДЕ ${condition} УПОРЯДОЧИТЬ ПО N`;
+		const body = { text, parameters: [{ name: 'P', value }], limit: 10 } as IDataObject;
+		const { status, json } = await extension('query', body, user);
+		return status === 200 ? String(json.rows) : (json.error as IDataObject).message;
+	};
+	for (const client of ['ÎI Popescu Ion', IDS.popescu]) {
+		assert.equal(await numbers('Т.Контрагент = &P', client), 'ЗК00-000002');
+	}
+	assert.equal(await numbers('Т.Контрагент В (&P)', ['ÎI Popescu Ion']), 'ЗК00-000002');
+	assert.equal(await numbers('Т.Дата >= &P И Т.Проведен', '2026-11-21'), 'ЗК00-000002');
+	assert.equal(await numbers('Т.СуммаДокумента = &P И Т.Проведен', '7499'), 'ЗК00-000002');
+	const base = `${ORDERS}/ЗК00-000001`;
+	assert.equal(await numbers('Т.ДокументОснование = &P', base), 'ЗК00-000002');
+	assert.equal(
+		await numbers('Т.Контрагент = &P', 'Popescu'),
+		`1C has no record of ${CLIENTS} with the number, code or name "Popescu". Give its key.`,
+	);
+	const alone = { text: 'ВЫБРАТЬ &P КАК A', parameters: [{ name: 'P', value: 5 }], limit: 1 };
+	assert.deepEqual((await extension('query', alone)).json.rows, [[5]]);
+});
+
+test('the event log gives the newest entries, and only to users with the right', T, async () => {
+	await refusal('describe?name=Catalog_ForTheLog');
+	const read = async (filter: string) =>
+		(await extension(`eventlog?${filter}`)).json.entries as IDataObject[];
+	const [entry] = await read('errors=1&event=n8n&user=n8n&limit=1');
+	assert.deepEqual([entry.level, entry.event, entry.user], ['error', 'n8n', 'n8n']);
+	assert.match(String(entry.comment), /^describe [\da-f-]{36}\n.*Catalog_ForTheLog/);
+	assert.deepEqual(await read('from=2099-01-01'), []);
+	assert.deepEqual((await refusal('eventlog', undefined, 'reader')).slice(0, 2), [
+		403,
+		'access_denied',
+	]);
+	const tooMany = [400, 'bad_request', 'At most 1000 entries in one request.'];
+	assert.deepEqual(await refusal('eventlog?limit=1001'), tooMany);
+});
+
+test("a report as a job gives 1C's own refusal, and nobody else gets the job", T, async () => {
+	const report = { name: 'Нет', format: 'rows', parameters: [], filters: [], limit: 5 };
+	const none = [404, 'name_not_found', '1C has no report Нет.'];
+	assert.deepEqual(await refusal('report?wait=1', report), none);
+	assert.deepEqual(await refusal('report', report), none);
+	const gone = [404, 'not_found', '1C no longer has this job. Run the report again.'];
+	assert.deepEqual(await refusal(`result?job=${MISSING}`), gone);
+	assert.deepEqual(await refusal('commands'), [501, 'not_supported_here', NO_COMMANDS]);
 });
 
 // ---- Query, on the clean base ----
@@ -1748,6 +1888,73 @@ test('Comparing Records needs an object with records that the user may read', T,
 });
 
 // Last, because it leaves no place for another trigger.
+test(
+	'batch copies a record as an unposted one of today, and data wins over the copy',
+	T,
+	async () => {
+		const id = randomUUID();
+		const item = {
+			type: ORDERS,
+			mode: 'create',
+			id,
+			copyOf: 'ЗК00-000002',
+			data: { Комментарий: 'copy' },
+		};
+		const { json } = await extension('batch', { items: [item] });
+		assert.deepEqual([(json.items as IDataObject[])[0].Posted, json.saved], [false, true]);
+		const [copy] = await run(record('get', ORDERS, { key: id }));
+		assert.deepEqual(
+			[copy['Контрагент_Name'], copy['Комментарий'], (copy['Товары'] as unknown[]).length],
+			['ÎI Popescu Ion', 'copy', 1],
+		);
+		assert.notEqual(copy.Date, '2026-11-21T09:30:00');
+		const based = { type: ORDERS, mode: 'create', id: randomUUID() };
+		const source = { type: CLIENTS, id: IDS.alfaTrade };
+		assert.deepEqual(await refusal('batch', { items: [{ ...based, basedOn: source }] }), [
+			400,
+			'bad_request',
+			`Record 1 (${ORDERS}): ${ORDERS} cannot be based on ${CLIENTS}.`,
+		]);
+	},
+);
+
+test('batch saves rows of independent registers, and at most 200 records', T, async () => {
+	const row = (type: string, data: IDataObject) => ({ type, mode: 'save', data });
+	const rate = { Period: '2026-12-20', Валюта: 'EUR' };
+	const save = [
+		row(RATES, { ...rate, Курс: 20.1, Кратность: 1 }),
+		row(BARCODES, { Штрихкод: '48400012', Номенклатура_Key: IDS.samsung }),
+	];
+	const { json } = await extension('batch', { items: save });
+	assert.deepEqual(json.items, [
+		{ type: RATES, result: 'saved' },
+		{ type: BARCODES, result: 'saved' },
+	]);
+	// What the request leaves out stays as it was.
+	await extension('batch', { items: [row(RATES, { ...rate, Курс: 20.2 })] });
+	const text = `ВЫБРАТЬ Т.Курс, Т.Кратность ИЗ РегистрСведений.КурсыВалют КАК Т ГДЕ Т.Период = &P`;
+	const asked = { text, parameters: [{ name: 'P', value: '2026-12-20' }], limit: 10 };
+	assert.deepEqual((await extension('query', asked)).json.rows, [[20.2, 1]]);
+
+	assert.deepEqual(await refusal('batch', { items: [row(STOCK, {})] }), [
+		400,
+		'bad_request',
+		`Record 1 (${STOCK}): ${STOCK} is written by documents only.`,
+	]);
+	const many = Array.from({ length: 201 }, (_, i) => row(BARCODES, { Штрихкод: `9${i}` }));
+	assert.deepEqual(await refusal('batch', { items: many }), [
+		400,
+		'bad_request',
+		'At most 200 records in one request.',
+	]);
+	const count = {
+		text: 'ВЫБРАТЬ КОЛИЧЕСТВО(*) ИЗ РегистрСведений.Штрихкоды КАК Т ГДЕ Т.Штрихкод ПОДОБНО "9%"',
+		parameters: [],
+		limit: 1,
+	};
+	assert.deepEqual((await extension('query', count)).json.rows, [[0]]);
+});
+
 test('1C refuses a trigger beyond the hundredth, and the others go on', T, async () => {
 	await setSafeMode('unsafe');
 	const state: IDataObject = {};
