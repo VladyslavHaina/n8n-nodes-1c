@@ -1,7 +1,13 @@
 import type { IDataObject, INodeExecutionData } from 'n8n-workflow';
 import { sleep } from 'n8n-workflow';
 import { LOCKED_DELAYS_MS, MAX_OR_VALUES } from '../../shared/constants';
-import { batchVersion, extensionLost, requireExtension, saveBatch } from '../../shared/extension';
+import {
+	batchVersion,
+	extensionLost,
+	inSafeMode,
+	requireExtension,
+	saveBatch,
+} from '../../shared/extension';
 import { odataRequest } from '../../shared/odata/client';
 import {
 	invalid,
@@ -121,8 +127,8 @@ const EARLIER =
 	'An earlier run saved this record, and the data of this run was not used. Change it with Update, then post it.';
 // A second run finds an unposted document and leaves it so.
 const POST_FIRST = 'Post it yourself before you run this again.';
-const POSTED =
-	'The document is posted. Set it to Unposted with Change State, update it, then set it to Posted. With the 1C extension this is one step.';
+const postedMessage = (safeMode: boolean) =>
+	`The document is posted. Set it to Unposted with Change State, update it, then set it to Posted. With ${safeMode ? 'Safe mode of the 1C extension switched off' : 'the 1C extension'} this is one step.`;
 const OLD_MOVEMENTS =
 	'The change is saved, but somebody posted the document at the same moment, so its register records still show the old data. Unpost the document and post it again.';
 
@@ -732,7 +738,9 @@ async function update(ctx: ActionContext, attempt = 0): Promise<INodeExecutionDa
 	const whole = oneStep && current.Posted === true;
 	const change = async () => {
 		const done = await updateAtOnce(ctx, t, key, data, again, expected, whole);
-		if (done === undefined && whole) throw oneCError('CONFIGURATION', { message: POSTED });
+		if (done === undefined && whole) {
+			throw oneCError('CONFIGURATION', { message: postedMessage(inSafeMode(ctx.client)) });
+		}
 		return done ?? (await updateInSteps(ctx, t, key, data, again, current));
 	};
 	const json = await change().catch(async (error: unknown) => {

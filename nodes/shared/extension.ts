@@ -151,6 +151,9 @@ export async function batchVersion(ctx: ClientContext): Promise<string | undefin
 	return info?.safeMode === false ? info.version : undefined;
 }
 
+/** Whether 1C said just now that Safe mode of the extension is on, which is why it cannot save and post in one step. */
+export const inSafeMode = (ctx: ClientContext) => known(ctx)?.safeMode === true;
+
 /** True when 1C let this call not even into the extension: it is gone, or the user has lost its role. */
 export function extensionLost(ctx: ClientContext, error: unknown): boolean {
 	const lost =
