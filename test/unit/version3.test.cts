@@ -1201,7 +1201,7 @@ test('one list of a report holds its own settings and its filters', T, async (t)
 	await run(mock, report(['Склад', 'eq', link], ['Номенклатура.Артикул', 'notEmpty', '']));
 	assert.deepEqual(bodyOf(calls(mock, 'report').slice(-1)[0]).filters, [
 		{ field: 'Склад', operator: 'eq', value: IDS.warehouseCentral },
-		{ field: 'Номенклатура.Артикул', operator: 'ne', value: '' },
+		{ field: 'Номенклатура.Артикул', operator: 'notEmpty', value: '' },
 	]);
 	const { message } = await failure(mock, report(['Валюта', 'contains', 'MD']));
 	assert.equal(message, 'Валюта is a setting of the report. Use Equals for it.');
