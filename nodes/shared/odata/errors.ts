@@ -392,8 +392,10 @@ export function mapHttpError(
 ): OneCError {
 	const body = text ?? '';
 	const parsed = parseODataError(body);
-	// An HTTP service answers in the words of its handler, not in OData's.
-	const ownText = kind === 'hs' && !parsed.isOData && !parsed.isPlatform;
+	// An HTTP service answers in the words of its handler, not in OData's. What 1C refuses before one comes in plain
+	// words, and the connector hands that over for an OData request too.
+	const plain = kind === 'hs' || (status === 500 && !isHtmlPage(body));
+	const ownText = plain && !parsed.isOData && !parsed.isPlatform;
 	const oneCMessage = ownText ? messageOf(body) : parsed.oneCMessage;
 	const said = oneCMessage ?? '';
 	const failed = status === 500 && (ownText || parsed.oneCCode === '-1');

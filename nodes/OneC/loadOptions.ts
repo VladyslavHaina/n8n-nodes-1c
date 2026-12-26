@@ -473,7 +473,9 @@ export async function getRecordColumns(this: ILoadOptionsFunctions): Promise<Res
 		const shown = new Set(usual.flatMap(({ id }) => [id, `${id}_Type`]));
 		return {
 			fields: fields.map((field) => ({ ...field, removed: updating || !shown.has(field.id) })),
-			emptyFieldsNotice: 'This object has no fields that can be written.',
+			// n8n shows it whenever Map Automatically hides the fields, so it is only given where there are none.
+			emptyFieldsNotice:
+				fields.length === 0 ? 'This object has no fields that can be written.' : '',
 		};
 	});
 }

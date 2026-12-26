@@ -249,12 +249,13 @@ const firstStep = (path: string) =>
 
 /**
  * Whether a condition may go into the Condition of a slice. 1C applies that one before it looks for the latest rows, so
- * a condition on anything but a dimension would take an older row that meets it for the latest.
+ * a condition on a price or a currency would take an older row that meets it for the latest. One on the date says of
+ * which day the latest rows are.
  */
 export function onDimension(model: ODataModel, register: string): (field: string) => boolean {
 	const { keys } = entityTypeOf(model, registerRecordSet(model, register));
 	const dimensions = new Set(keys.filter((key) => !OWN_FIELDS.has(key)).map(firstStep));
-	return (field) => dimensions.has(firstStep(field));
+	return (field) => field === 'Period' || dimensions.has(firstStep(field));
 }
 
 /** Whether rows can be written directly: only a register without a recorder keeps rows that no document owns. */
@@ -348,7 +349,7 @@ export async function rowValues(
 	const types = typesOf(type.properties);
 	if (!isWritable(model, register)) {
 		throw invalid(
-			`${register} gets its rows from documents. Only an information register without a recorder can be written directly.`,
+			`${register} gets its rows from documents. Only an information register without a recorder can be written directly. Create the document that fills it.`,
 		);
 	}
 	const row: Row = {};
@@ -526,13 +527,21 @@ export const runRegister: ActionRunner = async (ctx, operation) => {
 	// 1C takes a condition on the account of a total only apart from the others.
 	const apart = totals && table.accepts('AccountCondition');
 	const onAccount = ({ path }: FilterRow) => apart && /^Account(?:_Key$|\/)/.test(path ?? '');
-	const first = isSlice ? onDimension(model, register) : () => true;
-	const isFirst = ({ path, field }: FilterRow) => first(path ?? field);
+	const isBefore = isSlice ? onDimension(model, register) : () => true;
+	const names = filterRows(ctx, 'conditions', 'Conditions').map(fieldOf);
+	// With Any Filter the latest rows are asked for everything at once; only a date must come before them.
+	const isAfter = isAnyFilter(ctx) && !names.includes('Period') && !names.every(isBefore);
+	const isFirst = (row: FilterRow) => !isAfter && isBefore(fieldOf(row));
 	const own = conditionOf(ctx, types, (row) => !onAccount(row) && isFirst(row));
 	const after = conditionOf(ctx, types, (row) => !isFirst(row), false);
 	const more = moreFilter(ctx);
 	const condition = own && more ? andAll([own, more]) : (own ?? more);
 	const account = conditionOf(ctx, types, onAccount);
+	if (isAnyFilter(ctx) && [own, after, account].filter(Boolean).length > 1) {
+		throw invalid(
+			'Any Filter cannot be used with these filters: 1C takes one on the date or on the account before the others. Choose All Filters, or use a node for each filter.',
+		);
+	}
 	const conditionArgs: TableArg[] = condition
 		? [{ name: 'Condition', literal: condition, parameter: 'Conditions' }]
 		: [];
@@ -640,6 +649,13 @@ function groupingOf(
 		!OWN_FIELDS.has(field) &&
 		!available.includes(field);
 	const all = [...types.keys()].filter(isAmount);
+	const filtered = filterRows(ctx, 'conditions', 'Conditions').map(fieldOf);
+	const total = filtered.find((name) => all.includes(name));
+	if (total !== undefined) {
+		throw invalid(
+			`${total} is a total and cannot be filtered in 1C. Read the rows and put a Filter node after this one.`,
+		);
+	}
 	const accounting = setKind(register) === 'accountingRegister';
 	const fields = chosen.map((name) => linkOfName(name, types) ?? firstStep(name));
 	// In version 3 the chosen fields say what the totals are for, or a product would come once for each warehouse.
@@ -758,6 +774,11 @@ function periodArgs(ctx: ActionContext, table: string): TableArg[] {
 	return at === '' ? [] : [{ name: 'Period', literal: periodArg(at, bound), parameter: 'Period' }];
 }
 
+const fieldOf = ({ path, field }: FilterRow) => path ?? field;
+
+/** Versions 1 and 2 offer Combine only for all records of a register. */
+const isAnyFilter = (ctx: ActionContext) => isForm(ctx) && param(ctx, 'combine', 'and') === 'or';
+
 function conditionOf(
 	ctx: ActionContext,
 	types: Map<string, string>,
@@ -773,7 +794,7 @@ function conditionOf(
 		return { ...row, fixed: row.fixed ?? (typeof value === 'string' && !value.startsWith('=')) };
 	});
 	const { toolMode, timeZone, creds } = ctx;
-	return buildFilter(rows.filter(keep), { fields: types }, 'and', {
+	return buildFilter(rows.filter(keep), { fields: types }, isAnyFilter(ctx) ? 'or' : 'and', {
 		toolMode,
 		timeZone,
 		...(virtualTable ? { style: creds.virtualTableParameters, virtualTable } : {}),

@@ -5,7 +5,7 @@ import type { IDataObject, IHttpRequestOptions, IPollFunctions } from 'n8n-workf
 import { NodeApiError, NodeOperationError } from 'n8n-workflow';
 import { MANUAL_SAMPLE, PAGE_SIZE } from '../../nodes/shared/constants';
 import { MESSAGES } from '../../nodes/shared/odata/errors';
-import type { FakePollContext } from '../helpers/fake-context.cjs';
+import type { FakePollContext, PollContextOptions } from '../helpers/fake-context.cjs';
 import { oneCTriggerV1 } from '../helpers/one-c.cjs';
 import { createPollContext } from '../helpers/fake-context.cjs';
 import type { Answer, Extension } from '../mock/event-queue.cjs';
@@ -24,7 +24,7 @@ const COMPARE_MAX = 20_000;
 
 type FailNext = NonNullable<MockSettings['failNext']>;
 
-interface PollOptions {
+interface PollOptions extends Pick<PollContextOptions, 'now' | 'workflow'> {
 	parameters?: IDataObject;
 	/** The object of the node's static data; the same one is passed again to keep the state. */
 	state?: IDataObject;
@@ -41,7 +41,7 @@ interface PollOptions {
 /** One poll of the trigger, as n8n runs it. Null means that the workflow does not start. */
 async function poll(
 	origin: string,
-	{ parameters, state, mode, before, timeout, gaps, budgetMs }: PollOptions,
+	{ parameters, state, mode, before, timeout, gaps, budgetMs, ...more }: PollOptions,
 	see?: (fn: FakePollContext) => void,
 ): Promise<IDataObject[] | null> {
 	const fn = createPollContext({
@@ -51,6 +51,7 @@ async function poll(
 		parameters,
 		staticData: state,
 		mode,
+		...more,
 	});
 	const send = fn.helpers.httpRequestWithAuthentication;
 	fn.helpers.httpRequestWithAuthentication = async function (
@@ -967,15 +968,47 @@ test('a poll that starts while a slow one still runs does nothing', T, async (t)
 	assert.equal((await next())?.length, 1);
 });
 
-test('a poll that n8n 3 abandoned does not hold up the next one', T, async (t) => {
+test('polls of n8n 3 that run at the same time hand over each record once', T, async (t) => {
+	const { extension, state, url } = await subscribe(t);
+	extension.changed('posted', ORDERS, IDS.orderPosted);
+	extension.delayMs = 150;
+	const parameters = watching([ORDERS]);
+	// n8n 3 reads the stored state anew for each poll, also for the one that it repeats after a crash.
+	const start = async (more: PollOptions = {}) =>
+		await poll(url, { parameters, state: structuredClone(state), ...more });
+	const polls = await Promise.all([
+		start(),
+		start(),
+		start({ workflow: { id: 'another', name: 'Another', active: true } }),
+		start({ mode: 'manual' }),
+	]);
+	assert.deepEqual(
+		polls.map((items) => (items === null ? 0 : items.length > 0)),
+		[true, 0, true, true],
+	);
+});
+
+test('a poll that n8n 3 gave up does not hold up the next one', T, async (t) => {
 	const { extension, state, url } = await subscribe(t);
 	extension.changed('posted', ORDERS, IDS.orderPosted);
 	extension.delayMs = 300;
-	// n8n 3 reads the stored state anew for each poll.
-	const abandoned = poll(url, { parameters: watching([ORDERS]), state: structuredClone(state) });
-	const next = await poll(url, { parameters: watching([ORDERS]), state: structuredClone(state) });
-	assert.equal(next?.length, 1);
-	await abandoned;
+	const start = async (now: string) =>
+		await poll(url, { parameters: watching([ORDERS]), state: structuredClone(state), now });
+	const slow = start('2026-12-26T10:00:00Z');
+	assert.equal(await start('2026-12-26T10:00:44Z'), null);
+	assert.equal((await start('2026-12-26T10:00:45Z'))?.length, 1);
+	await slow;
+});
+
+test('a poll of n8n 2 holds up the next one as long as it runs', T, async (t) => {
+	const { extension, state, url } = await subscribe(t);
+	extension.changed('posted', ORDERS, IDS.orderPosted);
+	extension.delayMs = 300;
+	const start = async (now: string) =>
+		await poll(url, { parameters: watching([ORDERS]), state, now });
+	const slow = start('2026-12-26T10:00:00Z');
+	assert.equal(await start('2026-12-26T10:02:00Z'), null);
+	assert.equal((await slow)?.length, 1);
 });
 
 test(

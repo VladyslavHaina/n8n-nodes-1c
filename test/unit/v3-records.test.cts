@@ -232,7 +232,7 @@ test('Save Several Together checks a register row as Save Row does', T, async (t
 		{ message: `Record 2 needs a value for each key field of ${RATES}: Валюта_Key.` },
 	);
 	await assert.rejects(run(mock, together({ object: PRICES, data: { Period: '2026-12-26' } })), {
-		message: `Record 1: ${PRICES} gets its rows from documents. Only an information register without a recorder can be written directly.`,
+		message: `Record 1: ${PRICES} gets its rows from documents. Only an information register without a recorder can be written directly. Create the document that fills it.`,
 	});
 	assert.equal(written(mock), 0);
 	assert.equal((await run(mock, together({ object: RATES, data: good }))).result, 'saved');

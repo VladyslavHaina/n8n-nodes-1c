@@ -300,7 +300,8 @@ test('a register list refuses an operation the register has no table for', T, as
 
 test('the form of Create has the fields a user fills, with the kind of each', T, async (t) => {
 	const result = await form(await start(t), ITEMS);
-	assert.equal(result.emptyFieldsNotice, 'This object has no fields that can be written.');
+	// n8n shows a notice also when Map Automatically hides the fields.
+	assert.equal(result.emptyFieldsNotice, '');
 	assert.deepEqual(
 		result.fields.map(({ id, displayName, type, removed }) => [id, displayName, type, removed]),
 		[
