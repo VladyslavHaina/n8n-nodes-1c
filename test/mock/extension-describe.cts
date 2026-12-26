@@ -80,6 +80,7 @@ const OBJECTS: Record<string, Extra> = {
 		search: ['Number'],
 		basedOn: ['Document_ЗаказКлиента', 'Catalog_Контрагенты'],
 		about: {
+			Number: { title: 'Номер' },
 			Date: { title: 'Дата', required: true },
 			Контрагент: { title: 'Клиент', required: true, hint: 'Кто заказал' },
 			Склад: { title: 'Склад', off: true },

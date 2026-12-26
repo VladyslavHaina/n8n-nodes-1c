@@ -190,7 +190,7 @@
 					"value": {
 						"Контрагент": "={{ $json.Ref_Key }}",
 						"СуммаДокумента": "={{ $('Order from the Website').item.json.body.items.reduce((sum, row) => sum + row.quantity * row.price, 0) }}",
-						"Комментарий": "=Website order {{ $('Order from the Website').item.json.body.order_number }}, {{ $('Order from the Website').item.json.body.customer.name }}",
+						"Комментарий": "=Website order {{ $('Order from the Website').item.json.body.order_number }}, {{ [$('Order from the Website').item.json.body.customer.name, $('Order from the Website').item.json.body.customer.fiscal_code].filter(Boolean).join(', ') }}",
 						"Товары.Номенклатура": "={{ { Артикул: String($('Order from the Website').item.json.body.items[0].sku ?? '').trim() } }}",
 						"Товары.Количество": "={{ $('Order from the Website').item.json.body.items[0].quantity }}",
 						"Товары.Цена": "={{ $('Order from the Website').item.json.body.items[0].price }}",

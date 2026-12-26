@@ -282,7 +282,8 @@ export function formData(ctx: ActionContext, parameter: string): FormData {
 	const { fn, itemIndex } = ctx;
 	const form: unknown = fn.getNodeParameter(parameter, itemIndex, {});
 	if (!isRow(form)) throw invalid('Fields must be filled in the form.');
-	const stored: unknown = fn.getNode().parameters[parameter];
+	const { parameters } = fn.getNode();
+	const stored: unknown = parameters[parameter];
 	const automatic = form.mappingMode === 'autoMapInputData';
 	const raw = !automatic && isRow(stored) && isRow(stored.value) ? stored.value : {};
 	const schema = new Map(
@@ -303,7 +304,8 @@ export function formData(ctx: ActionContext, parameter: string): FormData {
 		missing: new Set(),
 		unused: input ? unusedOf(ctx, parameter, input.unknown) : [],
 		twice: input?.twice ?? [],
-		codes: input ? unusedOf(ctx, parameter, input.codes) : [],
+		// An update is often told by the code which record to change.
+		codes: input?.codes.filter((name) => !textOf(parameters.record).includes(name)) ?? [],
 	};
 	const tables = new Map<string, Map<string, Column>>();
 	for (const [name, value] of Object.entries(values)) {
@@ -437,6 +439,9 @@ function understood(names: string[], titles: Map<string, string>) {
 	return { ids, unknown, twice };
 }
 
+/** The title of the code that 1C gives itself. One with a title of its own, such as Bank code, is a field like others. */
+const OWN_CODE = /^(?:код|номер|code|number|cod|număr)$/i;
+
 /** What an input item has for the form, by its names; a table as a list for each column. */
 function fromInput(json: Row, schema: Map<unknown, Row>, match: string[]) {
 	const titles = new Map<string, string>();
@@ -450,11 +455,13 @@ function fromInput(json: Row, schema: Map<unknown, Row>, match: string[]) {
 		tables.set(table, (tables.get(table) ?? new Map<string, string>()).set(column, own));
 	}
 	const { ids, unknown, twice } = understood(Object.keys(json), titles);
-	const codes = [...ids].flatMap(([name, id]) => {
-		const isMeant = name === id || match.includes(id) || isStarred(schema, id);
-		return ['Code', 'Number'].includes(id) && !isMeant ? [name] : [];
-	});
-	for (const name of codes) ids.delete(name);
+	const isOwnCode = ([name, id]: [string, string]) =>
+		['Code', 'Number'].includes(id) &&
+		OWN_CODE.test(titles.get(id) ?? '') &&
+		!(name === id || match.includes(id) || isStarred(schema, id));
+	const own = [...ids].filter(isOwnCode).map(([name]) => name);
+	for (const name of own) ids.delete(name);
+	const codes = own.filter((name) => !isEmpty(json[name]));
 	const values: Row = {};
 	for (const [name, id] of ids) {
 		const value = json[name];
@@ -474,7 +481,9 @@ function fromInput(json: Row, schema: Map<unknown, Row>, match: string[]) {
 		}
 	}
 	if (Object.keys(values).length === 0) {
-		throw invalid('The input item has no field of this form, so there is nothing to write.');
+		const hint =
+			codes.length > 0 ? ` For 1C's own code or number name ${codes[0]} Code or Number.` : '';
+		throw invalid(`The input item has no field of this form, so there is nothing to write.${hint}`);
 	}
 	return { values, unknown, twice, codes };
 }

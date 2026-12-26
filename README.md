@@ -232,7 +232,7 @@ and an order that 1C has stays as it is, also when the new rows are others. The 
 - **The node counts no sums, no VAT and no total,** as 1C's own window often does. The example gives the sum of each row
   and the total by expressions. Add what else you need, and compare the first order with one made by hand.
 - **Do not use Create or Update here:** anybody can type the fiscal code of a firm and would so rename it in your 1C.
-  The example keeps the typed name as a comment of the order.
+  The example keeps the typed name and code as a comment of the order.
 
 ### 2. Stock and price for a chat
 
@@ -368,7 +368,7 @@ if only another one has it. If several have that name, add the owner, `{"Descrip
   or that 1C itself fills in again, and `null` in JSON for any other column. `_warnings` says when 1C had more rows than
   you gave. An empty list deletes nothing; only `{"Товары": []}` in More Fields (JSON) or Save Several Together does.
 - **Create or Update** looks for a record with the same Fields to Match On and overwrites the fields you give, or
-  creates one. Spaces around these values do not count. If several match, the node stops.
+  creates one. Spaces around the values in the input do not count. If several match, the node stops.
 - **Update** changes a posted document and posts it again in one step, with the extension and its Safe mode off.
 - **A field left empty is not sent.** To empty it in 1C write `null` in More Fields (JSON). No date means now.
 - **Dates** look like `2026-12-26`. For `26.12.2026` write

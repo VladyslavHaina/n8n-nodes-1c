@@ -471,7 +471,7 @@ function checkNew({ set, info }: Chosen, form: FormData, isCopy = false): string
 		(one) => !one.required && !isDate(one) && (one.type !== 'Edm.String' || one.mixed),
 	);
 	const warnings = [...undated, ...(isCopy ? keptRows(info, form) : [])];
-	if (empty.length > 0) {
+	if (empty.length > 0 && !isCopy) {
 		warnings.push(`Got nothing from the input: ${firstOf(empty.map(({ label }) => label))}.`);
 	}
 	for (const [name, why] of rowless) {
@@ -791,6 +791,8 @@ async function matched(
 	{ set, model, types, info }: Chosen,
 	{ match, data, sourceId: given }: Pick<FormData, 'match' | 'data' | 'sourceId'>,
 	place = '',
+	/** What the same search has found without the spaces around the values. */
+	clean?: { found?: string },
 ): Promise<{ newKey: string; found?: string }> {
 	if (match.length === 0) throw invalid(`${place}Choose the fields to match on.`);
 	const sourceId = sourceIdOf(given);
@@ -857,6 +859,7 @@ async function matched(
 	if (found.length === 1) {
 		const [record] = found;
 		if (record.DeletionMark !== true) return { newKey, found: String(record.Ref_Key) };
+		if (clean?.found !== undefined) return { newKey };
 		throw invalid(
 			`${place}The only match, ${nameOf({ ...record, DeletionMark: false })}, is marked for deletion. Clear the mark in 1C or match on another field.`,
 		);
@@ -867,6 +870,7 @@ async function matched(
 			`${place}${count} records of ${set} have ${values.join(' and ')}: ${found.map(nameOf).join(', ')}. Match on one more field, or give the record's key.`,
 		);
 	}
+	if (clean !== undefined) return { newKey };
 	const [made] = await read(byKey);
 	if (made !== undefined) {
 		// Another run may have made it between the two questions.
@@ -893,7 +897,7 @@ async function matchedClean(
 	const canBeHeld = ([name, value]: [string, unknown]) =>
 		!/[^\S ]/.test(String(value)) && !isTooLong(o.info, name, value);
 	if (padded.length === 0 || !padded.every(canBeHeld)) return clean;
-	const { found = clean.found } = await matched(ctx, o, given, place);
+	const { found = clean.found } = await matched(ctx, o, given, place, clean);
 	if (clean.found !== undefined && clean.found !== found) {
 		throw invalid(
 			`${place}1C has a record with the spaces around the value to match on and another one without them. Correct one of them in 1C, or match on another field.`,

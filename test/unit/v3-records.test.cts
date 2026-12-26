@@ -334,6 +334,19 @@ test('a value that 1C itself holds with a space finds its record', T, async (t) 
 	mock.odata.addRow(CLIENTS, { Description: 'Padded', КодФискальный: ' MD779' });
 	const one = await upsert(' MD779');
 	assert.deepEqual([one._created, one.Description], [false, 'Padded 2']);
+
+	// A duplicate that somebody has marked does not stand in the way of the good record.
+	const good = mock.odata.addRow(CLIENTS, { Description: 'Good', КодФискальный: 'MD780' });
+	mock.odata.addRow(CLIENTS, { КодФискальный: ' MD780', DeletionMark: true });
+	assert.equal((await upsert(' MD780')).Ref_Key, good.Ref_Key);
+	mock.odata.addRow(CLIENTS, { КодФискальный: ' MD781', DeletionMark: true });
+	await assert.rejects(upsert(' MD781'), /The only match, .* is marked for deletion/);
+	// With a Source ID the second run finds what the first one has made.
+	const again = async () => {
+		const value = { Description: 'N', КодФискальный: ' MD782', sourceId: 'crm-782' };
+		return await run(mock, record('createOrUpdate', CLIENTS, form(value, ['КодФискальный'])));
+	};
+	assert.deepEqual([(await again())._created, (await again())._created], [true, false]);
 });
 
 test(

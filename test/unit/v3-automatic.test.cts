@@ -182,6 +182,23 @@ test('the code in the sheet of a supplier does not replace the one of 1C', T, as
 	assert.deepEqual([own.Ref_Key, own._warnings], [IDS.samsung, undefined]);
 	const { Код: _code, ...named } = { ...sheet, Code: 'F-77812' };
 	assert.equal((await run(mock, await upsert('Артикул'), named)).Code, 'F-77812');
+	const empty = await run(mock, await upsert('Артикул'), { ...sheet, Код: '' });
+	assert.equal(empty._warnings, undefined);
+	// Also when another parameter uses it, but for the one that says which record to change.
+	const id = { startFrom: 'empty', sourceId: '=shop-{{ $json["Номер"] }}' };
+	const order = await automatic(mock, 'create', ORDERS, id);
+	const made = await run(mock, order, { Номер: 'S-05701', Клиент: 'Alfa-Trade SRL' });
+	assert.match(String(made._warnings), /1C's own code or number: Номер\./);
+	const update = await automatic(mock, 'update', ITEMS, { record: '={{ $json["Код"] }}' });
+	const known = { Код: 'F-77812', Наименование: 'Samsung A15' };
+	assert.equal((await run(mock, update, known))._warnings, undefined);
+	// A code with a title of its own, such as that of a bank, is a field like others.
+	const titled = await upsert('Артикул');
+	const { schema } = titled.columns as unknown as { schema: IDataObject[] };
+	for (const one of schema) if (one.id === 'Code') one.displayName = 'Код банка';
+	const { Код, ...rest } = { ...sheet, Код: '044525111' };
+	const bank = await run(mock, titled, { ...rest, 'Код банка': Код });
+	assert.deepEqual([bank.Code, bank._warnings], ['044525111', undefined]);
 });
 
 test('a value that a new record lacks is named, but for a text', T, async (t) => {
@@ -325,7 +342,7 @@ test('Save Row never takes a missing price or rate for 0', T, async (t) => {
 	const before = written(mock);
 	await assert.rejects(run(mock, auto, { ...row, period: '2026-12-27', rate: 19.5 }), {
 		message:
-			'Курс: not in the input, and 1C does not know its rate. Rename the input field, or give the value in More Fields (JSON).',
+			'Курс: not in the input, which has rate, and 1C does not know that. If it is the same, rename the input field. Else give Курс in More Fields (JSON), or take rate out.',
 	});
 	assert.equal(written(mock), before);
 	// Without a field that could be the missing one, 1C says what it holds.

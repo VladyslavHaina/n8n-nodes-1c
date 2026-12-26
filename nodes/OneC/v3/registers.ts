@@ -142,7 +142,7 @@ async function writeRow(ctx: ActionContext, operation: string, parameter: string
 	const absent = numbers.filter(({ name }) => form.missing.has(name)).map(({ label }) => label);
 	if (isSave && absent.length > 0 && form.unused.length > 0) {
 		throw invalid(
-			`${firstOf(absent)}: not in the input, and 1C does not know its ${firstOf(form.unused)}. Rename the input field, or give the value in More Fields (JSON).`,
+			`${firstOf(absent)}: not in the input, which has ${firstOf(form.unused)}, and 1C does not know that. If it is the same, rename the input field. Else give ${firstOf(absent)} in More Fields (JSON), or take ${firstOf(form.unused)} out.`,
 		);
 	}
 	const values = { register, row: form.data, fieldRules: fieldRules(info) };

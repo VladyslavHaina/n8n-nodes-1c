@@ -296,8 +296,8 @@ test('fields to return, text fields and tables of an object', T, async (t) => {
 	assert.equal(fields.get('Data version'), 'DataVersion');
 	assert.ok(![...fields.values()].includes('Ref_Key'));
 	assert.deepEqual(await options(mock, 'getStringFields', object), [
-		['Number', 'Number'],
 		['Комментарий', 'Комментарий'],
+		['Номер', 'Number'],
 	]);
 	assert.deepEqual(await options(mock, 'getTables', object), [
 		['All Tables', '*'],

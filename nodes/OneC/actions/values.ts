@@ -97,12 +97,15 @@ export function coerce(label: string, type: string, value: unknown): unknown {
 /** What to write for a date as a sheet gives it: 26.12.2026, or the number that Excel keeps. */
 function dateHint(value: unknown): string {
 	const text = String(value);
+	const excel = "DateTime.fromISO('1899-12-30').plus({ days: $json.Date })";
 	const code = /^\d{1,2}\.\d{1,2}\.\d{4}$/.test(text)
-		? "DateTime.fromFormat($json.Date, 'd.M.yyyy')"
-		: /^\d{5}(?:\.\d+)?$/.test(text)
-			? "DateTime.fromISO('1899-12-30').plus({ days: $json.Date })"
-			: '';
-	return code === '' ? '' : ` Write {{ ${code}.toISODate() }}, with your field in place of Date.`;
+		? "DateTime.fromFormat($json.Date, 'd.M.yyyy').toISODate()"
+		: /^\d{5}$/.test(text)
+			? `${excel}.toISODate()`
+			: /^\d{5}\.\d+$/.test(text)
+				? `${excel}.toISO({ includeOffset: false })`
+				: '';
+	return code === '' ? '' : ` Write {{ ${code} }}, with your field in place of Date.`;
 }
 
 /**

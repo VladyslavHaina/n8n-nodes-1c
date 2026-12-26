@@ -213,7 +213,11 @@ test('a wrong table or field on the form is refused and nothing is written', T, 
 			form({ СуммаДокумента: Number.NaN }),
 			/^Data field СуммаДокумента: the expression counts with something that is not a number\./,
 		],
-		[form({ Date: 46392 }), /The value is 46392\. Write \{\{ DateTime\.fromISO\('1899-12-30'\)/],
+		[
+			form({ Date: 46392 }),
+			/The value is 46392\. Write \{\{ .*\$json\.Date \}\)\.toISODate\(\) \}\}/,
+		],
+		[form({ Date: 46392.4375 }), /Write \{\{ .*\.toISO\(\{ includeOffset: false \}\) \}\}/],
 		['Description', /^Fields must be filled in the form\.$/],
 	];
 	for (const [columns, message, code = 'INVALID_INPUT'] of cases) {
