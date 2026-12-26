@@ -30,7 +30,8 @@ async function start(t: TestContext, asText: boolean) {
 	return { mock, credentials };
 }
 
-const quantities = ({ Товары }: IDataObject) => (Товары as IDataObject[]).map((row) => row.Количество);
+const quantities = ({ Товары }: IDataObject) =>
+	(Товары as IDataObject[]).map((row) => row.Количество);
 
 test('the rows of a table come in the order of the document', T, async (t) => {
 	for (const asText of [false, true]) {

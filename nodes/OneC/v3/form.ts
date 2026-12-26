@@ -66,6 +66,7 @@ export function periodOf(ctx: ActionContext): { start?: string; end?: string } {
 	return { ...bound('start', found[0]), ...bound('end', found[1]) };
 }
 
+const PARTS = /\{\{[^]*?\}\}/g;
 const QUOTED = '(?:"[^"]*"|\'[^\']*\'|`[^`]*`)';
 const NAME = String.raw`[\p{L}_$][\p{L}\p{N}_$]*`;
 const NUMBER = String.raw`\s*(?:\?\.\s*)?\[\s*\d+\s*\]`;
@@ -74,6 +75,11 @@ const PATH = String.raw`(?:\$json|\$input|\$\(\s*${QUOTED}\s*\)|\$node\s*\[\s*${
 const ROW_OF = new RegExp(`(${PATH})${NUMBER}`, 'gu');
 /** A number in brackets after anything else than a comma or a bracket that opens a list. */
 const ANY_ROW = new RegExp(String.raw`[^\s,([{:?]${NUMBER}`, 'u');
+/** A piece of a text, such as .split("-")[1] or .match(/\d+/)[0]: it says nothing about rows. */
+const PIECE = new RegExp(
+	String.raw`\.\s*(?:split|match)\s*\((?:${QUOTED}|/(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\[])+/\w*|\((?:${QUOTED}|[^()"'\x60])*\)|[^()"'\x60/])*\)${NUMBER}`,
+	'gu',
+);
 const OUTER = new RegExp(`^(.*?)${NUMBER}`, 'su');
 /** An expression that is one dragged field and nothing else. */
 const DRAGGED = new RegExp(String.raw`^=\s*\{\{\s*${PATH}\s*\}\}\s*$`, 'u');
@@ -112,11 +118,11 @@ function eachRow(
 ): unknown {
 	const lists = [...new Set([...raw.matchAll(ROW_OF)].map((match) => match[1]))];
 	if (lists.length === 0) {
-		const code = [...raw.matchAll(/\{\{[^]*?\}\}/g)].join('\n');
+		const code = [...raw.matchAll(PARTS)].join('\n').replace(PIECE, '');
 		if (Array.isArray(evaluated) || !ANY_ROW.test(code)) return evaluated;
 		// Otherwise the document would get one row in place of many, without a word.
 		throw invalid(
-			`${label}: the node cannot tell which list the number in [ ] belongs to. Write the path of the list before it, such as {{ $json.items[0].sku }}: [0] then stands for each row. For one value in every row write .first() in its place.`,
+			`${label}: the node cannot tell which list the number in [ ] belongs to. Write the path of the list before it, such as {{ $json.items[0].sku }}: [0] then stands for each row. For one value in every row write .first() in its place, or take the value out in an Edit Fields node before.`,
 		);
 	}
 	if (lists.length > 1) {
