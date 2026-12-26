@@ -81,7 +81,7 @@
 	Возврат n8n_Сервис.Доступно();
 КонецФункции
 
-Функция НетВСписке()
+Функция НетВСписке() Экспорт
 	Возврат "The 1C user is not in the list Users of this configuration. Create the user there, not in Designer.";
 КонецФункции
 
