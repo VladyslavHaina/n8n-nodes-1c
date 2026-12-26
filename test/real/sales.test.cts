@@ -15,6 +15,7 @@ import {
 	createPollContext,
 } from '../helpers/fake-context.cjs';
 import { oneCTriggerV1, oneCV2 } from '../helpers/one-c.cjs';
+import { IS_ONEC_REAL } from '../helpers/onec-real.cjs';
 
 // The real base "sales" of test/real-1c/sales: 1C's own English example. It allows one request at a time, and this
 // file rebuilds it first and last, so nothing else may use the base while the file runs.
@@ -214,7 +215,7 @@ async function poll(staticData: IDataObject, parameters: IDataObject = {}): Prom
 	return result === null ? [] : result[0].map((item) => item.json);
 }
 
-if (ROOT !== undefined) before(() => void execFileSync(BUILD, { stdio: 'ignore' }));
+if (IS_ONEC_REAL) before(() => void execFileSync(BUILD, { stdio: 'ignore' }));
 
 test('T1: the credential test passes for each user, not for an unknown one', T, async () => {
 	const { request } = new OneCODataApi().test;
@@ -880,7 +881,9 @@ test('T13: an address with no publication, and a server that is down', T, async 
 	assert.equal(down.sent.length, 3);
 });
 
-test('T13: during a rebuild a read gives rows or AUTH_FAILED', SLOW, async (t) => {
+const REBUILD = { ...SLOW, skip: IS_ONEC_REAL ? false : 'only the container onec-real is rebuilt' };
+
+test('T13: during a rebuild a read gives rows or AUTH_FAILED', REBUILD, async (t) => {
 	// Loads the object list for both users; the node keeps it for an hour.
 	assert.deepEqual(await readAsBoth(), { person: 'ok', agent: 'ok', rows: 1 });
 	const build = spawn(BUILD, { stdio: 'ignore' });

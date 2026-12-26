@@ -16,6 +16,7 @@ import {
 	createPollContext,
 } from '../helpers/fake-context.cjs';
 import { oneCTriggerV1, oneCV2 } from '../helpers/one-c.cjs';
+import { IS_ONEC_REAL } from '../helpers/onec-real.cjs';
 import type { MockOData } from '../mock/odata-server.cjs';
 import { IDS, startMockOData, TRADE_BASE } from '../mock/odata-server.cjs';
 
@@ -46,7 +47,7 @@ const NEWEST_FIRST = { rules: [{ field: 'Date', direction: 'desc' }] };
 const rebuild = () => {
 	execFileSync(path.resolve(__dirname, '../../../test/real-1c/trade/build.sh'), { stdio: 'pipe' });
 };
-if (REAL !== undefined) {
+if (IS_ONEC_REAL) {
 	before(rebuild);
 	after(rebuild);
 }

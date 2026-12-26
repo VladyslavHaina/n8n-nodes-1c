@@ -15,6 +15,7 @@ import {
 	createPollContext,
 } from '../helpers/fake-context.cjs';
 import { oneCTriggerV1, oneCV2 } from '../helpers/one-c.cjs';
+import { IS_ONEC_REAL } from '../helpers/onec-real.cjs';
 import { IDS, TRADE_BASE } from '../mock/odata-server.cjs';
 
 // Version 2 of the node, our 1C extension and the trigger against the real 1C: Training version 8.3.27 in the
@@ -51,13 +52,15 @@ const SCRIPTS = path.resolve(__dirname, '../../../test/real-1c/trade');
 const rebuild = () => {
 	execFileSync(`${SCRIPTS}/build.sh`, { stdio: 'pipe' });
 };
-if (REAL !== undefined) {
+if (IS_ONEC_REAL) {
 	before(rebuild);
 	after(rebuild);
 }
 
 /** extension.sh without its last step: 1C as it is just after the extension was added, in Safe mode and with no roles. */
 function install(): void {
+	// On another address the extension must be there already.
+	if (!IS_ONEC_REAL) return;
 	const script = `${SCRIPTS}/extension.sh`;
 	const steps = readFileSync(script, 'utf8').replace(/\ncurl .*\n$/, '\n');
 	execFileSync('bash', ['-c', steps, script], { stdio: 'pipe' });
@@ -240,6 +243,7 @@ test('Check Connection counts the published objects, and says why the rest is of
 	assert.match((problems as string[])[0], /^Queries, reports, .* do not work\./);
 	assert.deepEqual(checked, {
 		access: 'read',
+		connection: 'direct',
 		publishedObjects: {
 			accumulationRegister: 4,
 			accountingRegister: 2,
@@ -456,6 +460,13 @@ test(
 			{ name: CLIENTS, title: 'Контрагенты', create: true, update: true },
 		);
 		assert.ok(all.every(({ name }) => !String(name).includes('n8n_')));
+		// Of the registers only those that take rows from outside, and only from who may write them.
+		const writable = (objects: IDataObject[]) =>
+			objects
+				.filter(({ name, update }) => String(name).includes('Register_') && update === true)
+				.map(({ name }) => name);
+		assert.deepEqual(writable(all), [BARCODES, RATES, 'InformationRegister_пр_Очередь_11_0']);
+		assert.deepEqual(writable(await list('reader')), []);
 		assert.deepEqual(
 			(await list('limited')).map(({ name }) => name),
 			[ITEMS],
@@ -473,6 +484,9 @@ test(
 			added: [],
 		});
 		const field = (name: string) => (fields as IDataObject[]).find((one) => one.name === name);
+		// Its role has the right Read without the right View, as that of a technical user often has.
+		const read = (await extension(`describe?name=${ORDERS}`, undefined, 'reader')).json;
+		assert.deepEqual([read.create, read.fields, read.tables], [undefined, fields, tables]);
 		assert.deepEqual(field('Контрагент')?.types, [CLIENTS]);
 		assert.deepEqual(field('ДокументОснование')?.types, [ORDERS, SALES]);
 		assert.deepEqual([field('Date')?.types, field('Комментарий')?.length], [['dateTime'], 0]);
@@ -1213,7 +1227,7 @@ test('Save Several Together checks the list before 1C is asked to save', T, asyn
 	for (const [records, message] of cases) {
 		const fn = context({ parameters: together(records) });
 		assert.match((await failure(output(fn))).message, message);
-		assert.ok(fn.requests.every(({ url }) => !url.includes('/hs/')));
+		assert.ok(fn.requests.every(({ url }) => !url.includes('/v1/batch')));
 	}
 });
 
@@ -1663,7 +1677,7 @@ test('a link by name must mean one record that can be used there', T, async () =
 		[
 			ORDERS,
 			{ Контрагент: 'Același nume' },
-			`Data field Контрагент: more than one record in ${CLIENTS} matches "Același nume". Give its key, or fields that only one has.`,
+			`Data field Контрагент: more than one record in ${CLIENTS} matches "Același nume": `,
 		],
 		// A record marked for deletion, a folder where an item belongs, and an item where a folder does.
 		[
@@ -1684,7 +1698,9 @@ test('a link by name must mean one record that can be used there', T, async () =
 	];
 	const before = await snapshot();
 	for (const [set, data, message] of cases) {
-		assert.equal((await failure(run(create(set, 'ext-link', data)))).message, message);
+		// The records that match, or are close to it, stand in the middle or at the end.
+		const error = await failure(run(create(set, 'ext-link', data)));
+		assert.equal(error.message.slice(0, message.length), message);
 	}
 	assert.deepEqual(await snapshot(), before);
 	const quoted = { Товары: [{ Номенклатура: "Geacă O'Neill Hybrid", Количество: 1 }] };
@@ -1952,6 +1968,12 @@ test('batch saves rows of independent registers, and at most 200 records', T, as
 		limit: 1,
 	};
 	assert.deepEqual((await extension('query', count)).json.rows, [[0]]);
+});
+
+test('a request without its lists means empty ones', T, async () => {
+	const { status, json } = await extension('query', { text: 'ВЫБРАТЬ 1 КАК A', limit: 1 });
+	assert.deepEqual([status, json.rows], [200, [[1]]]);
+	assert.deepEqual((await extension('batch', {})).json, { saved: true, items: [], messages: [] });
 });
 
 test('1C refuses a trigger beyond the hundredth, and the others go on', T, async () => {
