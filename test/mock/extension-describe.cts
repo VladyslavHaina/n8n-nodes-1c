@@ -132,7 +132,7 @@ function fieldsOf(
 /** undefined for a name that 1C does not have. */
 export function describedObject(name: string): Row | undefined {
 	if (!MODEL.sets.has(name) && !(name in UNPUBLISHED)) return undefined;
-	const { about, tables, technical, ...extra } = OBJECTS[name] ?? {};
+	const { about, tables, ...extra } = OBJECTS[name] ?? {};
 	const register = MODEL.registers.get(name);
 	const role = (field: string): Row => {
 		if (register?.dimensions.includes(field)) return { role: 'dimension' };

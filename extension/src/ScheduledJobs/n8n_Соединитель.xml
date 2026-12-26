@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.20">
+	<ScheduledJob uuid="c87c6562-453d-5c91-933f-6f8ce7d320f3">
+		<Properties>
+			<Name>n8n_Соединитель</Name>
+			<Synonym><v8:item><v8:lang>ru</v8:lang><v8:content>Соединитель n8n</v8:content></v8:item><v8:item><v8:lang>en</v8:lang><v8:content>n8n connector</v8:content></v8:item><v8:item><v8:lang>ro</v8:lang><v8:content>Conector n8n</v8:content></v8:item></Synonym>
+			<MethodName>CommonModule.n8n_Соединитель.Работать</MethodName>
+			<Use>false</Use>
+			<Predefined>true</Predefined>
+			<RestartCountOnFailure>0</RestartCountOnFailure>
+			<RestartIntervalOnFailure>0</RestartIntervalOnFailure>
+		</Properties>
+	</ScheduledJob>
+</MetaDataObject>
