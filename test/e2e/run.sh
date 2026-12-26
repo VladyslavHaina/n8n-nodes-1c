@@ -212,7 +212,7 @@ end
 abort_unless_ok
 
 # ---------------------------------------------------------------------------------------------------------
-begin "5. Import credentials and workflows, publish eight"
+begin "5. Import credentials and workflows, publish seven"
 ENC_KEY=$(rand 24)
 MCP_KEY=$(rand 24)
 EXCHANGE_PASSWORD=$(rand 24)
@@ -278,7 +278,7 @@ assert_js "import:credentials" "$RUN/import-credentials.log" '[/Successfully imp
 cli import:workflow --separate --input=/home/node/e2e/workflows >"$RUN/import-workflows.log" 2>&1
 assert_js "import:workflow" "$RUN/import-workflows.log" "[/Successfully imported $WF_COUNT workflows/.test(text), (text.match(/Successfully imported[^\\n]*/) || [text.slice(-300)])[0]]"
 # An n8n older than six weeks says "Error tracking disabled" on every start; that is not a failure.
-for id in e2e1cMcpServer01 e2e1cAgent000001 e2e1cAgentJson01 e2e1cAgentV30001 e2e1cExchange001 e2e1cConnector01 e2e1cPoll0000001 e2e1cShopOrder01; do
+for id in e2e1cMcpServer01 e2e1cAgent000001 e2e1cAgentJson01 e2e1cAgentV30001 e2e1cExchange001 e2e1cConnector01 e2e1cShopOrder01; do
 	cli publish:workflow --id="$id" >"$RUN/publish-$id.log" 2>&1
 	assert_js "publish:workflow --id=$id" "$RUN/publish-$id.log" '[/applies the change when it starts|Restart n8n to apply/.test(text) && !/rror(?! tracking disabled)/.test(text), (text.match(/(Publishing|Error|error)[^\n]*/g) || [text.slice(-200)]).join(" | ")]'
 done
@@ -323,7 +323,7 @@ printf 'X-N8N-API-KEY: %s\n' "$API_KEY" >"$RUN/api.hdr"
 api_post() { curl -s -X POST -H @"$RUN/api.hdr" "$BASE/api/v1/$1" -o "$RUN/$2"; }
 api_get() { curl -s -H @"$RUN/api.hdr" "$BASE/api/v1/$1" -o "$RUN/$2"; }
 api_get "workflows?active=true" active.json
-assert_js "eight workflows active" "$RUN/active.json" '[Array.isArray(d.data) && d.data.length === 8, (d.data || []).map((w) => w.id).sort().join(",") || d]'
+assert_js "seven workflows active" "$RUN/active.json" '[Array.isArray(d.data) && d.data.length === 7, (d.data || []).map((w) => w.id).sort().join(",") || d]'
 api_post credentials/e2eODataRW000001/test cred-rw.json
 assert_js "OData credential (HTTPS, /trade, NODE_EXTRA_CA_CERTS) tests OK" "$RUN/cred-rw.json" '[d.status === "OK", d]'
 api_post credentials/e2eODataEmpty001/test cred-empty.json
@@ -483,13 +483,18 @@ end
 
 # ---------------------------------------------------------------------------------------------------------
 begin "12. Polling trigger"
-api_get "executions?workflowId=e2e1cPoll0000001" poll-executions-before.json
-assert_js "baseline at activation emitted nothing" "$RUN/poll-executions-before.json" '[Array.isArray(d.data) && d.data.length === 0, (d.data || []).length + " execution(s)"]'
 reset_mocks
-# Each version of the trigger takes its first look up to a minute after publishing, and a document created before it
-# counts as old.
+# Published only now: the orders of the steps before would be new to a trigger that has already looked.
+curl -s -X POST -H @"$RUN/api.hdr" -H 'Content-Type: application/json' -d '{}' "$BASE/api/v1/workflows/e2e1cPoll0000001/publish" -o "$RUN/poll-publish.json"
+assert_js "the workflow with both versions of the trigger publishes" "$RUN/poll-publish.json" '[d.active === true, { id: d.id, active: d.active, message: d.message }]'
+# n8n polls once while it publishes and forgets what it saw. Each version of the trigger takes its first look up to a
+# minute later, and a document created before it counts as old.
 polled() { curl -s "$CTL/odata-log" | node -e 'process.exit(JSON.parse(require("fs").readFileSync(0,"utf8")).filter((x)=>x.method==="GET"&&x.path.endsWith("/Document_ЗаказКлиента")).length>=2?0:1)'; }
+wait_for 90 polled
+reset_mocks
 if wait_for 90 polled; then ok "both versions of the trigger have looked at 1C"; else bad "not both versions of the trigger looked at 1C within 90 s"; fi
+api_get "executions?workflowId=e2e1cPoll0000001" poll-executions-before.json
+assert_js "the first look emitted nothing" "$RUN/poll-executions-before.json" '[Array.isArray(d.data) && d.data.length === 0, (d.data || []).length + " execution(s)"]'
 NOW_LOCAL=$(TZ=Europe/Chisinau date +%Y-%m-%dT%H:%M:%S)
 ORDERS=$(node -p 'encodeURIComponent("Document_ЗаказКлиента")')
 printf '{"Date":"%s","Контрагент_Key":"00000802-1c4a-11ef-80c4-00155d0a0b00","Склад_Key":"00000501-1c4a-11ef-80c4-00155d0a0b00","СуммаДокумента":1299,"Комментарий":"Comanda e2e poll"}' "$NOW_LOCAL" >"$RUN/new-order.json"
