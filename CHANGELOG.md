@@ -21,12 +21,19 @@ New in the node, version 3:
   day, and an empty value stops the node: Is Empty finds the records without one.
 - **One form for all fields,** with the rows of tables: drag the first row of your input onto the columns. Contacts and
   fields that your firm has added are in it too.
-- **Create or Update** finds a record by the fields you choose, and two runs at the same moment make one record.
-  **Create** can start from another record, as Create Based On in 1C, or from a copy. **Change State** posts, unposts,
-  marks, starts a process or completes a task. **Update** changes a posted document and posts it again in one step.
-- **What the input lacks stops the save,** and the error names it: a Source ID with a part that gives nothing, a field
-  that 1C requires, a number in a row, a new document without rows, a column that the rows in 1C have and the new ones
-  do not. An empty list never deletes rows. A Source ID of a record that is marked for deletion stops too.
+- **Create or Update** finds a record by the fields you choose, without the spaces around their values, and two runs at
+  the same moment make one record. **Create** can start from another record, as Create Based On in 1C, or from a copy.
+  **Change State** posts, unposts, marks, starts a process or completes a task. **Update** changes a posted document and
+  posts it again in one step.
+- **What the input lacks stops the save,** and the error names it: a part of a Source ID or of a value to match on, a
+  field that 1C requires, a number in a row, a price or a rate in Save Row, the rows of a new document, a column that
+  the rows in 1C have and the new ones do not. An empty list never deletes rows. A Source ID of a record that is marked
+  for deletion stops too.
+- **Map Automatically** takes input fields by their name in 1C or by the title in the form. It stops where the input of
+  a new record has no field that 1C requires, and at a column of a table that 1C does not know.
+- **`_warnings` says what was not saved:** other input fields that 1C does not know, and values of a Source ID that
+  already has a record with other ones. It also says when an update leaves fewer rows than 1C had, and when Map
+  Automatically saves a document without rows.
 - **Product: Get Many** finds by itself where your 1C keeps stock, prices, price types and companies, and asks where two
   answers fit. It can return the whole price list.
 - **Register: Get Rows** reads balances, turnovers, latest values, rows and accounting entries with one form and one
@@ -55,14 +62,15 @@ that use it:
 
 - **Get Latest Values and Get First Values** with a condition on a price, a rate, a currency or another field that is no
   dimension of the register returned an older row that met the condition as the latest one. Now 1C finds the latest rows
-  first. Check Availability had the same fault where the price type is no dimension.
+  first. Check Availability had the same fault where the price type is no dimension. A condition on the date was right
+  and works as before.
 - **Dimensions on an accounting register** did not group: the totals stayed split by every analytic. Now each row has
   the account, the chosen dimensions and the amounts, and no analytics that were not chosen. With chosen fields it also
   has `Account_Key`.
 - **Contains and Starts With** dropped `[`, `]`, `^`, double spaces, spaces at the ends and non-breaking spaces from the
   text, and so found other records or none. Now every sign counts, and a line break is refused.
-- **Rows of a table** could come in another order than in the document, on a 1C server. Now they come by their line number,
-  also from the trigger, and the false warnings "1C stored a different value" that this caused are gone.
+- **Rows of a table** could come in another order than in the document, on a 1C server. Now they come by their line
+  number, also from the trigger, and the false warnings "1C stored a different value" that this caused are gone.
 - **Numbers with more than 15 digits** from Run Query and reports were rounded without a word. With extension 1.2.0 they
   come as text.
 - **A contract, a bank account or a characteristic by name or code** is looked for first at the owner in the same data
@@ -71,6 +79,7 @@ that use it:
 - **Numbers and dates as text** are taken by extension 1.2.0 only as 12.5 and 2026-01-02, with spaces or line breaks
   around them. `5,5`, `1 200`, `30 zile` and `2026-1-2T10:00:00` are now refused in the settings and filters of a
   report, in query parameters and in added fields. Before, 1C cut the numbers to 5, 1 and 30 without a word.
+- **The trigger** handed over the same records twice when n8n was killed during a poll and repeated it after the start.
 
 What else changes for the workflows you have, without any change of their fields:
 
@@ -85,8 +94,11 @@ What else changes for the workflows you have, without any change of their fields
 - **A link in Data** also takes a link copied in 1C, a numeric code, dotted field names and, with extension 1.2.0, what
   1C itself searches by. `{{ $today }}` in the date of such a link means the whole day.
 - **Errors say more:** a record that is not found by name comes with the names that are close, also of records marked
-  for deletion, and with all matches when there are several. Contains on a field with a list of values says to use
-  Equals.
+  for deletion, and with all matches when there are several; for two of one owner the error proposes the code. Contains
+  on a field with a list of values says to use Equals. An error about a value names the value and, in a table, the row.
+  Every error of Save Several Together about one record begins with its number, and Records that is not valid JSON says
+  how to write a text with quotes.
+- **A condition on a total** of a balance or of turnovers stops with advice, in place of 1C's own query error.
 - **Call HTTP Service** with POST, PUT, PATCH or DELETE that gets no answer now says "It is not known whether 1C did
   this. Check in 1C before you run it again."
 - **Other texts,** for workflows that compare them: "Unknown operation." for an operation that the version does not
@@ -94,9 +106,15 @@ What else changes for the workflows you have, without any change of their fields
   objects. A refused posting says when an earlier run had saved the document, and that the data of this run was not
   used. A record that is not found comes with an example of naming it by a field. New texts also for posting and marking
   through Data, for unknown field names, for links whose objects are not published, for a link of several kinds, for an
-  upload to an object that keeps no files, and for an address without https.
-- **Check Connection** has the new key `connection`. When only the extension answers, it no longer fails: `problems`
-  says why OData does not work. With an extension older than 1.2.0 `problems` asks for the update.
+  empty link, for a register that documents fill, for a search text that is too short, for an upload to an object that
+  keeps no files, for a wrong address and for one without https. When 1C refuses a request in plain words with HTTP 500,
+  the error has these words in its description.
+- **The form of Create and Update** no longer says "This object has no fields that can be written." where it has some.
+- **Check Connection** has the new key `connection` and, with extension 1.2.0, new entries in `capabilities`. When only
+  the extension answers, it no longer fails: `problems` says why OData does not work. With an extension older than 1.2.0
+  `problems` asks for the update.
+- **Report: Describe** with extension 1.2.0 also gives the types, the length and the values of each filter field and
+  parameter.
 - **Plain http works inside your own network,** such as `http://192.168.1.10/trade` or `http://server/trade`. The
   password then travels unencrypted. Outside addresses still need https. The Exchange Trigger accepts http straight from
   the own network too, but not through a proxy, under a public name, or when `WEBHOOK_URL` is public or https.
@@ -112,7 +130,8 @@ New in the extension 1.2.0:
   with the newest entry first, languages, signature and stamp of print forms. A record may be given by its number, code
   or name.
 - Connection to n8n, a form for administrators. An administrator needs the role Access to the n8n service to open it. 1C
-  proves that the address it is given opens this very base, and not a copy.
+  proves that the web address it is given opens this very base and not a copy, and until then it sends no request of
+  n8n there. The form says that a copy of the base holds the key too.
 - Limits of its own: 200 records in one save, 100 in one print, 200 for a command, 100 MB for a file, 1,000 lines of the
   event log, 10,000 events in one poll, 5,000 objects in one trigger.
 

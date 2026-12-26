@@ -84,8 +84,7 @@ The direct way: n8n opens the address of 1C. OData is 1C's own web interface for
    `problems`. Each line says what is wrong and what to do. An empty list means that all is well.
 3. A new 1C shows no objects to OData. Choose **System > Publish Objects**, then All Catalogs, All Documents and All
    Registers. Run it with **Preview Only** on, read the list, turn Preview Only off and run it again. Use the login of a
-   1C administrator for this step only, with Access: Read and write. *You see* `saved: true`. Within a minute the lists
-   show the objects.
+   1C administrator for this step only, with Access: Read and write. *You see* `saved: true`, and soon the objects.
 4. Choose **Record > Get Many** and an object, such as customers. *You see* your own data. Compare one stock figure and
    one price with a report in 1C before you rely on them.
 
@@ -146,15 +145,17 @@ see* "Connection tested successfully", at the latest after two minutes. Go on wi
 
 **Good to know:**
 - Without a web server everything runs as the user chosen in 1C, and another Username is refused. Records, registers and
-  products answer "This 1C has no web server…", and the trigger gives only the keys of the records.
+  products answer "This 1C has no web server…", and the trigger gives only the keys of the records. To end the access
+  press Switch off or change the user: the role does not count there. With a web server every user needs the role.
 - On a 1C server nobody has to be logged in. A file base needs 1C open on one of the computers; a request there can wait
   about 3 seconds, and a long report holds up the other background jobs of that window.
 - **Before an update of 1C** press **Выключить** (Switch off) or block new sessions: else 1C refuses exclusive mode.
 - A copy or a moved base switches the connector off by itself, and the form asks whether this is the working base. In a
   file base this also happens once for each computer that opens the base by another path.
-- **n8n needs https,** and 1C checks its certificate against the list of its operating system. A proxy in front of n8n
-  serves https only and passes `X-Forwarded-For`. Plain `http` works only straight from your own network, when 1C calls
-  n8n by a private name or address and n8n's own webhook address (`WEBHOOK_URL`) is a private `http` one too.
+- **n8n needs https,** and 1C checks its certificate against the list of its operating system. Plain `http` works only
+  straight from your own network, when 1C calls n8n by a private name or address and n8n's own webhook address
+  (`WEBHOOK_URL`) is a private `http` one too. A proxy must send `X-Forwarded-Proto` and `X-Forwarded-For`, with
+  `N8N_PROXY_HOPS` set in n8n: else, if it also serves `http`, a call from outside can look like one from your network.
 - Switch off and new settings count from 1C's next call to n8n; a request for which 1C already waited can still run, up
   to 25 seconds later. A request during which 1C is cut off ends after up to three minutes, with "not known".
 - n8n must have one process for webhooks. The connector starts no executions.
@@ -179,11 +180,11 @@ Each one is ready in [`examples/`](examples). Download the file, open an empty w
 If n8n asks about an AI tool, press Skip. Open **⋯ > Settings** and set the time zone: the import does not take it from
 the file. Then in each 1C node:
 
-1. Choose your credential. **Then look at Object and at the fields of the filters: n8n may empty them** whenever a node
-   gets another credential.
+1. Choose your credential. **Then look at Object and at the fields of the filters: n8n may empty them** at each change.
 2. Choose your own objects. The files use names that many trade configurations have, such as `Document_ЗаказКлиента`.
-3. Press the round arrow beside **Values to Send** and fill in what is empty. If a list shows an error, close the node
-   and open it again. It may then show all fields: those that you leave empty are not sent.
+3. Press the round arrow beside **Values to Send,** or choose Refresh Setting List in the menu ⋯ of Found in This 1C.
+   Fill in what is empty. If a list shows an error, close the node and open it again. It may then show all fields: those
+   that you leave empty are not sent.
 
 ### 1. Website order with customer
 
@@ -196,15 +197,16 @@ File: [`website-order.json`](examples/website-order.json). Access: Read and writ
 
 1. **Webhook:** name the node `Order from the Website`, for the expressions below. Method POST. Authentication: Header
    Auth, else anybody could send you orders.
-2. **If** `{{ String($json.body.customer.fiscal_code ?? '').trim() }}` is empty, go to step 5.
-3. **1C: Record > Get Many.** Object: customers. Filters: the fiscal code Equals
-   `{{ String($json.body.customer.fiscal_code).trim() }}`. In the node's Settings turn on Always Output Data.
+2. **If** `{{ String($json.body.customer.fiscal_code ?? '').replace(/\D/g, '') }}` is empty, go to step 5. Only digits
+   count, so `MD 1003 600 012345` finds its customer. If your codes have letters, write `.trim()` for `.replace(…)`.
+3. **1C: Record > Get Many.** Object: customers. Filters: the fiscal code Equals the same expression. In the node's
+   Settings turn on Always Output Data.
 4. **If** `{{ $json.Ref_Key }}` is not empty, go to step 6. Else:
-5. **1C: Record > Create** the customer. Fields: the name and the trimmed fiscal code. Source ID, ready to copy:
+5. **1C: Record > Create** the customer. Fields: the name and the digits of the code. Source ID, ready to copy:
 
    ```
-   {{ String($('Order from the Website').item.json.body.customer.fiscal_code ?? '').trim()
-     ? 'shop-customer-code-' + String($('Order from the Website').item.json.body.customer.fiscal_code ?? '').trim()
+   {{ String($('Order from the Website').item.json.body.customer.fiscal_code ?? '').replace(/\D/g, '')
+     ? 'shop-customer-code-' + String($('Order from the Website').item.json.body.customer.fiscal_code ?? '').replace(/\D/g, '')
      : $('Order from the Website').item.json.body.order_number
        ? 'shop-customer-order-' + $('Order from the Website').item.json.body.order_number : '' }}
    ```
@@ -221,7 +223,8 @@ File: [`website-order.json`](examples/website-order.json). Access: Read and writ
 
 *You see* the order in 1C with all its rows, and their number in `_rows`. An order without its number, items, a quantity
 or a price stops, and the website gets status 500. So does one whose fiscal code two customers in 1C have, and with the
-extension a new customer without a name. Then send the order again: a customer that was already saved is not doubled.
+extension a new customer without a name. Then send the order again: a customer that was already saved is not doubled,
+and an order that 1C has stays as it is, also when the new rows are others. The answer then says `repeated: true`.
 
 - **The node counts no sums, no VAT and no total,** as 1C's own window often does. The example gives the sum of each row
   and the total by expressions. Add what else you need, and compare the first order with one made by hand.
@@ -295,6 +298,7 @@ one hour; [a file base](#limits) can allow less. Format: Rows gives data for a t
 | Stock and price of products | Product > Get Many | | |
 | Stock, debts, sales totals, prices, rates, accounting entries | Register > Get Rows | | |
 | Write a currency rate or a barcode, or delete one | Register > Save Row, Delete Row | | yes |
+| Set prices | Record > Create the document that sets them, with Post Document on; or Register > Save Row, where the prices are in its list | | yes |
 | A report as rows, cells, PDF or Excel | Report > Run | yes | |
 | Files attached to a record | File > Get Many, Download, Upload | yes | Upload |
 | See what works and what is missing | System > Check Connection | | |
@@ -319,7 +323,7 @@ stops, and the error names up to five.
   `{"Number": "ЗК00-000002", "Date": "2026-11-21"}`, or `{"sourceId": "shop-order-1042"}`.
 
 A contract, a bank account or a characteristic is taken from the client, firm or item in the same data. The node stops
-if only another one has it. When several have that name, add the owner: `{"Description": "…", "Owner": "…"}`.
+if only another one has it. If several have that name, add the owner, `{"Description": "…", "Owner": "…"}`, or the code.
 
 ### Reading
 
@@ -341,21 +345,25 @@ if only another one has it. When several have that name, add the owner: `{"Descr
 ### Writing
 
 - **Source ID** is the number a record has where it comes from. The key in 1C is made from it, so a second run returns
-  the first record with `_replayed: true`. Put the name of the place before it: if a shop and a marketplace both send
-  `1042`, the second order would never be made. A record deleted in 1C for good is made again; one marked for deletion
-  stops the node.
-- **A `{{ }}` in a Source ID that gives nothing stops the node:** all records would get the same ID. Put a part that may
-  be missing and the text around it into one `{{ }}`.
+  the first record with `_replayed: true` and saves nothing. If it gave other values, `_warnings` names the fields, but
+  no contacts or added fields. Put the name of the place before the number: a shop and a marketplace may both send
+  `1042`. For something that comes again, such as a weekly price list, put the date into it:
+  `price-list-{{ $today.toISODate() }}`. A record marked for deletion in 1C stops; one deleted for good is made again.
+- **A `{{ }}` that gives nothing in a Source ID or a value to match on stops the node:** it would mean another record.
+  If a part may be missing, write all as one `{{ }}`, like `{{ [$json.name, $json.form].filter(Boolean).join(' ') }}`.
 - **One order is one input item.** Two items with the same Source ID and different data stop the run before anything is
   saved. Do not use Split Out; join items with the Aggregate node.
 - **What the input lacks:** a new record stops when the expression of a field with a star gives nothing, and a new
-  document when its tables get no rows. A missing number in a row always stops: write `?? 0` where it may be missing.
+  document when its tables get no rows. A number that one row lacks stops too, also in Save Several Together: write
+  `?? 0`, or 0 in JSON, where it may be missing. A number column that you leave out altogether is 0 in 1C.
+- **Map Automatically** takes input fields by their name in 1C or in the form. A new record stops without a field that
+  has a star, and a table at a column that 1C does not know. `_warnings` names other unknown fields.
 - **Rows of a table:** `[0]` stands for each row; for one value in every row write `.first()`. An update replaces all
   rows in 1C, so the node stops when a column that has a value there is missing in yours. Give 0 for a number to empty,
-  or that 1C itself fills in again, and `null` in JSON for any other column. An empty list deletes nothing; only
-  `{"Товары": []}` in More Fields (JSON) does.
+  or that 1C itself fills in again, and `null` in JSON for any other column. `_warnings` says when 1C had more rows than
+  you gave. An empty list deletes nothing; only `{"Товары": []}` in More Fields (JSON) does.
 - **Create or Update** looks for a record with the same Fields to Match On and overwrites the fields you give, or
-  creates one. If several match, the node stops.
+  creates one. Spaces around these values do not count. If several match, the node stops.
 - **Update** changes a posted document and posts it again in one step, with the extension and its Safe mode off.
 - **A field left empty is not sent.** To empty it in 1C write `null` in More Fields (JSON). No date means now.
 - **Contacts and added fields** need the extension. Use the fields that begin with Contact: and Added:, never the rows
@@ -392,8 +400,10 @@ tries it and saves nothing.
 - **Period:** a balance and the latest values are those at its end. A balance leaves out what is dated this very second.
 - **Totals are named after the resource,** such as `ВНаличииBalance` or `СуммаTurnover`. A zero balance gives no row.
 - **Group By** says what is counted, such as the customer. When it is empty, the fields in Field Names do, and an amount
-  alone gives one total. Accounting totals always come with their account. 1C promises no order: add a Sort.
-- **Save Row and Delete Row** work only for registers that people fill in by hand. The same key replaces the row.
+  alone gives one total. Accounting totals always come with their account. 1C promises no order: add a Sort. It cannot
+  filter a total, such as debts above 1,000: put a Filter node after this one.
+- **Save Row and Delete Row** work only for registers that people fill in by hand; else create the document that fills
+  it. The same key replaces the row. An empty number stops Save Row: write `?? 0` only where 0 is right.
 - **In a currency rate** fill in Кратность (Multiplier): 1, or the nominal of the bank. With 0 in it 1C cannot count.
 
 ### Products
@@ -405,7 +415,7 @@ tries it and saves nothing.
   `priceVaries: true`. A service has `available: null`. A price for a pack comes with `unit`.
 - `_source` in the first product says which register, warehouses, company and price type were used.
 - **A register is missing in the list?** Publish it with System > Publish Objects, then choose Refresh Setting List in
-  the menu ⋯ of Found in This 1C. Do the same after you choose Do Not Show Prices.
+  the menu ⋯ of Found in This 1C. Do the same after you choose another credential or Do Not Show Prices.
 
 ### The trigger
 
@@ -425,8 +435,9 @@ Choose Object Names and Trigger On. The node finds out how to watch; the option 
   failed execution says so and names the last good poll.
 - **The way that was found stays** until you change the objects, the events, the address or Watch By. If you install the
   extension later, add the option Watch By: 1C Extension.
-- **Each record is handed over once.** When a later node fails, open the failed execution and press Retry. Set an Error
-  Workflow, so that you hear of it. On a copy of n8n add the trigger anew: else both share one queue.
+- **Each record is handed over once,** also when an n8n with one main process is killed. If a later node fails, press
+  Retry in the failed execution; an Error Workflow tells you of it. On a copy of n8n add the trigger anew: else both
+  share one queue.
 - No way watches a register, such as prices. Watch the document that sets the prices, or read it on a schedule.
 - With `N8N_SCHEDULER_POLL_TRIGGERS_ENABLED=true` also set `N8N_POLLER_DURABLE_CURSORS_ENABLED=true`. This is untested.
 
@@ -559,8 +570,8 @@ successful: check `$json.error` with an IF.
 - **An event is a hint.** Read the record before you act: whoever can run code in 1C can fake an event.
 - **Webhooks and forms need Authentication.** Check files from customers before you attach them in 1C.
 - **The connection key is as strong as a password.** 1C keeps only its own half, so a copy of the base cannot act as
-  n8n. With a web server 1C still checks user and password for every request. Without one whoever has the key can do all
-  that the chosen user may.
+  n8n. It can act as 1C and so get the password of n8n's 1C user: after a copy left trusted hands create a new key. With
+  a web server 1C still checks user and password for every request. Without one the key alone opens what this user may.
 - **A trial run (Check Only) runs 1C's own posting code** and takes everything back, but not what it sends elsewhere.
 - **Raised rights.** The extension works with the rights of the 1C user who calls it. It raises them in twelve places,
   none of which touches data of the firm: its queue of events (three), the list of forbidden file types (one), the
@@ -578,8 +589,7 @@ agreement with it and a line in your privacy notice. The agent's rules do not st
 - **The extension:** 200 records in one save, 100 in one print, 200 for a command, 100 MB for a file, 1,000 log lines,
   5,000 objects in one trigger.
 - **The node:** 1,000 rows with Limit, 100,000 and 200 MB with Return All (choose Field Names for long lists), 32 MB for
-  one answer, 2 requests at a time for each credential. A report or a total that was cut has `truncated: true` in its
-  last row.
+  one answer, 2 requests at a time for each credential. The last row of a cut report or total has `truncated: true`.
 - **The connector:** 50 waiting requests, 5 minutes for one request, four at a time on a 1C server, one in a file base.
 - **A file base serves one request at a time.** One long request makes everybody wait, also colleagues in the browser.
   Run big reads at night and post at most about 20 documents in one save. Behind a web server with several processes, as
@@ -612,8 +622,8 @@ CommerceML 2. The **1C:Enterprise Exchange Trigger** takes the place of the webs
 4. *You see* one execution for each file that 1C sends.
 
 - **https is required.** Plain `http` works only as for [the connector](#1c-without-a-public-address): straight from
-  your own network, with a private `WEBHOOK_URL`. A proxy serves https only and sends `X-Forwarded-Proto` and
-  `X-Forwarded-For`; set `N8N_PROXY_HOPS` to the number of proxies, and open n8n's port only to the proxy. In nginx set
+  your own network, with a private `WEBHOOK_URL`. A proxy must send `X-Forwarded-Proto` and `X-Forwarded-For`; set
+  `N8N_PROXY_HOPS` to the number of proxies, and open n8n's port only to the proxy. In nginx set
   `client_max_body_size 10m;`. Run one webhook process.
 - Each item has `kind` (group, product, property, priceType, warehouse, offer) and `fileKind`. In `offerChanges` an
   empty price list or a missing quantity means "not sent", not zero. Delete goods only on `deleted: true`.
