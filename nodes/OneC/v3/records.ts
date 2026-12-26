@@ -5,6 +5,7 @@ import { objectInfo } from '../../shared/describe';
 import { batchVersion, requireExtension, saveBatch } from '../../shared/extension';
 import { invalid, isRow, OneCError, oneCError } from '../../shared/odata/errors';
 import { buildFilter, wholeDay } from '../../shared/odata/filter';
+import type { Found } from '../../shared/odata/links';
 import { recordKey } from '../../shared/odata/links';
 import { assertCleanText, isGuid, localTime, nowLocal } from '../../shared/odata/literals';
 import { fieldTypes, setKind } from '../../shared/odata/metadata';
@@ -29,7 +30,7 @@ import {
 	yes,
 } from '../actions/record';
 import { rowValues } from '../actions/register';
-import { fieldFor, fieldRules } from '../actions/values';
+import { fieldFor, fieldRules, valueOf } from '../actions/values';
 import type { FormData, Operation } from './form';
 import { field, filterForm, formData, idFor, picked, runOld, simplify } from './form';
 
@@ -359,17 +360,20 @@ export const create: Operation = async (ctx) => {
 	});
 	let key = keyFor(o.set, sourceId);
 	const more: Row = {};
+	let base: Found | null = null;
 	if (startFrom === 'record' || startFrom === 'copy') {
 		const from =
 			startFrom === 'copy' ? o.set : objectOf(ctx, 'sourceObject', 'object to create from');
 		const id = await recordKey(ctx, from, field(ctx, 'sourceRecord'), 'Source Record');
+		base = { set: from, key: id };
 		if (startFrom === 'copy') more.copyOf = id;
 		else {
 			more.basedOn = { type: from, id };
 			if (sourceId === '') key = keyFrom(o.set, from, id);
 		}
 	}
-	const values = { ...writing(o, ctx, form, more), data: dated(ctx, o, form.data), newKey: key };
+	const data = dated(ctx, o, form.data);
+	const values = { ...writing(o, ctx, form, more), data, newKey: key, base };
 	const items = await withReason(ctx, o.set, key, runOld(ctx, runRecord, 'create', values));
 	return saved(items, o.info, form.rows);
 };
@@ -396,7 +400,8 @@ async function matched(
 	if (match.length === 0) throw invalid(`${place}Choose the fields to match on.`);
 	const sourceId = sourceIdOf(given);
 	const values: string[] = [];
-	const conditions = match.flatMap((name) => {
+	const conditions: Row[] = [];
+	for (const name of match) {
 		const bare = name.replace(/_Key$/, '');
 		const value = name === 'sourceId' ? sourceId : (data[bare] ?? data[`${bare}_Key`]);
 		if (value === undefined || value === null || value === '') {
@@ -411,8 +416,22 @@ async function matched(
 		values.push(
 			`${name === 'sourceId' ? 'Source ID' : bare} ${typeof value === 'object' ? JSON.stringify(value) : String(value)}`,
 		);
-		return name === 'sourceId' ? [] : [{ field: name, operator: 'eq', value }];
-	});
+		if (name === 'sourceId') continue;
+		const field = fieldFor(types, bare) ?? name;
+		const type = types.get(field) ?? 'Edm.String';
+		// A contract by name is that of the client beside it.
+		const others = Object.entries(data).filter(
+			([one]) => one.replace(/_Key$/, '') !== bare && !types.get(one)?.startsWith('Collection('),
+		);
+		const row = async () =>
+			await prepare(ctx, await target(ctx, set), Object.fromEntries(others), {}, true);
+		// A list of values and a link of several kinds stay as given, and any other value is as it will be written.
+		const wanted =
+			type !== 'Edm.String'
+				? await valueOf(ctx, set, field, type, value, place + name, [{ set, row }])
+				: value;
+		conditions.push({ field: name, operator: 'eq', value: wanted });
+	}
 	const { rows } = await resolveFilters(ctx, model, set, types, conditions);
 	const { toolMode, timeZone } = ctx;
 	const tests = rows.map(
@@ -606,6 +625,7 @@ async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<
 		);
 	}
 	const item: Row = { type: set, mode: 'create' };
+	let base: Found | undefined;
 	if (basedOn !== undefined) {
 		if (!isRow(basedOn) || textOf(basedOn.object) === '') {
 			throw invalid(
@@ -615,10 +635,13 @@ async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<
 		const type = textOf(basedOn.object);
 		const id = await recordKey(ctx, type, basedOn.record, `${place}, basedOn`);
 		item.basedOn = { type, id };
+		base = { set: type, key: id };
 		item.id = keyFrom(set, type, id);
 	} else if (copyOf !== undefined) {
-		item.copyOf = await recordKey(ctx, set, copyOf, `${place}, copyOf`);
-		item.id = keyFrom(set, set, String(item.copyOf));
+		const id = await recordKey(ctx, set, copyOf, `${place}, copyOf`);
+		item.copyOf = id;
+		base = { set, key: id };
+		item.id = keyFrom(set, set, id);
 	}
 	if (sourceId !== undefined) {
 		const id = sourceIdOf(sourceId);
@@ -635,7 +658,10 @@ async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<
 	}
 	// The extension itself dates a document, by the clock of 1C.
 	const undated = item.mode === 'create' && !filled && t.kind !== 'document';
-	item.data = await prepare(ctx, t, undated ? dated(ctx, o, data) : data, true, rules);
+	const key = String(item.id);
+	if (item.mode === 'update') base = { set, key };
+	const full = undated ? dated(ctx, o, data) : data;
+	item.data = await prepare(ctx, t, full, { key, base }, true, rules);
 	const post = record.post === undefined ? undefined : yes(record.post);
 	if (post !== undefined) item.post = post;
 	// As in 1C, a draft of a document may be incomplete.

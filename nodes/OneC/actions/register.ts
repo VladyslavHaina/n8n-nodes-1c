@@ -73,7 +73,7 @@ import {
 } from './common';
 import { unanswered } from './record';
 import type { FieldRules } from './values';
-import { differences, fieldFor, ruledValue, valueOf } from './values';
+import { differences, fieldFor, ownersFirst, ruledValue, valueOf } from './values';
 
 export interface TableArg extends FunctionArg {
 	/** Label of the node parameter the user set; a function without this argument is then an error. */
@@ -315,11 +315,12 @@ export async function rowValues(
 	place: string,
 ): Promise<Row> {
 	const row: Row = {};
-	for (const [name, value] of Object.entries(given)) {
+	const near = [{ set: register, row: () => row }];
+	for (const [name, value] of await ownersFirst(ctx, register, rules, '', given)) {
 		const field = fieldFor(types, name);
 		if (field === undefined) throw notInMetadata(name, place);
 		const label = `${place} field ${name}`;
-		const ruled = await ruledValue(ctx, rules, '', field, given, value, label);
+		const ruled = await ruledValue(ctx, rules, '', field, given, value, label, near);
 		if (ruled !== undefined) {
 			Object.assign(row, ruled);
 			continue;
@@ -327,7 +328,7 @@ export async function rowValues(
 		const edm = types.get(field) as string;
 		// null empties a field; for a link and a key it is the empty value of 1C.
 		const empty = value === null && edm !== 'Edm.Guid';
-		row[field] = empty ? null : await valueOf(ctx, register, field, edm, value, label);
+		row[field] = empty ? null : await valueOf(ctx, register, field, edm, value, label, near);
 	}
 	return row;
 }

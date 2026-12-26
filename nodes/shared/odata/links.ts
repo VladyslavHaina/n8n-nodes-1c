@@ -12,7 +12,7 @@ import { uuidFromKey } from '../uuid';
 import { invalid, isRow, OneCError, oneCError, parseJson } from './errors';
 import { buildFilter, wholeDay } from './filter';
 import { EMPTY_GUID, isGuid, stringLiteral } from './literals';
-import { fieldTypes, navigationTargetSet } from './metadata';
+import { fieldTypes, navigationTargetSet, setKind } from './metadata';
 import { fetchRows } from './paging';
 import { resolveFilters } from './path';
 import { entityPath, likePattern } from './url';
@@ -25,6 +25,34 @@ export interface Found {
 }
 
 export const PUBLISH_LINKED = 'Publish them with Publish Objects.';
+
+/**
+ * Where a link stands, the nearest place first: its table row, its record, the record as it is in 1C. The rows hold
+ * links as 1C writes them: a key in X_Key, or in X with its kind in X_Type.
+ */
+export type Near = Array<{ set: string; row: () => Row | Promise<Row> }>;
+
+/** Who may own a record: the links around it, by place. */
+interface Owners {
+	places: Found[][];
+	/** Whether 1C says which kinds can own it. Then there is one place, and it decides. */
+	known: boolean;
+}
+
+/** How to look for a record. */
+interface How {
+	label: string;
+	/** Whether it must be a folder; undefined takes both. */
+	folder?: boolean;
+	near?: Near;
+}
+
+interface Match {
+	set: string;
+	row: Row;
+	/** It belongs to another owner than the one given beside the link. */
+	foreign: boolean;
+}
 
 // The records found in this execution. A failure is not kept: the record may be there when the next item asks.
 const found = new WeakMap<object, Map<string, Found>>();
@@ -102,12 +130,13 @@ export async function recordKey(
 ): Promise<string> {
 	const { set: own = set, key, wanted } = meant(ctx, value, label);
 	if (own !== set) throw invalid(`${label}: this is a record of ${own}, and ${set} is expected.`);
-	return key ?? (await find(ctx, await ctx.model(), [set], undefined, wanted, label)).key;
+	return key ?? (await find(ctx, await ctx.model(), [set], wanted, { label })).key;
 }
 
 /**
  * The key a link gets: a GUID as it is, a text as the exact code, number or name of the record it means, and an
- * object as the values of its fields, such as {"Артикул": "AB-1"}. Exactly one record must match.
+ * object as the values of its fields, such as {"Артикул": "AB-1"}. Exactly one record must match, and a contract or
+ * another record with an owner only counts if it belongs to an owner given in `near`.
  * `owner` is the entity set that holds the link, and `label` its place in the data for messages.
  */
 export async function linkKey(
@@ -117,6 +146,7 @@ export async function linkKey(
 	link: string,
 	value: unknown,
 	label: string,
+	near: Near = [],
 ): Promise<string> {
 	if (value === null || value === undefined || value === '') return EMPTY_GUID;
 	const target = navigationTargetSet(model, owner, link);
@@ -129,7 +159,7 @@ export async function linkKey(
 		);
 	}
 	// A folder can only be a parent, and only a folder can be one.
-	return (await find(ctx, model, [set], link === 'Parent', wanted, label)).key;
+	return (await find(ctx, model, [set], wanted, { label, folder: link === 'Parent', near })).key;
 }
 
 /**
@@ -141,27 +171,29 @@ export async function linkedRecord(
 	kinds: string[] | undefined,
 	value: unknown,
 	label: string,
+	near: Near = [],
 ): Promise<Found | undefined> {
 	if (value === null || value === undefined || value === '' || value === EMPTY_GUID) {
 		return undefined;
 	}
+	const how = { label, folder: false, near };
 	const only = kinds?.length === 1 ? kinds[0] : undefined;
 	const { set = only, key, wanted } = meant(ctx, value, label);
 	if (set !== undefined) {
 		if (kinds && !kinds.includes(set)) throw wrongKind(label, set, kinds);
 		if (key !== undefined) return { set, key };
-		return await find(ctx, await ctx.model(), [set], false, wanted, label);
+		return await find(ctx, await ctx.model(), [set], wanted, how);
 	}
 	const model = await ctx.model();
 	const asked = kinds?.filter((kind) => model.entitySets.has(kind)) ?? [];
 	if (isRow(wanted) || asked.length === 0 || asked.length > MAX_NAMED) {
-		const how = ' Give the kind too, as {"object": "Catalog_Name", "name": "..."}.';
+		const example = ' Give the kind too, as {"object": "Catalog_Name", "name": "..."}.';
 		const which = kinds ? ` It takes ${kinds.join(', ')}.` : '';
 		throw invalid(
-			`${label} can link to several kinds of records.${ctx.toolMode ? '' : how + which}`,
+			`${label} can link to several kinds of records.${ctx.toolMode ? '' : example + which}`,
 		);
 	}
-	if (key === undefined) return await find(ctx, model, asked, false, wanted, label);
+	if (key === undefined) return await find(ctx, model, asked, wanted, how);
 	for (const kind of asked) if (await exists(ctx, kind, key)) return { set: kind, key };
 	throw invalid(`${label}: no record in ${asked.join(', ')} has this key.`);
 }
@@ -176,8 +208,14 @@ function cacheOf(ctx: ActionContext): Map<string, Found> {
 	return cache;
 }
 
-function cacheId(sets: string[], folder: boolean | undefined, value: unknown): string {
-	return `${sets.join()}\n${folder}\n${JSON.stringify(value)}`;
+function cacheId(
+	sets: string[],
+	{ folder }: Pick<How, 'folder'>,
+	value: unknown,
+	owners: Owners[] = [],
+): string {
+	const keys = owners.flatMap(({ places }) => places.flat().map(({ key }) => key));
+	return [sets.join(), folder, keys.join(), JSON.stringify(value)].join('\n');
 }
 
 function remember(ctx: ActionContext, id: string, record: Found) {
@@ -217,52 +255,164 @@ async function createdKey(
 	);
 }
 
-/** The one record in `sets`. `folder` says whether it must be a folder; undefined takes both. */
+const kindOf = (type: unknown) => String(type ?? '').replace('StandardODATA.', '');
+
+/** Whether the records of `set` belong to an owner, as a contract does to its client. Only catalogs have that. */
+function isOwned(model: ODataModel, set: string): boolean {
+	if (setKind(set) !== 'catalog' || !model.entitySets.has(set)) return false;
+	const fields = fieldTypes(model, set);
+	return fields.has('Owner_Key') || fields.has('Owner_Type');
+}
+
+const MAX_OWNERS = 5;
+
+/** How many owners stand above a record of `set`. A link is looked up after those that may be its owner. */
+export function ownerDepth(model: ODataModel, set: string): number {
+	let depth = 0;
+	for (let at = set; isOwned(model, at) && depth < MAX_OWNERS; depth++) {
+		const owner = navigationTargetSet(model, at, 'Owner');
+		// An owner of several kinds may be any other link.
+		if (owner === undefined) return MAX_OWNERS;
+		at = owner;
+	}
+	return depth;
+}
+
+/** The links around that may own a record of `set`: of the nearest place that has one, if it is known which can. */
+async function ownersNear(
+	ctx: ActionContext,
+	model: ODataModel,
+	set: string,
+	near: Near,
+): Promise<Owners> {
+	if (near.length === 0 || !isOwned(model, set)) return { places: [], known: false };
+	const { fields } = await objectInfo(ctx.client, model, set);
+	const kinds = fields.find(({ name }) => name === 'Owner')?.kinds;
+	const places: Found[][] = [];
+	for (const place of near) {
+		const row = await place.row();
+		const here = Object.entries(row).flatMap(([name, value]): Found[] => {
+			if (typeof value !== 'string' || !isGuid(value) || value === EMPTY_GUID) return [];
+			const link = name.replace(/_Key$/, '');
+			const kind =
+				name === 'Ref_Key'
+					? place.set
+					: (navigationTargetSet(model, place.set, link) ?? kindOf(row[`${name}_Type`]));
+			const fits = kinds?.includes(kind) ?? true;
+			return fits && model.entitySets.has(kind) ? [{ set: kind, key: value.toLowerCase() }] : [];
+		});
+		if (here.length > 0) places.push(here);
+		if (kinds !== undefined && places.length > 0) break;
+	}
+	return { places, known: kinds !== undefined };
+}
+
+function ownerOf(model: ODataModel, set: string, row: Row): Found {
+	return {
+		set: navigationTargetSet(model, set, 'Owner') ?? kindOf(row.Owner_Type),
+		key: String(row.Owner_Key ?? row.Owner ?? EMPTY_GUID).toLowerCase(),
+	};
+}
+
+/** Whether a record belongs to another owner than those around the link. One without an owner is there for all. */
+function isForeign(model: ODataModel, set: string, row: Row, { places, known }: Owners): boolean {
+	const owner = ownerOf(model, set, row);
+	const around = places.flat();
+	if (owner.key === EMPTY_GUID || around.length === 0) return false;
+	if (around.some(({ key }) => key === owner.key)) return false;
+	// Where 1C does not say who can be an owner, a link of another kind than this owner proves nothing.
+	return known || around.some((one) => one.set === owner.set);
+}
+
+/** The one record in `sets`. */
 async function find(
 	ctx: ActionContext,
 	model: ODataModel,
 	sets: string[],
-	folder: boolean | undefined,
 	value: unknown,
-	label: string,
+	how: How,
 ): Promise<Found> {
-	const id = cacheId(sets, folder, value);
+	const saysOwner =
+		isRow(value) && Object.keys(value).some((name) => /^Owner(?:_Key)?(?:\.|$)/.test(name));
+	const near = saysOwner ? [] : (how.near ?? []);
+	const owners: Owners[] = [];
+	for (const set of sets) owners.push(await ownersNear(ctx, model, set, near));
+	const id = cacheId(sets, how, value, owners);
 	const known = cacheOf(ctx).get(id);
 	if (known !== undefined) return known;
-	const matches: Array<{ set: string; row: Row }> = [];
-	for (const set of sets) {
-		const rows = isRow(value)
-			? await byFields(ctx, model, set, folder, value, label)
-			: await byText(ctx, model, set, folder, value, label);
-		matches.push(...rows.map((row) => ({ set, row })));
+	const matches = await look(ctx, model, sets, value, how, owners);
+	const own = matches.filter(({ foreign }) => !foreign);
+	const [match, ...others] = own;
+	if (match === undefined || others.length > 0 || typeof match.row.Ref_Key !== 'string') {
+		throw await notOne(ctx, model, sets, value, how, owners, own.length > 0 ? own : matches);
 	}
-	const [{ set, row } = { set: '', row: {} as Row }] = matches;
-	if (matches.length !== 1 || typeof row.Ref_Key !== 'string') {
-		throw await notOne(ctx, model, sets, folder, value, label, matches);
-	}
-	const record = { set, key: row.Ref_Key.toLowerCase() };
+	const record = { set: match.set, key: match.row.Ref_Key.toLowerCase() };
 	remember(ctx, id, record);
 	return record;
 }
 
-const SHOWN = ['Number', 'Date', 'Description', 'Code'];
+async function look(
+	ctx: ActionContext,
+	model: ODataModel,
+	sets: string[],
+	value: unknown,
+	how: How,
+	owners: Owners[],
+): Promise<Match[]> {
+	const matches: Match[] = [];
+	for (const [i, set] of sets.entries()) {
+		const rows = isRow(value)
+			? await byFields(ctx, model, set, value, how, owners[i])
+			: await byText(ctx, model, set, value, how, owners[i]);
+		for (const row of rows) {
+			matches.push({ set, row, foreign: isForeign(model, set, row, owners[i]) });
+		}
+	}
+	return matches;
+}
 
-/** The records that meet a condition, enough to tell one from more and to name them. */
+const SHOWN = ['Number', 'Date', 'Description', 'Code'];
+const OWNER = ['Owner_Key', 'Owner', 'Owner_Type'];
+
+/**
+ * The records that meet a condition, enough to tell one from more and to name them: those of an owner around, the
+ * nearest first, else those of nobody, else those of others.
+ */
 async function matching(
 	ctx: ActionContext,
 	model: ODataModel,
 	set: string,
-	folder: boolean | undefined,
 	condition: string,
+	how: How,
+	owners: Owners,
 ): Promise<Row[]> {
-	const query = lookup(fieldTypes(model, set), folder, condition, SHOWN);
-	return await fetchRows(ctx.client, entityPath(set), query, MAX_NAMED + 1);
+	const fields = fieldTypes(model, set);
+	const read = async (test: string) => {
+		const query = lookup(fields, how, test, isOwned(model, set) ? [...SHOWN, ...OWNER] : SHOWN);
+		return await fetchRows(ctx.client, entityPath(set), query, MAX_NAMED + 1);
+	};
+	for (const place of owners.places) {
+		const tests = place.map((one) =>
+			fields.has('Owner_Key')
+				? `Owner_Key eq guid'${one.key}'`
+				: `Owner eq cast(guid'${one.key}','${one.set}')`,
+		);
+		const own: Row[] = [];
+		for (let at = 0; at < tests.length; at += MAX_OR_VALUES) {
+			const some = tests.slice(at, at + MAX_OR_VALUES).join(' or ');
+			own.push(...(await read(`(${condition}) and (${some})`)));
+		}
+		if (own.length > 0) return own;
+	}
+	const rows = await read(condition);
+	const free = rows.filter((row) => !isForeign(model, set, row, owners));
+	return free.length > 0 ? free : rows;
 }
 
-/** The query for records that meet the condition and can be linked to. */
+/** The query for records that meet the condition and can be linked to; with `marked`, also for those that cannot. */
 function lookup(
 	fields: Map<string, string>,
-	folder: boolean | undefined,
+	{ folder }: Pick<How, 'folder'>,
 	condition: string,
 	more: string[],
 	marked = false,
@@ -281,10 +431,11 @@ async function byText(
 	ctx: ActionContext,
 	model: ODataModel,
 	set: string,
-	folder: boolean | undefined,
 	value: unknown,
-	label: string,
+	how: How,
+	owners: Owners,
 ): Promise<Row[]> {
+	const { label } = how;
 	if (typeof value !== 'string' && typeof value !== 'number') {
 		throw invalid(
 			`${label}: give the key, the exact code or name, or an object with field values.`,
@@ -300,7 +451,7 @@ async function byText(
 			return /^\d{1,15}$/.test(text) ? [`${name} eq ${Number(text)}`] : [];
 		});
 		if (conditions.length === 0) return [];
-		return await matching(ctx, model, set, folder, conditions.join(' or '));
+		return await matching(ctx, model, set, conditions.join(' or '), how, owners);
 	};
 	const names = nameFields(fields);
 	const rows = await ask(names);
@@ -317,10 +468,11 @@ async function byFields(
 	ctx: ActionContext,
 	model: ODataModel,
 	set: string,
-	folder: boolean | undefined,
 	value: Row,
-	label: string,
+	how: How,
+	owners: Owners,
 ): Promise<Row[]> {
+	const { label } = how;
 	const fields = fieldTypes(model, set);
 	if ('sourceId' in value && !fields.has('sourceId')) {
 		return [{ Ref_Key: await createdKey(ctx, set, value.sourceId, label) }];
@@ -348,7 +500,7 @@ async function byFields(
 	const { toolMode, timeZone } = ctx;
 	const days = rows.map((row) => wholeDay(row, timeZone));
 	const filter = buildFilter(days, { fields }, 'and', { toolMode, timeZone });
-	return await matching(ctx, model, set, folder, filter as string);
+	return await matching(ctx, model, set, filter as string, how, owners);
 }
 
 function named(row: Row): string {
@@ -358,15 +510,45 @@ function named(row: Row): string {
 	return `${parts.filter(Boolean).join(', ')} (${String(row.Ref_Key)})`;
 }
 
+/** A record on its key, as errors name it. One that this node is about to create is not in 1C yet. */
+async function nameOf(ctx: ActionContext, model: ODataModel, { set, key }: Found): Promise<string> {
+	const query = lookup(fieldTypes(model, set), {}, `Ref_Key eq guid'${key}'`, SHOWN, true);
+	const [row] = await fetchRows(ctx.client, entityPath(set), query, 1).catch(() => []);
+	return row === undefined ? 'the new record' : named(row);
+}
+
+async function belongsToAnother(
+	ctx: ActionContext,
+	model: ODataModel,
+	matches: Match[],
+	owners: Owners[],
+	start: string,
+): Promise<OneCError> {
+	const theirs = matches.map(({ set, row }) => ownerOf(model, set, row));
+	const kinds = new Set(theirs.map(({ set }) => set));
+	const all = owners.flatMap(({ places }) => places.flat());
+	const sameKind = all.filter(({ set }) => kinds.has(set));
+	const ours = sameKind.length > 0 ? sameKind : all;
+	const names = async (records: Found[]) => {
+		const list: string[] = [];
+		for (const one of records.slice(0, MAX_NAMED)) list.push(await nameOf(ctx, model, one));
+		return [...new Set(list)].join('; ');
+	};
+	return invalid(
+		`${start} belongs to ${await names(theirs)}, not to ${await names(ours)}. Create it for the right owner first, or give its key to take it all the same.`,
+	);
+}
+
 async function notOne(
 	ctx: ActionContext,
 	model: ODataModel,
 	sets: string[],
-	folder: boolean | undefined,
 	value: unknown,
-	label: string,
-	matches: Array<{ set: string; row: Row }>,
+	how: How,
+	owners: Owners[],
+	matches: Match[],
 ): Promise<OneCError> {
+	const { label } = how;
 	const where = sets.join(', ');
 	// An AI agent learns nothing about records it did not ask for.
 	if (ctx.toolMode) {
@@ -377,26 +559,36 @@ async function notOne(
 		);
 	}
 	const shown = JSON.stringify(value).slice(0, 120);
-	const fields = fieldTypes(model, sets[0]);
-	if (matches.length > 0) {
-		const list = matches
+	const listed = (records: Match[]) =>
+		records
 			.slice(0, MAX_NAMED)
-			.map(({ set, row }) => named(row) + (sets.length > 1 ? ` in ${set}` : ''));
+			.map(({ set, row }) => named(row) + (sets.length > 1 ? ` in ${set}` : ''))
+			.join('; ');
+	const fields = fieldTypes(model, sets[0]);
+	if (matches.some(({ foreign }) => foreign)) {
+		return await belongsToAnother(ctx, model, matches, owners, `${label}: ${shown} in ${where}`);
+	}
+	if (matches.length > 0) {
 		const example = fields.has('Date')
 			? '{"Number": "...", "Date": "..."}'
-			: '{"Code": "...", "Description": "..."}';
+			: `{"${isOwned(model, sets[0]) ? 'Owner' : 'Code'}": "...", "Description": "..."}`;
 		return invalid(
-			`${label}: more than one record in ${where} matches ${shown}: ${list.join('; ')}. Give its key, or fields that only one has, such as ${example}.`,
+			`${label}: more than one record in ${where} matches ${shown}: ${listed(matches)}. Give its key, or fields that only one has, such as ${example}.`,
 		);
 	}
-	const by = isRow(value) ? '' : ` by ${fields.has('Number') ? 'number' : 'name or code'}`;
+	if (isRow(value)) {
+		return invalid(
+			`${label}: 1C has no record in ${where} for ${shown}. Create it first, or give its key.`,
+		);
+	}
+	const by = fields.has('Number') ? 'number' : 'name or code';
 	const close =
-		isRow(value) || sets.length > 1
+		sets.length > 1
 			? []
-			: await closest(ctx, sets[0], fields, folder, String(value)).catch(() => []);
+			: await closest(ctx, sets[0], fields, how.folder, String(value)).catch(() => []);
 	const near = close.length > 0 ? ` Close to it: ${close.map(named).join('; ')}.` : '';
 	return invalid(
-		`${label}: 1C has no record in ${where} for ${shown}${by}. Create it first, or give its key.${near}`,
+		`${label}: 1C has no record in ${where} for ${shown} by ${by}. Create it first, or give its key.${near}`,
 	);
 }
 
@@ -428,7 +620,7 @@ async function closest(
 	const any = (telling.length > 0 ? telling : words).flatMap(test).slice(0, MAX_SEARCH_WORDS);
 	for (const condition of new Set([all, any.join(' or ')])) {
 		if (condition === '') return [];
-		const query = lookup(fields, folder, condition, [...SHOWN, 'DeletionMark'], true);
+		const query = lookup(fields, { folder }, condition, [...SHOWN, 'DeletionMark'], true);
 		const rows = await fetchRows(ctx.client, entityPath(set), query, MAX_NAMED);
 		if (rows.length > 0) return rows;
 	}
@@ -453,7 +645,7 @@ export async function findLinks(
 	records: Array<{ set: string; data: Record<string, unknown> }>,
 ): Promise<void> {
 	const groups = new Map<string, Wanted>();
-	for (const { set, data } of records) collect(ctx, model, set, data, groups);
+	for (const { set, data } of records) await collect(ctx, model, set, data, groups);
 	for (const { set, folder, names, values } of groups.values()) {
 		const fields = fieldTypes(model, set);
 		const all = [...values.values()];
@@ -472,7 +664,7 @@ export async function findLinks(
 				const [row, ...others] = matches[i];
 				if (typeof row?.Ref_Key === 'string' && others.length === 0) {
 					const key = row.Ref_Key.toLowerCase();
-					remember(ctx, cacheId([set], folder, value), { set, key });
+					remember(ctx, cacheId([set], { folder }, value), { set, key });
 				}
 			});
 		}
@@ -497,26 +689,29 @@ async function findTexts(
 			return names.map((name) => `${name} eq ${literal}`);
 		})
 		.join(' or ');
-	const query = lookup(fields, folder, condition, names);
+	const query = lookup(fields, { folder }, condition, names);
 	return await fetchRows(ctx.client, entityPath(set), query, MAX_LIMIT);
 }
 
 /** The links in `data` given as a text, or as an object with one text field, by the object and fields to look in. */
-function collect(
+async function collect(
 	ctx: ActionContext,
 	model: ODataModel,
 	owner: string,
 	data: Record<string, unknown>,
 	groups: Map<string, Wanted>,
-): void {
+): Promise<void> {
 	for (const [name, value] of Object.entries(data)) {
 		if (Array.isArray(value)) {
-			for (const row of value.filter(isRow)) collect(ctx, model, `${owner}_${name}`, row, groups);
+			for (const row of value.filter(isRow)) {
+				await collect(ctx, model, `${owner}_${name}`, row, groups);
+			}
 			continue;
 		}
 		const link = name.replace(/_Key$/, '');
 		const set = navigationTargetSet(model, owner, link);
-		if (set === undefined) continue;
+		// Which record of an owner is meant depends on the data around it, so linkKey looks it up.
+		if (set === undefined || isOwned(model, set)) continue;
 		const fields = fieldTypes(model, set);
 		const [names, text] = isRow(value)
 			? [Object.keys(value), Object.values(value)[0]]
@@ -526,7 +721,7 @@ function collect(
 		if (typeof text !== 'string' || text === '' || text !== text.trim() || isGuid(text)) continue;
 		if (/e1cib|^\{/.test(text)) continue;
 		const folder = link === 'Parent';
-		if (cacheOf(ctx).has(cacheId([set], folder, value))) continue;
+		if (cacheOf(ctx).has(cacheId([set], { folder }, value))) continue;
 		const id = `${set}\n${folder}\n${names.join()}`;
 		const group = groups.get(id) ?? { set, folder, names, values: new Map() };
 		groups.set(id, group);

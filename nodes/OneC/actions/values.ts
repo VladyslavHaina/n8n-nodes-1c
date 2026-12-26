@@ -1,6 +1,7 @@
 import type { FieldInfo, ObjectInfo } from '../../shared/describe';
 import { invalid, isRow, parseJson } from '../../shared/odata/errors';
-import { fromLink, linkedRecord, linkKey } from '../../shared/odata/links';
+import type { Near } from '../../shared/odata/links';
+import { fromLink, linkedRecord, linkKey, ownerDepth } from '../../shared/odata/links';
 import {
 	booleanLiteral,
 	EMPTY_DATE,
@@ -11,6 +12,7 @@ import {
 	numberLiteral,
 	NUMERIC_TYPES,
 } from '../../shared/odata/literals';
+import { navigationTargetSet } from '../../shared/odata/metadata';
 import type { ActionContext } from '../../shared/types';
 import type { Row } from './common';
 
@@ -70,7 +72,7 @@ export function coerce(label: string, type: string, value: unknown): unknown {
 
 /**
  * A value as 1C takes it. A link may also be the exact code or name of its record, or an object with its fields.
- * `owner` is the entity set the field belongs to.
+ * `owner` is the entity set the field belongs to, and `near` the values around it.
  */
 export async function valueOf(
 	ctx: ActionContext,
@@ -79,10 +81,11 @@ export async function valueOf(
 	type: string,
 	value: unknown,
 	label: string,
+	near: Near = [],
 ): Promise<unknown> {
 	if (type === 'Edm.Guid' && field.endsWith('_Key')) {
 		const link = field.slice(0, -'_Key'.length);
-		return await linkKey(ctx, await ctx.model(), owner, link, value, label);
+		return await linkKey(ctx, await ctx.model(), owner, link, value, label, near);
 	}
 	return coerce(label, type, type === 'Edm.DateTime' ? localTime(value, ctx.timeZone) : value);
 }
@@ -101,6 +104,26 @@ export function fieldRules({ fields, tables }: ObjectInfo): FieldRules {
 	]);
 }
 
+/** The fields in the order to resolve them: a contract, or another record with an owner, after what may be that owner. */
+export async function ownersFirst(
+	ctx: ActionContext,
+	set: string,
+	rules: FieldRules | null,
+	place: string,
+	row: Row,
+): Promise<Array<[string, unknown]>> {
+	const model = await ctx.model();
+	const depthOf = ([name, value]: [string, unknown]) => {
+		const link = name.replace(/_Key$/, '');
+		const kinds = isRow(value) && typeof value.object === 'string' ? [value.object] : undefined;
+		const possible = kinds ??
+			rules?.get(place + link)?.kinds ?? [navigationTargetSet(model, set, link) ?? ''];
+		return Math.max(...possible.map((kind) => ownerDepth(model, kind)));
+	};
+	const fields = Object.entries(row).map((field) => ({ field, depth: depthOf(field) }));
+	return fields.sort((a, b) => a.depth - b.depth).map(({ field }) => field);
+}
+
 /**
  * What to write for a link of several kinds, its key and its kind, or for a value of a list given by its title.
  * undefined for any other value, also when neither 1C nor the value says a kind: such a field can hold a plain text.
@@ -113,6 +136,7 @@ export async function ruledValue(
 	row: Row,
 	value: unknown,
 	label: string,
+	near: Near = [],
 ): Promise<Row | undefined> {
 	const rule = rules?.get(place + field);
 	if (rule === undefined) return undefined;
@@ -128,7 +152,7 @@ export async function ruledValue(
 	const given = typeof value === 'string' && /^\s*\{/.test(value) ? parseJson(value) : value;
 	const saysKind = isRow(given) ? 'object' in given : fromLink(String(value)) !== undefined;
 	if (kinds === undefined && !saysKind) return undefined;
-	const record = await linkedRecord(ctx, kinds, value, label);
+	const record = await linkedRecord(ctx, kinds, value, label, near);
 	return { [field]: record?.key ?? '', [type]: `StandardODATA.${record?.set ?? 'Undefined'}` };
 }
 
