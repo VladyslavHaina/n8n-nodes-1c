@@ -204,6 +204,19 @@ test('the rows in the input are saved whole or not at all', T, async (t) => {
 			'Saved without rows.',
 		]);
 	}
+	const from = { startFrom: 'copy', sourceRecord: IDS.orderPosted };
+	for (const [json, warnings] of [
+		[{ Комментарий: 'copy' }, []],
+		[{ Товары: [] }, ['Saved without rows.']],
+	] as Array<[IDataObject, string[]]>) {
+		const copy = await automatic(mock, 'create', ORDERS, { ...from, sourceId: sourceId() });
+		const answer = (await run(mock, copy, json))._warnings as string[] | undefined;
+		// The simulator does not keep a copy, and the node says so.
+		assert.deepEqual(
+			(answer ?? []).filter((one) => !/did not send back/.test(one)),
+			warnings,
+		);
+	}
 	// JSON says itself what it leaves out.
 	const json = { options: { data: { Товары: [{ Номенклатура }] } } };
 	const given = await run(mock, { ...(await create()), ...json }, { Склад: 'Magazinul Bălți' });

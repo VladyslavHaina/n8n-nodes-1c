@@ -465,7 +465,9 @@ function checkNew({ set, info }: Chosen, form: FormData, isCopy = false): string
 		if (!hasRows && (why === 'lost' || isDocument)) throw invalid(said);
 		warnings.push(said);
 	}
-	if (!hasRows && !isCopy && isDocument && [...rowless.values()].includes('mapped')) {
+	// A copy keeps its rows, unless the input has an empty list for them.
+	const keepsRows = isCopy && Object.keys(rows).length === 0;
+	if (isDocument && !hasRows && !keepsRows && [...rowless.values()].includes('mapped')) {
 		warnings.push('Saved without rows.');
 	}
 	return warnings;
