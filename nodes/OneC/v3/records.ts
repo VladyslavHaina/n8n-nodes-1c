@@ -549,7 +549,7 @@ export const changeState: Operation = async (ctx) => {
 	if (change === undefined) {
 		throw invalid(`New State must be one of ${[...STATES.keys()].join(', ')}.`);
 	}
-	const key = await recordKey(ctx, set, field(ctx, 'record'), 'Record');
+	const key = await recordKey(ctx, set, field(ctx, 'record'), 'Record', state === 'unmarked');
 	const operational = field(ctx, 'operational', false);
 	const values = { entitySet: set, key, mark: change.mark, operational };
 	const run = runOld(ctx, runRecord, change.operation, values);

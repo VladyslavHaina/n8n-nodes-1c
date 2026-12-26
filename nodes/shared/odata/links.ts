@@ -44,6 +44,8 @@ interface How {
 	label: string;
 	/** Whether it must be a folder; undefined takes both. */
 	folder?: boolean;
+	/** One marked for deletion is taken too, and before any other. */
+	marked?: boolean;
 	near?: Near;
 }
 
@@ -121,16 +123,20 @@ function meant(ctx: ActionContext, value: unknown, label: string): Meant {
 	return { set: object, ...meant(ctx, named, label) };
 }
 
-/** A key, 1C link, number, code, name, {field: value} or {sourceId}. Exactly one record, not marked for deletion. */
+/**
+ * A key, 1C link, number, code, name, {field: value} or {sourceId}. Exactly one record, and one marked for deletion only
+ * with `marked`.
+ */
 export async function recordKey(
 	ctx: ActionContext,
 	set: string,
 	value: unknown,
 	label: string,
+	marked = false,
 ): Promise<string> {
 	const { set: own = set, key, wanted } = meant(ctx, value, label);
 	if (own !== set) throw invalid(`${label}: this is a record of ${own}, and ${set} is expected.`);
-	return key ?? (await find(ctx, await ctx.model(), [set], wanted, { label })).key;
+	return key ?? (await find(ctx, await ctx.model(), [set], wanted, { label, marked })).key;
 }
 
 /**
@@ -210,12 +216,12 @@ function cacheOf(ctx: ActionContext): Map<string, Found> {
 
 function cacheId(
 	sets: string[],
-	{ folder }: Pick<How, 'folder'>,
+	{ folder, marked = false }: Pick<How, 'folder' | 'marked'>,
 	value: unknown,
 	owners: Owners[] = [],
 ): string {
 	const keys = owners.flatMap(({ places }) => places.flat().map(({ key }) => key));
-	return [sets.join(), folder, keys.join(), JSON.stringify(value)].join('\n');
+	return [sets.join(), folder, marked, keys.join(), JSON.stringify(value)].join('\n');
 }
 
 function remember(ctx: ActionContext, id: string, record: Found) {
@@ -342,7 +348,8 @@ async function find(
 	if (known !== undefined) return known;
 	const matches = await look(ctx, model, sets, value, how, owners);
 	const own = matches.filter(({ foreign }) => !foreign);
-	const [match, ...others] = own;
+	const marked = how.marked ? own.filter(({ row }) => row.DeletionMark === true) : [];
+	const [match, ...others] = marked.length > 0 ? marked : own;
 	if (match === undefined || others.length > 0 || typeof match.row.Ref_Key !== 'string') {
 		throw await notOne(ctx, model, sets, value, how, owners, own.length > 0 ? own : matches);
 	}
@@ -412,16 +419,16 @@ async function matching(
 /** The query for records that meet the condition and can be linked to; with `marked`, also for those that cannot. */
 function lookup(
 	fields: Map<string, string>,
-	{ folder }: Pick<How, 'folder'>,
+	{ folder, marked = false }: Pick<How, 'folder' | 'marked'>,
 	condition: string,
 	more: string[],
-	marked = false,
 ): Array<[string, string]> {
 	const all = [condition];
 	if (fields.has('DeletionMark') && !marked) all.push('DeletionMark eq false');
 	if (fields.has('IsFolder') && folder !== undefined) all.push(`IsFolder eq ${folder}`);
+	const shown = marked ? [...more, 'DeletionMark'] : more;
 	return [
-		['$select', ['Ref_Key', ...more.filter((name) => fields.has(name))].join(',')],
+		['$select', ['Ref_Key', ...shown.filter((name) => fields.has(name))].join(',')],
 		['$filter', all.map((one) => `(${one})`).join(' and ')],
 		['$orderby', fields.has('Date') ? 'Date desc,Ref_Key asc' : 'Ref_Key asc'],
 	];
@@ -512,7 +519,7 @@ function named(row: Row): string {
 
 /** A record on its key, as errors name it. One that this node is about to create is not in 1C yet. */
 async function nameOf(ctx: ActionContext, model: ODataModel, { set, key }: Found): Promise<string> {
-	const query = lookup(fieldTypes(model, set), {}, `Ref_Key eq guid'${key}'`, SHOWN, true);
+	const query = lookup(fieldTypes(model, set), { marked: true }, `Ref_Key eq guid'${key}'`, SHOWN);
 	const [row] = await fetchRows(ctx.client, entityPath(set), query, 1).catch(() => []);
 	return row === undefined ? 'the new record' : named(row);
 }
@@ -576,6 +583,14 @@ async function notOne(
 			`${label}: more than one record in ${where} matches ${shown}: ${listed(matches)}. Give its key, or fields that only one has, such as ${example}.`,
 		);
 	}
+	const marked = await look(ctx, model, sets, value, { ...how, marked: true }, owners).catch(
+		() => [],
+	);
+	if (marked.length > 0) {
+		return invalid(
+			`${label}: the only match in ${where} for ${shown} is marked for deletion: ${listed(marked)}. Clear the mark, or give another record.`,
+		);
+	}
 	if (isRow(value)) {
 		return invalid(
 			`${label}: 1C has no record in ${where} for ${shown}. Create it first, or give its key.`,
@@ -620,7 +635,7 @@ async function closest(
 	const any = (telling.length > 0 ? telling : words).flatMap(test).slice(0, MAX_SEARCH_WORDS);
 	for (const condition of new Set([all, any.join(' or ')])) {
 		if (condition === '') return [];
-		const query = lookup(fields, { folder }, condition, [...SHOWN, 'DeletionMark'], true);
+		const query = lookup(fields, { folder, marked: true }, condition, SHOWN);
 		const rows = await fetchRows(ctx.client, entityPath(set), query, MAX_NAMED);
 		if (rows.length > 0) return rows;
 	}
