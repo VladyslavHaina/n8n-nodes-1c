@@ -328,16 +328,28 @@ async function withReason<T>(
 	});
 }
 
-/** The answer of a save: the record, and how many rows each table got. */
+/** The answer of a save: the record, how many rows each table got, and what the input lacked. */
 function saved(
 	[item]: INodeExecutionData[],
 	info: ObjectInfo,
-	rows: Record<string, number>,
+	{ rows, warnings }: RecordForm,
 	more: IDataObject = {},
 ): INodeExecutionData[] {
 	const json = simplify(item.json, info) as IDataObject;
-	const counted = Object.keys(rows).length > 0 && json._replayed !== true;
-	return [{ json: { ...json, ...more, ...(counted ? { _rows: rows } : {}) } }];
+	// The data of this run was not used.
+	if (json._replayed === true) return [{ json: { ...json, ...more } }];
+	const known = Array.isArray(json._warnings) ? json._warnings : [];
+	const all = [...known, ...warnings] as string[];
+	return [
+		{
+			json: {
+				...json,
+				...more,
+				...(Object.keys(rows).length > 0 ? { _rows: rows } : {}),
+				...(all.length > 0 ? { _warnings: all } : {}),
+			},
+		},
+	];
 }
 
 function dated(ctx: ActionContext, { set }: Chosen, data: Row): Row {
@@ -345,8 +357,86 @@ function dated(ctx: ActionContext, { set }: Chosen, data: Row): Row {
 	return undated ? { ...data, Date: nowLocal(ctx.timeZone) } : data;
 }
 
+interface RecordForm extends FormData {
+	/** What the input lacks, without a reason to stop. */
+	warnings: string[];
+}
+
+/** The most columns or rows that one message names. */
+const MAX_NAMED = 6;
+
+function firstOf(list: unknown[]): string {
+	const more = list.length - MAX_NAMED;
+	return `${list.slice(0, MAX_NAMED).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+}
+
+const tableIn = ({ tables }: ObjectInfo, name: string) => tables.find((one) => one.name === name);
+const labelOf = (info: ObjectInfo, table: string) => tableIn(info, table)?.label ?? table;
+
+/**
+ * What is missing in the rows of the form. 1C would take 0 for a missing quantity or price without a word, so a number
+ * and a column that 1C requires stop here, and any other column is worth a warning.
+ */
+function checkCells(info: ObjectInfo, { holes }: FormData): string[] {
+	const warnings: string[] = [];
+	for (const [name, columns] of holes) {
+		for (const [column, rows] of columns) {
+			const about = tableIn(info, name)?.fields.find((one) => one.name === column);
+			const label = `${labelOf(info, name)}.${about?.label ?? column}`;
+			const said = `${label} got nothing in ${rows.length === 1 ? 'row' : 'rows'} ${firstOf(rows)}.`;
+			if (about !== undefined && NUMERIC_TYPES.has(about.type)) {
+				throw invalid(`${said} Write ?? 0 at the end of the expression if it may be missing.`);
+			}
+			if (about?.required) {
+				throw invalid(`${said} 1C requires it. Check that each row of the input has it.`);
+			}
+			warnings.push(said);
+		}
+	}
+	return warnings;
+}
+
+const FROM_LIST = 'Check that the input has the list that the columns take their rows from.';
+
+/** Warns of tables whose list is not in the input. They keep the rows that they have. */
+function keptRows(info: ObjectInfo, { rowless }: FormData): string[] {
+	return [...rowless]
+		.filter(([, why]) => why === 'lost')
+		.map(([name]) => `${labelOf(info, name)} got no rows, so it stays as it is. ${FROM_LIST}`);
+}
+
+/**
+ * What a new record cannot be without: the required fields that have an expression, and a row in one of the tables that
+ * have expressions. An order without rows is a mistake, and a client whose list of contacts is empty is not. A record
+ * made from another one already has values and rows, and the node itself dates a document.
+ */
+function checkNew({ set, info }: Chosen, form: FormData, isCopy = false): string[] {
+	const { blank, rowless, rows } = form;
+	const lacking = info.fields.filter(({ name }) => blank.has(name));
+	const isDate = ({ name }: { name: string }) => name === 'Date' && DATED.has(setKind(set));
+	const field = lacking.find((one) => one.required && !isDate(one));
+	if (field !== undefined && !isCopy) {
+		throw invalid(
+			`${field.label} got nothing, and 1C requires it. Check that the input has this value.`,
+		);
+	}
+	const hasRows = Object.values(rows).some((count) => count > 0);
+	const isDocument = setKind(set) === 'document';
+	const undated = lacking
+		.filter(isDate)
+		.map(({ label }) => `${label} got nothing, so it is the time of this run.`);
+	const warnings = [...undated, ...(isCopy ? keptRows(info, form) : [])];
+	for (const [name, why] of rowless) {
+		if (why === 'mapped' || (why === 'lost' && isCopy)) continue;
+		const said = `${labelOf(info, name)} got no rows. ${FROM_LIST}`;
+		if (!hasRows && (why === 'lost' || isDocument)) throw invalid(said);
+		warnings.push(said);
+	}
+	return warnings;
+}
+
 /** The Fields form of a record. More Fields takes contacts and added fields as Save Several Together does, or by key. */
-function recordForm(ctx: ActionContext, { info }: Chosen): FormData {
+function recordForm(ctx: ActionContext, { info }: Chosen): RecordForm {
 	const form = formData(ctx, 'columns');
 	const { contacts, added: titled, ...given } = form.data;
 	const data: Row = {};
@@ -361,15 +451,7 @@ function recordForm(ctx: ActionContext, { info }: Chosen): FormData {
 		...addedKeys(ctx, info, contacts, true, 'More Fields (JSON)'),
 		...addedKeys(ctx, info, titled, false, 'More Fields (JSON)'),
 	};
-	return { ...form, data, added };
-}
-
-/** The most columns or rows that one message names. */
-const MAX_NAMED = 6;
-
-function firstOf(list: unknown[]): string {
-	const more = list.length - MAX_NAMED;
-	return `${list.slice(0, MAX_NAMED).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+	return { ...form, data, added, warnings: checkCells(info, form) };
 }
 
 /** Whether 1C holds more in a cell than its empty value. */
@@ -382,21 +464,23 @@ function hasValue(type: string, value: unknown): boolean {
 
 /**
  * 1C replaces all rows of a table that is written. When the new rows do not say what the old ones do, such as the item
- * or the quantity, the builder meant to change one column, and the others would be lost. Returns the data
- * without the tables that are in 1C as given: 1C can fill in a column by itself, and a second run of the same data must not stop at it.
+ * or the quantity, the builder meant to change one column, and the others would be lost. `rowless` has the tables that
+ * the form gives no rows: only a list written in JSON may empty one. Returns the data without the tables that are in 1C
+ * as given: 1C can fill in a column by itself, and a second run of the same data must not stop at it.
  */
 async function checkRows(
 	ctx: ActionContext,
 	{ set, info }: Chosen,
 	key: string,
 	data: Row,
-	place = '',
+	{ place = '', rowless }: { place?: string; rowless?: FormData['rowless'] } = {},
 ): Promise<Row> {
 	const rowsOf = (from: Row | undefined, name: string) => {
 		const rows = from?.[name];
 		return Array.isArray(rows) ? rows.filter(isRow) : [];
 	};
-	const tables = info.tables.filter(({ name }) => rowsOf(data, name).length > 0);
+	const isEmptied = (name: string) => rowless?.has(name) === true && Array.isArray(data[name]);
+	const tables = info.tables.filter(({ name }) => rowsOf(data, name).length > 0 || isEmptied(name));
 	const result = { ...data };
 	if (tables.length === 0) return result;
 	const query: Array<[string, string]> = [
@@ -408,6 +492,12 @@ async function checkRows(
 	for (const { name, label, fields } of tables) {
 		const stored = inOrder(rowsOf(record, name)) as Row[];
 		const has = `${place}${label} has ${stored.length} ${stored.length === 1 ? 'row' : 'rows'} in 1C, and`;
+		if (isEmptied(name) && stored.length > 0) {
+			const empty = JSON.stringify({ [name]: [] });
+			throw invalid(
+				`${has} the input has none for it. Nothing was saved. To delete all rows write ${empty} in More Fields (JSON).`,
+			);
+		}
 		const given = new Set(
 			rowsOf(data, name).flatMap((row) => Object.keys(row).map((one) => one.replace(/_Key$/, ''))),
 		);
@@ -511,12 +601,13 @@ export const create: Operation = async (ctx) => {
 			if (sourceId === '') key = keyFrom(o.set, from, id);
 		}
 	}
+	form.warnings.push(...checkNew(o, form, base !== null));
 	const data = dated(ctx, o, form.data);
 	const values = { ...writing(o, ctx, form, more), data, newKey: key, base };
 	const items = await withReason(ctx, o.set, key, runOld(ctx, runRecord, 'create', values));
 	const [{ json }] = items;
 	if (json._replayed === true && json.DeletionMark === true) throw deleted(json, sourceId !== '');
-	return saved(items, o.info, form.rows);
+	return saved(items, o.info, form);
 };
 
 const SHOWN = ['Description', 'Number', 'Code', 'Date', 'DeletionMark'];
@@ -651,28 +742,31 @@ export const createOrUpdate: Operation = async (ctx) => {
 	const { newKey, found } = await matched(ctx, o, form);
 	let key = found;
 	if (key === undefined) {
+		const warnings = checkNew(o, form);
 		const data = dated(ctx, o, form.data);
 		const run = runOld(ctx, runRecord, 'create', { ...values, data, newKey });
 		const items = await withReason(ctx, o.set, newKey, run);
 		if (items[0].json._replayed !== true) {
-			return saved(items, o.info, form.rows, { _created: true });
+			form.warnings.push(...warnings);
+			return saved(items, o.info, form, { _created: true });
 		}
 		// Another run has just made it, so this one updates it.
 		key = (await matched(ctx, o, form)).found ?? newKey;
 	}
-	const items = await changeRecord(ctx, o, key, values);
-	return saved(items, o.info, form.rows, { _created: false });
+	return saved(await changeRecord(ctx, o, key, form, values), o.info, form, { _created: false });
 };
 
 async function changeRecord(
 	ctx: ActionContext,
 	o: Chosen,
 	key: string,
+	form: RecordForm,
 	values: Row,
 	expectedDataVersion = '',
 ): Promise<INodeExecutionData[]> {
-	refuseAddedTables(o.info, values.data as Row, false);
-	const data = await checkRows(ctx, o, key, values.data as Row);
+	refuseAddedTables(o.info, form.data, false);
+	const data = await checkRows(ctx, o, key, form.data, form);
+	form.warnings.push(...keptRows(o.info, form));
 	const how = { data, key, repost: true, oneStepOnly: true, expectedDataVersion };
 	return await withReason(ctx, o.set, key, runOld(ctx, runRecord, 'update', { ...values, ...how }));
 }
@@ -688,7 +782,7 @@ export const update: Operation = async (ctx) => {
 	}
 	const key = await recordKey(ctx, o.set, field(ctx, 'record'), 'Record');
 	const version = textOf(field(ctx, 'expectedDataVersion'));
-	return saved(await changeRecord(ctx, o, key, values, version), o.info, form.rows);
+	return saved(await changeRecord(ctx, o, key, form, values, version), o.info, form);
 };
 
 const STATES = new Map([
@@ -853,7 +947,7 @@ async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<
 	const key = String(item.id);
 	if (item.mode === 'update') {
 		base = { set, key };
-		data = await checkRows(ctx, o, key, data, `${place}: `);
+		data = await checkRows(ctx, o, key, data, { place: `${place}: ` });
 	}
 	const full = undated ? dated(ctx, o, data) : data;
 	item.data = await prepare(ctx, t, full, { key, base }, true, rules);

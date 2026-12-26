@@ -265,6 +265,9 @@ test('empty and hidden fields are left out, added ones and the Source ID stand a
 		sourceId: 'shop-7',
 		added: { '24b248b4': 'info@example.com' },
 		rows: {},
+		blank: new Set(),
+		rowless: new Map(),
+		holes: new Map(),
 	});
 	assert.deepEqual(formData(filled(null), 'columns').data, {});
 });

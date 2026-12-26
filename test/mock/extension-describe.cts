@@ -87,6 +87,12 @@ const OBJECTS: Record<string, Extra> = {
 		},
 		tables: { Товары: { title: 'Товары', required: true } },
 	},
+	// Not in the simulator: v3-gaps.test adds it.
+	Document_Накладная: {
+		title: 'Накладная',
+		about: { Склад: { title: 'Склад', required: true } },
+		tables: { Товары: { title: 'Товары', about: { Номенклатура: { required: true } } } },
+	},
 	InformationRegister_пр_Очередь_11_0: { title: 'Очередь', technical: true, readOnly: true },
 };
 
@@ -157,12 +163,16 @@ export function describedObject(name: string): Row | undefined {
 		fields: fieldsOf(register?.records ?? name, about, role),
 		...(own.length > 0
 			? {
-					tables: own.map((set) => ({
-						name: set.table,
-						title: set.table,
-						...(tables as Record<string, Row> | undefined)?.[String(set.table)],
-						fields: fieldsOf(set.name),
-					})),
+					tables: own.map((set) => {
+						const { about: columns, ...more } =
+							(tables as Record<string, Row> | undefined)?.[String(set.table)] ?? {};
+						return {
+							name: set.table,
+							title: set.table,
+							...more,
+							fields: fieldsOf(set.name, columns as Record<string, Row> | undefined),
+						};
+					}),
 				}
 			: {}),
 		...extra,
