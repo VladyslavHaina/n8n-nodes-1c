@@ -29,7 +29,7 @@ import {
 	yes,
 } from '../actions/record';
 import { rowValues } from '../actions/register';
-import { fieldFor, mixedLinks } from '../actions/values';
+import { fieldFor, fieldRules } from '../actions/values';
 import type { FormData } from './form';
 import { field, filterForm, formData, idFor, picked, runOld, simplify } from './form';
 
@@ -329,7 +329,7 @@ function writing({ set, info }: Chosen, ctx: ActionContext, form: FormData, more
 		entitySet: set,
 		dataMode: 'json',
 		data: form.data,
-		mixedLinks: mixedLinks(info),
+		fieldRules: fieldRules(info),
 		postDocument: yes(field(ctx, 'post', false)),
 		more: Object.keys(extra).length > 0 ? extra : null,
 	};
@@ -564,9 +564,9 @@ async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<
 	const data = record.data ?? {};
 	if (!isRow(data)) throw invalid(`${place}: data must be an object with field values.`);
 	const o = await chosen(ctx, set);
-	const links = mixedLinks(o.info);
+	const rules = fieldRules(o.info);
 	if (isRegister(record)) {
-		const row = await rowValues(ctx, set, o.types, data, links, place);
+		const row = await rowValues(ctx, set, o.types, data, rules, place);
 		return { type: set, mode: 'save', data: row };
 	}
 	const t = await target(ctx, set);
@@ -613,7 +613,7 @@ async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<
 	}
 	// The extension itself dates a document, by the clock of 1C.
 	const undated = item.mode === 'create' && !filled && t.kind !== 'document';
-	item.data = await prepare(ctx, t, undated ? dated(ctx, o, data) : data, true, links);
+	item.data = await prepare(ctx, t, undated ? dated(ctx, o, data) : data, true, rules);
 	const post = record.post === undefined ? undefined : yes(record.post);
 	if (post !== undefined) item.post = post;
 	// As in 1C, a draft of a document may be incomplete.

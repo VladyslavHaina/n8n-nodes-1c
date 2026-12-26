@@ -72,8 +72,8 @@ import {
 	typesOf,
 } from './common';
 import { unanswered } from './record';
-import type { MixedLinks } from './values';
-import { differences, fieldFor, mixedValue, valueOf } from './values';
+import type { FieldRules } from './values';
+import { differences, fieldFor, ruledValue, valueOf } from './values';
 
 export interface TableArg extends FunctionArg {
 	/** Label of the node parameter the user set; a function without this argument is then an error. */
@@ -311,7 +311,7 @@ export async function rowValues(
 	register: string,
 	types: Map<string, string>,
 	given: Row,
-	links: MixedLinks | null,
+	rules: FieldRules | null,
 	place: string,
 ): Promise<Row> {
 	const row: Row = {};
@@ -319,9 +319,9 @@ export async function rowValues(
 		const field = fieldFor(types, name);
 		if (field === undefined) throw notInMetadata(name, place);
 		const label = `${place} field ${name}`;
-		const link = await mixedValue(ctx, links, '', field, given, value, label);
-		if (link !== undefined) {
-			Object.assign(row, link);
+		const ruled = await ruledValue(ctx, rules, '', field, given, value, label);
+		if (ruled !== undefined) {
+			Object.assign(row, ruled);
 			continue;
 		}
 		const edm = types.get(field) as string;
@@ -345,8 +345,8 @@ async function rowOf(ctx: ActionContext, model: ODataModel, register: string) {
 	const given = typeof raw === 'string' ? parseJson(raw) : raw;
 	if (!isRow(given))
 		throw invalid('Row must be a JSON object, such as {"Period": "2026-12-25", "Курс": 19.5}.');
-	const links = param(ctx, 'mixedLinks', null) as MixedLinks | null;
-	const row = await rowValues(ctx, register, types, given, links, 'Row');
+	const rules = param(ctx, 'fieldRules', null) as FieldRules | null;
+	const row = await rowValues(ctx, register, types, given, rules, 'Row');
 	const absent = type.keys.filter((key) => row[key] === undefined || row[key] === null);
 	if (absent.length > 0) {
 		throw invalid(`Row needs a value for each key field of ${register}: ${absent.join(', ')}.`);

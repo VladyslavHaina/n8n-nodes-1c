@@ -1,4 +1,4 @@
-import type { ObjectInfo } from '../../shared/describe';
+import type { FieldInfo, ObjectInfo } from '../../shared/describe';
 import { invalid, isRow, parseJson } from '../../shared/odata/errors';
 import { fromLink, linkedRecord, linkKey } from '../../shared/odata/links';
 import {
@@ -82,34 +82,44 @@ export async function valueOf(
 	return coerce(label, type, type === 'Edm.DateTime' ? localTime(value, ctx.timeZone) : value);
 }
 
-/** The kinds of records a link of several kinds may take, by field, of a table as Table.Field. */
-export type MixedLinks = Map<string, string[] | undefined>;
+/** What 1C says about the fields that need more than a type, by name; the columns of a table as Table.Column. */
+export type FieldRules = Map<string, Pick<FieldInfo, 'mixed' | 'kinds' | 'values'>>;
 
-export function mixedLinks({ fields, tables }: ObjectInfo): MixedLinks {
-	const links: MixedLinks = new Map();
-	for (const { field, mixed, kinds } of fields) if (mixed) links.set(field, kinds);
-	for (const { name, fields: columns } of tables) {
-		for (const { field, mixed, kinds } of columns) if (mixed) links.set(`${name}.${field}`, kinds);
-	}
-	return links;
+export function fieldRules({ fields, tables }: ObjectInfo): FieldRules {
+	const ruled = (place: string, list: FieldInfo[]) =>
+		list
+			.filter(({ mixed, values }) => mixed || values !== undefined)
+			.map((one): [string, FieldInfo] => [place + one.field, one]);
+	return new Map([
+		...ruled('', fields),
+		...tables.flatMap(({ name, fields: columns }) => ruled(`${name}.`, columns)),
+	]);
 }
 
 /**
- * The key and the kind for a link of several kinds. undefined when `row` already says the kind, and when neither 1C nor
- * the value does: such a field can also hold a plain text.
+ * What to write for a link of several kinds, its key and its kind, or for a value of a list given by its title.
+ * undefined for any other value, also when neither 1C nor the value says a kind: such a field can hold a plain text.
  */
-export async function mixedValue(
+export async function ruledValue(
 	ctx: ActionContext,
-	links: MixedLinks | null,
+	rules: FieldRules | null,
 	place: string,
 	field: string,
 	row: Row,
 	value: unknown,
 	label: string,
 ): Promise<Row | undefined> {
+	const rule = rules?.get(place + field);
+	if (rule === undefined) return undefined;
+	const { mixed, kinds, values } = rule;
+	if (!mixed) {
+		const text = String(value).trim().toLowerCase();
+		const known = values?.some((one) => one.value === value);
+		const titled = values?.find(({ title }) => title.toLowerCase() === text);
+		return known || titled === undefined ? undefined : { [field]: titled.value };
+	}
 	const type = `${field}_Type`;
-	if (!links?.has(place + field) || type in row) return undefined;
-	const kinds = links.get(place + field);
+	if (type in row) return undefined;
 	const given = typeof value === 'string' && /^\s*\{/.test(value) ? parseJson(value) : value;
 	const saysKind = isRow(given) ? 'object' in given : fromLink(String(value)) !== undefined;
 	if (kinds === undefined && !saysKind) return undefined;

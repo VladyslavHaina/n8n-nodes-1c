@@ -63,8 +63,8 @@ import {
 	readText,
 	typesOf,
 } from './common';
-import type { MixedLinks } from './values';
-import { coerce, differences, fieldFor, guidOf, mixedValue, valueOf } from './values';
+import type { FieldRules } from './values';
+import { coerce, differences, fieldFor, guidOf, ruledValue, valueOf } from './values';
 
 export interface Target {
 	set: string;
@@ -389,7 +389,7 @@ async function tableRows(
 	rowFields: Map<string, string>,
 	value: unknown,
 	lookUp: boolean,
-	mixed: MixedLinks | null,
+	rules: FieldRules | null,
 ): Promise<Row[]> {
 	if (!Array.isArray(value) || !value.every(isRow)) {
 		throw invalid(`Data field ${name} is a tabular section: give it as a list of row objects.`);
@@ -403,8 +403,8 @@ async function tableRows(
 			const field = fieldFor(rowFields, given) as string;
 			const type = rowFields.get(field) as string;
 			const label = `Data field ${name}.${given}`;
-			const link = await mixedValue(ctx, mixed, `${name}.`, field, row, cell, label);
-			if (link !== undefined) Object.assign(line, link);
+			const ruled = await ruledValue(ctx, rules, `${name}.`, field, row, cell, label);
+			if (ruled !== undefined) Object.assign(line, ruled);
 			else {
 				line[field] = lookUp
 					? await valueOf(ctx, `${t.set}_${name}`, field, type, cell, label)
@@ -475,7 +475,7 @@ export async function prepare(
 	t: Target,
 	data: Row,
 	lookUp = isSimple(ctx),
-	mixed = param(ctx, 'mixedLinks', null) as MixedLinks | null,
+	rules = param(ctx, 'fieldRules', null) as FieldRules | null,
 ): Promise<Row> {
 	const fieldIn = (types: Map<string, string>, name: string) =>
 		lookUp || types.has(name) ? fieldFor(types, name) : undefined;
@@ -519,14 +519,14 @@ export async function prepare(
 	for (const [name, value] of Object.entries(data)) {
 		const rowFields = t.sections.get(name);
 		if (rowFields) {
-			body[name] = await tableRows(ctx, t, name, rowFields, value, lookUp, mixed);
+			body[name] = await tableRows(ctx, t, name, rowFields, value, lookUp, rules);
 			continue;
 		}
 		const field = fieldIn(t.fields, name) as string;
 		const type = t.fields.get(field) as string;
 		const label = `Data field ${name}`;
-		const link = await mixedValue(ctx, mixed, '', field, data, value, label);
-		if (link !== undefined) Object.assign(body, link);
+		const ruled = await ruledValue(ctx, rules, '', field, data, value, label);
+		if (ruled !== undefined) Object.assign(body, ruled);
 		else {
 			body[field] = lookUp
 				? await valueOf(ctx, t.set, field, type, value, label)

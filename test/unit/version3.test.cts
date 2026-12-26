@@ -704,6 +704,10 @@ test('Create makes one order with its rows, once for one Source ID', T, async (t
 		(await failure(mock, record('create', ORDERS, fields({})))).message,
 		/^Enter a Source ID: the number/,
 	);
+	// The value of a list by its title, in any letter case.
+	const service = { Description: 'Montaj', ВидНоменклатуры: 'услуга' };
+	const [item] = await run(mock, record('create', ITEMS, { sourceId: 'i-1', ...fields(service) }));
+	assert.equal(item.ВидНоменклатуры, 'Услуга');
 	assert.deepEqual(calls(mock, 'batch'), []);
 });
 

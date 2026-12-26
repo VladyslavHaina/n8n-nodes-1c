@@ -15,7 +15,7 @@ import type { ActionContext, FilterRow, ODataModel } from '../../shared/types';
 import type { Row } from '../actions/common';
 import { textOf, typesOf } from '../actions/common';
 import { accountCodes, runRegister } from '../actions/register';
-import { mixedLinks } from '../actions/values';
+import { fieldRules } from '../actions/values';
 import { field, filterForm, formData, periodOf, runOld } from './form';
 import {
 	allowedRows,
@@ -128,8 +128,8 @@ async function writeRow(ctx: ActionContext, operation: string, parameter: string
 	const register = objectOf(ctx, 'register', 'register');
 	const model = await ctx.model();
 	const { data } = formData(ctx, parameter);
-	const links = mixedLinks(await objectInfo(ctx.client, model, register));
-	return await runOld(ctx, runRegister, operation, { register, row: data, mixedLinks: links });
+	const rules = fieldRules(await objectInfo(ctx.client, model, register));
+	return await runOld(ctx, runRegister, operation, { register, row: data, fieldRules: rules });
 }
 
 export const saveRow: Operation = async (ctx) => await writeRow(ctx, 'saveRow', 'rowColumns');
