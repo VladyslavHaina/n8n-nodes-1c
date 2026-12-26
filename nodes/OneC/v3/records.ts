@@ -479,7 +479,11 @@ async function checkRows(
 	{ set, info }: Chosen,
 	key: string,
 	data: Row,
-	{ place = '', rowless }: { place?: string; rowless?: FormData['rowless'] } = {},
+	{
+		place = '',
+		rowless,
+		warnings,
+	}: { place?: string; rowless?: FormData['rowless']; warnings: string[] },
 ): Promise<Row> {
 	const isEmptied = (name: string) => rowless?.has(name) === true && Array.isArray(data[name]);
 	const tables = info.tables.filter(({ name }) => rowsOf(data, name).length > 0 || isEmptied(name));
@@ -509,7 +513,14 @@ async function checkRows(
 				!given.has(column) &&
 				stored.some((row) => hasValue(mixed ? textOf(row[`${own}_Type`]) : type, row[own])),
 		);
-		if (lost.length === 0) continue;
+		if (lost.length === 0) {
+			const count = rowsOf(data, name).length;
+			if (count < stored.length) {
+				const now = yes(field(ctx, 'checkOnly', false)) ? 'would have' : 'now has';
+				warnings.push(`${label} had ${stored.length} rows in 1C and ${now} ${count}.`);
+			}
+			continue;
+		}
 		if (await isSame(ctx, set, key, name, data[name], stored, info)) {
 			delete result[name];
 			continue;
@@ -922,7 +933,7 @@ export const saveTogether: Operation = async (ctx) => {
 	const warnings: string[][] = records.map(() => []);
 	for (const [i, record] of records.entries()) {
 		const place = `Record ${i + 1}`;
-		items.push(await ofRecord(place, entryOf(ctx, record, place)));
+		items.push(await ofRecord(place, entryOf(ctx, record, place, warnings[i])));
 	}
 	items.forEach((item, i) => {
 		const same = items.findIndex(
@@ -994,7 +1005,12 @@ async function checkMade(
 }
 
 /** One entry of Save Several Together as the extension takes it. */
-async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<Row> {
+async function entryOf(
+	ctx: ActionContext,
+	record: Row,
+	place: string,
+	warnings: string[],
+): Promise<Row> {
 	const set = textOf(record.object);
 	if (set === '') {
 		throw invalid(`${place}: object is missing, such as "object": "Catalog_Контрагенты".`);
@@ -1061,7 +1077,7 @@ async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<
 	const key = String(item.id);
 	if (item.mode === 'update') {
 		base = { set, key };
-		data = await checkRows(ctx, o, key, data, { place: `${place}: ` });
+		data = await checkRows(ctx, o, key, data, { place: `${place}: `, warnings });
 	}
 	const full = undated ? dated(ctx, o, data) : data;
 	item.data = await prepare(ctx, t, full, { key, base }, true, rules);

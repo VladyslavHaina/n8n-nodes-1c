@@ -246,6 +246,38 @@ test('a space, a line break or a non-breaking space makes no second record', T, 
 	assert.equal((await upsert('QX -7'))._created, true);
 });
 
+// ---- Rows ----
+
+test('an update that leaves fewer rows says so', T, async (t) => {
+	const plain = await start(t, { service: 'missing' });
+	const three = [1, 2, 3].map((qty) => ({ sku: IDS.samsung, qty, price: 1 }));
+	const upsert = async (items: IDataObject[]) => {
+		const value = { Number: 'W-1', ...ROWS };
+		const typed = record('createOrUpdate', ORDERS, form(value, ['Number']));
+		return (await run(plain, typed, { items }))._warnings;
+	};
+	assert.equal(await upsert(three), undefined);
+	assert.deepEqual(await upsert(three.slice(1)), ['Товары had 3 rows in 1C and now has 2.']);
+	assert.equal(await upsert(three.slice(1)), undefined);
+	assert.equal(await upsert(three), undefined);
+
+	const mock = await start(t);
+	const row = { Номенклатура: 'TS-100', Количество: 1, Цена: 1, Сумма: 1 };
+	const order = stored(mock, ORDERS, IDS.orderPosted);
+	order.Товары = [1, 2, 3].map((LineNumber) => ({ LineNumber, Цена: 1 }));
+	const change = async (data: IDataObject, options?: IDataObject) =>
+		(await run(mock, together([{ object: ORDERS, record: IDS.orderPosted, data }], options)))
+			._warnings;
+	assert.deepEqual(await change({ Товары: [row] }, { checkOnly: true }), [
+		'Товары had 3 rows in 1C and would have 1.',
+	]);
+	assert.equal(await change({ Комментарий: 'x' }), undefined);
+	assert.equal(await change({ Товары: [row, row, row, row] }), undefined);
+	assert.deepEqual(await change({ Товары: [row] }), ['Товары had 4 rows in 1C and now has 1.']);
+	// Emptied on purpose.
+	assert.equal(await change({ Товары: [] }), undefined);
+});
+
 // ---- Errors ----
 
 test('an error about a value says where it stands and what it is', T, async (t) => {
