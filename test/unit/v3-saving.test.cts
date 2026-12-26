@@ -89,6 +89,32 @@ const GOODS = [
 	{ sku: 'TS-100', qty: 1, price: 50 },
 ];
 
+// ---- Fields to match on ----
+
+test('a space, a line break or a non-breaking space makes no second record', T, async (t) => {
+	const mock = await start(t);
+	const upsert = async (Артикул: string, Description = ' Ware ') =>
+		await run(mock, record('createOrUpdate', ITEMS, form({ Артикул, Description }, ['Артикул'])));
+	const made = await upsert('\u00a0QX-7\n');
+	// Other fields stay as they are given.
+	assert.deepEqual([made._created, made.Артикул, made.Description], [true, 'QX-7', ' Ware ']);
+	for (const article of ['QX-7', ' QX-7', 'QX-7 ', '\tQX-7\r\n', '\u00a0qx-7']) {
+		const { _created, Ref_Key: key, Артикул: saved } = await upsert(article);
+		assert.deepEqual([_created, key], [false, made.Ref_Key], JSON.stringify(article));
+		assert.equal(saved, article.trim());
+	}
+	const { КодФискальный: code } = stored(mock, CLIENTS, IDS.alfaTrade);
+	const client = { КодФискальный: ` ${String(code)}\n`, Description: 'W' };
+	const list = [{ object: CLIENTS, match: ['КодФискальный'], data: client }];
+	assert.equal((await run(mock, together(list))).Ref_Key, IDS.alfaTrade);
+	assert.equal((lastBatch(mock)[0].data as IDataObject).КодФискальный, code);
+	// Spaces do not count for the length, and a space inside is a part of the value.
+	const full = 'x'.repeat(100);
+	assert.equal((await upsert(` ${full} `)).Артикул, full);
+	await assert.rejects(upsert(`${full}x`), /takes only 100 characters/);
+	assert.equal((await upsert('QX -7'))._created, true);
+});
+
 // ---- Errors ----
 
 test('an error about a value says where it stands and what it is', T, async (t) => {

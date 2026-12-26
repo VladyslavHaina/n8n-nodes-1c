@@ -633,6 +633,17 @@ function deleted(row: Row, hasId: boolean, place = ''): OneCError {
 	);
 }
 
+/** The data with clean values to match on: a cell is often copied with a space, which would make a second record. */
+function trimmed({ match, data }: Pick<FormData, 'match' | 'data'>): Row {
+	const names = new Set(match.map((name) => name.replace(/_Key$/, '')));
+	return Object.fromEntries(
+		Object.entries(data).map(([name, value]) => {
+			const matches = typeof value === 'string' && names.has(name.replace(/_Key$/, ''));
+			return [name, matches ? value.trim() : value];
+		}),
+	);
+}
+
 /**
  * The record that has the same values in the fields to match on, or the key that a new one gets: made from those
  * values, so that two runs at the same moment cannot create it twice.
@@ -656,7 +667,7 @@ async function matched(
 		}
 		// 1C cuts a longer text without a word, and then no later run would find the record.
 		const length = info.fields.find((one) => one.name === bare)?.length ?? 0;
-		if (length > 0 && String(value).trimEnd().length > length) {
+		if (length > 0 && String(value).length > length) {
 			throw invalid(`${place}The field to match on, ${name}, takes only ${length} characters.`);
 		}
 		values.push(
@@ -675,9 +686,7 @@ async function matched(
 		const wanted =
 			type !== 'Edm.String'
 				? await valueOf(ctx, set, field, type, value, place + name, [{ set, row }])
-				: typeof value === 'string'
-					? value.trimEnd()
-					: value;
+				: value;
 		conditions.push({ field: name, operator: 'eq', value: wanted });
 	}
 	const { rows } = await resolveFilters(ctx, model, set, types, conditions);
@@ -735,12 +744,15 @@ export const createOrUpdate: Operation = async (ctx) => {
 	const form = recordForm(ctx, o);
 	// Other fields may differ, such as a new address: there the last item is right.
 	refuseTwins(ctx, 'values to match on and different rows', (item) => {
-		const { data, match, sourceId, rows } = formData(item, 'columns');
+		const given = formData(item, 'columns');
+		const { match, sourceId, rows } = given;
+		const data = trimmed(given);
 		return [
 			{ object: field(item, 'object'), sourceId, by: match.map((name) => data[name]) },
 			{ rows: Object.keys(rows).map((table) => data[table]) },
 		];
 	});
+	form.data = trimmed(form);
 	const values = writing(o, ctx, form);
 	const { newKey, found } = await matched(ctx, o, form);
 	let key = found;
@@ -952,6 +964,7 @@ async function entryOf(ctx: ActionContext, record: Row, place: string): Promise<
 		item.id = keyFor(set, id);
 	} else if (match !== undefined) {
 		const names = Array.isArray(match) ? match.map(String) : [];
+		data = trimmed({ match: names, data });
 		const { newKey, found } = await matched(ctx, o, { match: names, data }, `${place}: `);
 		item.id = found ?? newKey;
 		if (found !== undefined) item.mode = 'update';
