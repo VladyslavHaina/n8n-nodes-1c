@@ -8,10 +8,12 @@ import {
 import { odataRequest } from '../../shared/odata/client';
 import { invalid, isRow, OneCError, oneCError, parseJson } from '../../shared/odata/errors';
 import { andAll, buildFilter } from '../../shared/odata/filter';
+import { isForm } from '../../shared/odata/links';
 import {
 	guidLiteral,
 	literalFor,
 	nowLocal,
+	NUMERIC_TYPES,
 	periodArg,
 	periodTime,
 	stringLiteral,
@@ -396,13 +398,15 @@ async function saveRow(ctx: ActionContext, model: ODataModel, register: string) 
 	const { row, types, path } = await rowOf(ctx, model, register);
 	const patch = async (address: string) =>
 		await odataRequest(ctx.client, { method: 'PATCH', path: address, body: row, kind: 'data' });
+	let added = false;
+	const post = async () => {
+		const request = { method: 'POST' as const, path: entityPath(register), kind: 'data' as const };
+		const response = await odataRequest(ctx.client, { ...request, body: row });
+		added = true;
+		return response;
+	};
 	const add = async (address?: string) =>
-		await odataRequest(ctx.client, {
-			method: 'POST',
-			path: entityPath(register),
-			body: row,
-			kind: 'data',
-		}).catch(async (error: unknown) => {
+		await post().catch(async (error: unknown) => {
 			if (!hasCode(error, 'ALREADY_EXISTS')) return unanswered(error);
 			if (address === undefined) return unanswered(invalid(KEY_NOT_IN_ADDRESS));
 			// Another run has added the row since 1C did not find it.
@@ -420,7 +424,17 @@ async function saveRow(ctx: ActionContext, model: ODataModel, register: string) 
 	// 1C sets the Period of a register by day, month or quarter to its start; that is no loss.
 	const sent = { ...row };
 	delete sent.Period;
-	const warnings = differences(sent, response.json, types);
+	const stored = response.json;
+	const warnings = differences(sent, stored, types);
+	const zeros = [...types.keys()].filter(
+		(name) =>
+			NUMERIC_TYPES.has(types.get(name) as string) && !(name in row) && Number(stored[name]) === 0,
+	);
+	if (added && zeros.length > 0 && isForm(ctx)) {
+		warnings.push(
+			`This row is new, and 1C now holds 0 in ${zeros.join(', ')}: no value was given.`,
+		);
+	}
 	return [{ json: warnings.length > 0 ? { ...json, _warnings: warnings } : json }];
 }
 
