@@ -375,17 +375,24 @@ export const getProducts: Operation = async (ctx) => {
 		ignoreDiacritics: true,
 		toolMode,
 	});
-	const found = await readItems(
-		ctx,
-		items,
-		[
-			['$select', selectList(['Ref_Key', ...shown.filter((name) => types.has(name))])],
-			...(filter ? [['$filter', filter] as [string, string]] : []),
-			['$orderby', types.has('Description') ? 'Description asc,Ref_Key asc' : 'Ref_Key asc'],
-			['allowedOnly', 'true'],
-		],
-		max + 1,
-	);
+	const read = async (allowedOnly: boolean) =>
+		await readItems(
+			ctx,
+			items,
+			[
+				['$select', selectList(['Ref_Key', ...shown.filter((name) => types.has(name))])],
+				...(filter ? [['$filter', filter] as [string, string]] : []),
+				['$orderby', types.has('Description') ? 'Description asc,Ref_Key asc' : 'Ref_Key asc'],
+				...(allowedOnly ? [['allowedOnly', 'true'] as [string, string]] : []),
+			],
+			max + 1,
+		);
+	const warnings: string[] = [];
+	const found = await read(toolMode).catch(async (error: unknown) => {
+		if (toolMode || !(error instanceof OneCError) || error.code !== 'ACCESS_DENIED') throw error;
+		warnings.push('1C shows this user only some of the products.');
+		return await read(true);
+	});
 	const more = found.length > max;
 	if (more && returnAll) throw tooManyRows();
 	const rows = found.slice(0, max);
@@ -415,7 +422,8 @@ export const getProducts: Operation = async (ctx) => {
 	});
 	const source = { ...stock.source, ...price.source } as IDataObject;
 	if (!toolMode) {
-		return products.map((json, i) => ({ json: i === 0 ? { ...json, _source: source } : json }));
+		const notes = { _source: source, ...(warnings.length > 0 ? { _warnings: warnings } : {}) };
+		return products.map((json, i) => ({ json: i === 0 ? { ...json, ...notes } : json }));
 	}
 	const asOf = new Date().toISOString();
 	const result = { found: products.length, more, items: products, asOf, source };

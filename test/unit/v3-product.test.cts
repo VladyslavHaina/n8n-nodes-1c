@@ -128,6 +128,39 @@ test('a workflow gets one item for each product, the first with its source', T, 
 	assert.deepEqual(await products(mock, FOUND, { searchText: 'nothing like it' }), []);
 });
 
+test('a workflow learns that 1C shows the user only some of the products', T, async (t) => {
+	const mock = await start(t);
+	const warnings = async (parameters: IDataObject, tool = false) => {
+		const ctx = contextFor(mock, FOUND, parameters, tool);
+		await ctx.model();
+		const before = requests(mock, ITEMS).length;
+		// 1C refuses a list with products that the user may not see, unless it is asked for the others alone.
+		const refused = { 'odata.error': { code: '20', message: { value: 'Недостаточно прав' } } };
+		const send = ctx.fn.helpers.httpRequestWithAuthentication;
+		ctx.fn.helpers.httpRequestWithAuthentication = async function (this: unknown, name, options) {
+			const url = decodeURIComponent(String(options.url));
+			if (url.includes(`${ITEMS}?`) && !url.includes('allowedOnly')) {
+				mock.set({ failNext: { status: 401, body: refused } });
+			}
+			return (await send.call(this as never, name, options)) as unknown;
+		} as typeof send;
+		const items = await getProducts(ctx);
+		const read = requests(mock, ITEMS).length - before;
+		return { rows: items.map(({ json }) => json), read };
+	};
+	const some = await warnings({});
+	assert.equal(some.rows.length, 10);
+	assert.deepEqual(some.rows[0]._warnings, ['1C shows this user only some of the products.']);
+	assert.equal(some.rows[1]._warnings, undefined);
+	assert.equal(some.read, 2);
+	// A product that is hidden is one that was not found, also in the flow of a chat.
+	assert.deepEqual((await warnings({ searchText: 'nothing like it' })).rows, []);
+	const agent = await warnings({ searchText: 'samsung' }, true);
+	assert.equal(agent.read, 1);
+	assert.equal(JSON.stringify(agent.rows).includes('_warnings'), false);
+	assert.equal((await products(mock, FOUND))[0]._warnings, undefined);
+});
+
 test('stock and price are of the chosen warehouses and price type', T, async (t) => {
 	const mock = await start(t);
 	const [item] = await products(
