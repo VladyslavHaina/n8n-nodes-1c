@@ -5,7 +5,7 @@ import { extensionRequest, requireExtension } from '../../shared/extension';
 import { invalid, isRow, OneCError, oneCError } from '../../shared/odata/errors';
 import { wholeDay } from '../../shared/odata/filter';
 import { fromLink } from '../../shared/odata/links';
-import { isGuid, localTime, nowLocal, periodMoment, periodTime } from '../../shared/odata/literals';
+import { isGuid, nowLocal, periodMoment, periodTime } from '../../shared/odata/literals';
 import {
 	entityTypeOf,
 	findFunction,
@@ -24,6 +24,7 @@ import { runMetadata } from '../actions/metadata';
 import { runQuery as runOldQuery } from '../actions/query';
 import { runReport as runOldReport } from '../actions/report';
 import { unanswered, yes } from '../actions/record';
+import { untyped } from '../actions/values';
 import type { Operation } from './form';
 import { field, filterForm, idFor, periodOf, runOld } from './form';
 import { objectOf } from './records';
@@ -208,7 +209,7 @@ export const runCommand: Operation = async (ctx) => {
 	const parameters: Row = {};
 	for (const { name, value } of readRows(ctx, 'parameters', 'parameters', 'Parameters')) {
 		if (textOf(name) === '') throw invalid('Give each parameter the name that the command knows.');
-		parameters[textOf(name)] = localTime(value, ctx.timeZone);
+		parameters[textOf(name)] = untyped(ctx, value);
 	}
 	const given = field(ctx, 'records');
 	const list: unknown[] = Array.isArray(given) ? given : textOf(given).split(/[,;\n]+/);

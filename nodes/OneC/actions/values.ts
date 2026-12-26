@@ -6,6 +6,7 @@ import {
 	booleanLiteral,
 	EMPTY_DATE,
 	EMPTY_GUID,
+	exact,
 	guidLiteral,
 	localTime,
 	normalizeDateTime,
@@ -28,11 +29,6 @@ export function guidOf(value: unknown): string {
 export function fieldFor(types: Map<string, string>, name: string): string | undefined {
 	if (types.has(name)) return name;
 	return types.get(`${name}_Key`) === 'Edm.Guid' ? `${name}_Key` : undefined;
-}
-
-/** Without the noise of a calculation, such as 10.1 + 20.2 = 30.299999999999997. A long whole number has none. */
-function exact(value: number): number {
-	return Number.isInteger(value) ? value : Number(value.toPrecision(15));
 }
 
 /** A date as 1C's local time. In version 3 the first moment of a day, such as {{ $today }}, is that day in 1C too. */
@@ -67,7 +63,7 @@ function valueFor(type: string, value: unknown): unknown {
 	}
 	if (type === 'Edm.Boolean') return booleanLiteral(value as boolean | string) === 'true';
 	if (NUMERIC_TYPES.has(type)) {
-		const number = exact(Number(numberLiteral(value as number | string)));
+		const number = Number(numberLiteral(value as number | string));
 		if (INTEGER_TYPES.has(type) && !Number.isInteger(number)) {
 			throw invalid('Expected a whole number.');
 		}

@@ -139,6 +139,8 @@ test('numberLiteral writes plain decimals without an exponent', () => {
 	assert.equal(numberLiteral(' 7 '), '7');
 	assert.equal(numberLiteral('007'), '7');
 	assert.equal(numberLiteral(0.1), '0.1');
+	assert.equal(numberLiteral(10.1 + 20.2), '30.3');
+	assert.equal(numberLiteral(123456789012345), '123456789012345');
 	assert.equal(numberLiteral(1e-7), '0.0000001');
 	assert.equal(numberLiteral(-1.5e-7), '-0.00000015');
 	assert.equal(numberLiteral(1.2345e-10), '0.00000000012345');

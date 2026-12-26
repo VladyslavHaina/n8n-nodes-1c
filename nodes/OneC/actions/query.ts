@@ -12,7 +12,7 @@ import {
 import { cleanRecord } from '../../shared/output';
 import type { ActionContext, ActionRunner } from '../../shared/types';
 import type { Row } from './common';
-import { guidOf } from './values';
+import { guidOf, untyped } from './values';
 import { cut, limitsOf, param, readRows, readText, textOf, tooManyRows } from './common';
 
 const LIKE = '(?<![\\p{L}\\p{N}_])(?:ПОДОБНО|LIKE)(?![\\p{L}\\p{N}_])';
@@ -60,7 +60,7 @@ function valueFor(ctx: ActionContext, type: string, value: unknown, name: string
 /** A value whose type 1C reads from the query. 1C makes a number of a text, but not a text of a number. */
 function plainValue(ctx: ActionContext, value: unknown, name: string, query?: string): unknown {
 	if (typeof value === 'boolean' || (value === null && !ctx.toolMode)) return value;
-	const given = typeof value === 'number' ? numberLiteral(value) : localTime(value, ctx.timeZone);
+	const given = typeof value === 'number' ? numberLiteral(value) : untyped(ctx, value);
 	const text = String(valueFor(ctx, 'text', given, name, query));
 	return fromLink(text)?.key ?? text;
 }
@@ -70,7 +70,7 @@ function parameters(ctx: ActionContext, text: string): Row[] {
 	// A value typed in the node is the author's; only an expression may carry text from the model.
 	const stored: unknown = ctx.fn.getNode().parameters.queryParameters;
 	const raw: unknown[] = isRow(stored) && Array.isArray(stored.parameters) ? stored.parameters : [];
-	const untyped = param(ctx, 'untyped', false) === true;
+	const plain = param(ctx, 'untyped', false) === true;
 	return readRows(ctx, 'queryParameters', 'parameters', 'Query Parameters').map((row, i) => {
 		const typed = raw[i];
 		const source = isRow(typed) ? typed.value : undefined;
@@ -89,7 +89,7 @@ function parameters(ctx: ActionContext, text: string): Row[] {
 		// A list, for conditions such as Ссылка В (&Список).
 		const convert = (value: unknown) => {
 			try {
-				return untyped
+				return plain
 					? plainValue(ctx, value, name, query)
 					: valueFor(ctx, type, value, name, query);
 			} catch (error) {
@@ -98,7 +98,7 @@ function parameters(ctx: ActionContext, text: string): Row[] {
 		};
 		return {
 			name,
-			...(untyped ? {} : { type }),
+			...(plain ? {} : { type }),
 			value: Array.isArray(row.value) ? row.value.map(convert) : convert(row.value),
 		};
 	});

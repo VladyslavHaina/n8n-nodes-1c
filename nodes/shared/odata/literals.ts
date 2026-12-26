@@ -194,9 +194,14 @@ function plainDecimal(n: number): string {
 	return `${sign}0.${'0'.repeat(Number(exponent) - 1)}${digit}${fraction}`;
 }
 
+/** Without the noise of a calculation, such as 10.1 + 20.2 = 30.299999999999997. A long whole number has none. */
+export function exact(value: number): number {
+	return Number.isInteger(value) ? value : Number(value.toPrecision(MAX_SIGNIFICANT_DIGITS));
+}
+
 export function numberLiteral(value: number | string): string {
 	let n = NaN;
-	if (typeof value === 'number') n = value;
+	if (typeof value === 'number') n = exact(value);
 	else if (typeof value === 'string' && NUMBER_PATTERN.test(value.trim())) {
 		const digits = value.trim().replace(/[-.]/g, '').replace(/^0+/, '').replace(/0+$/, '');
 		if (digits.length <= MAX_SIGNIFICANT_DIGITS) n = Number(value);

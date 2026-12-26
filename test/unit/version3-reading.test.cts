@@ -6,7 +6,7 @@ import { NodeHelpers, nodeNameToToolName } from 'n8n-workflow';
 import { createExecuteContext } from '../helpers/fake-context.cjs';
 import { oneCV2, oneCV3 } from '../helpers/one-c.cjs';
 import type { MockExtension } from '../mock/extension-server.cjs';
-import { startMockExtension } from '../mock/extension-server.cjs';
+import { COMMAND, startMockExtension } from '../mock/extension-server.cjs';
 import { EMPTY_GUID } from '../mock/odata-model.cjs';
 import { IDS, TRADE_BASE } from '../mock/odata-server.cjs';
 
@@ -165,6 +165,40 @@ test('a day in the filters of a report is the whole day', T, async (t) => {
 	assert.deepEqual(await sent('Дата', 'ne', '2026-12-25T10:00'), ['ne 2026-12-25T10:00']);
 	assert.deepEqual(await sent('Номенклатура.Артикул', 'eq', '2026-12-25'), ['eq 2026-12-25']);
 });
+
+test(
+	'a query, a report and a command get the day of {{ $today }} and numbers without noise',
+	T,
+	async (t) => {
+		const mock = await start(t);
+		mock.set({ table: { columns: ['N'], rows: [[1]] } });
+		const today = { toISO: () => '2026-12-25T00:00:00.000+02:00' };
+		const last = (action: string) =>
+			JSON.parse(
+				mock.log
+					.filter((entry) => entry.action === action && entry.method === 'POST')
+					.slice(-1)[0]
+					.body.toString('utf8'),
+			) as { parameters: unknown; filters: Array<{ value: string }> };
+		const parameters = {
+			parameters: [
+				{ name: 'A', value: today },
+				{ name: 'B', value: 10.1 + 20.2 },
+			],
+		};
+		const system = { resource: 'system', parameters };
+		const utc = { timeZone: 'UTC' };
+		await run(mock, { ...system, operation: 'runQuery', queryText: 'ВЫБРАТЬ &A, &B' }, utc);
+		assert.deepEqual(last('query').parameters, [
+			{ name: 'A', value: '2026-12-25T00:00:00' },
+			{ name: 'B', value: '30.3' },
+		]);
+		await run(mock, { ...system, operation: 'runCommand', command: COMMAND }, utc);
+		assert.deepEqual(last('command').parameters, { A: '2026-12-25T00:00:00', B: 30.3 });
+		await run(mock, report(['Номенклатура.Артикул', 'eq', 10.1 + 20.2]), utc);
+		assert.equal(last('report').filters[0].value, '30.3');
+	},
+);
 
 test('turnovers name every link, and 1C is asked for no more rows than the limit', T, async (t) => {
 	const mock = await start(t);
