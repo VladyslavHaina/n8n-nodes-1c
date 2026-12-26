@@ -211,7 +211,7 @@ test('a link to nothing says where and what, and nothing is written', T, async (
 		create(mock, { Товары: rows }),
 		fails(
 			'INVALID_INPUT',
-			/^Data field Товары\.Номенклатура: 1C has no record in Catalog_Номенклатура for \{"Артикул":"НЕТ-1"\}/,
+			/^Товары\.Номенклатура, row 2: 1C has no record in Catalog_Номенклатура for \{"Артикул":"НЕТ-1"\}/,
 		),
 	);
 	assert.equal(writes(mock).length, 0);
@@ -272,7 +272,7 @@ test('a record marked for deletion is not found by its name, and its twin is', T
 	const mock = await start(t);
 	const data = { Товары: [{ Номенклатура: 'Чайник электрический Tefal', Количество: 1 }] };
 	const only =
-		/^Data field Товары\.Номенклатура: the only match in Catalog_Номенклатура for "Чайник электрический Tefal" is marked for deletion: Чайник электрический Tefal, code 000000019, marked for deletion \([0-9a-f-]{36}\)\. Clear the mark, or give another record\.$/;
+		/^Товары\.Номенклатура, row 1: the only match in Catalog_Номенклатура for "Чайник электрический Tefal" is marked for deletion: Чайник электрический Tefal, code 000000019, marked for deletion \([0-9a-f-]{36}\)\. Clear the mark, or give another record\.$/;
 	await assert.rejects(create(mock, data), fails('INVALID_INPUT', only));
 	const { Ref_Key: twin } = mock.addRow(ITEMS, { Description: 'Чайник электрический Tefal' });
 	const order = await create(mock, data);
@@ -410,7 +410,10 @@ test(
 		// Without a type 1C cannot tell which kind is meant, so an object with fields is refused.
 		await assert.rejects(
 			create(mock, { ДокументОснование: { Number: 'ЗК00-000001' } }),
-			fails('INVALID_INPUT', /^Data field ДокументОснование: Expected text\.$/),
+			fails(
+				'INVALID_INPUT',
+				/^Data field ДокументОснование: Expected text\. The value is \{"Number":"ЗК00-000001"\}\.$/,
+			),
 		);
 		assert.equal(lookups(mock).length, 0);
 	},
@@ -698,7 +701,7 @@ test('version 1 takes only keys and never looks a link up', T, async (t) => {
 	await assert.rejects(v1({ Контрагент_Key: { sourceId: 'x' } }), unknown(notKey));
 	await assert.rejects(
 		v1({ Товары: [{ Номенклатура_Key: '000000011' }] }),
-		unknown(/^Data field Товары\.Номенклатура_Key: Not a valid GUID/),
+		unknown(/^Товары\.Номенклатура_Key, row 1: Not a valid GUID.* The value is "000000011"\.$/),
 	);
 	const requests = () => mock.log.filter((entry) => !entry.path.endsWith('$metadata'));
 	assert.equal(requests().length, 0);

@@ -72,11 +72,20 @@ function valueFor(type: string, value: unknown): unknown {
 	throw invalid(`Values of type ${type} cannot be written by this node.`);
 }
 
+const MAX_SHOWN = 120;
+
+/** An AI agent writes nothing, so the error may show the value. */
 export function coerce(label: string, type: string, value: unknown): unknown {
 	try {
 		return valueFor(type, value);
 	} catch (error) {
-		throw invalid(`${label}: ${(error as Error).message}`);
+		const text = typeof value === 'number' ? String(value) : String(JSON.stringify(value));
+		const given = text.slice(0, MAX_SHOWN);
+		throw invalid(
+			NUMERIC_TYPES.has(type) && Number.isNaN(Number(value))
+				? `${label}: ${given} is not a number. Write it with a point, such as 12.50.`
+				: `${label}: ${(error as Error).message} The value is ${given}.`,
+		);
 	}
 }
 

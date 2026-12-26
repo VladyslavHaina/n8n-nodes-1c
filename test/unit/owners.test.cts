@@ -276,11 +276,11 @@ test('a row of a table names the owner before its document does', T, async (t) =
 	assert.equal(row.Договор_Key, keys.popescu);
 	await assert.rejects(
 		create(mock, { ...rows, 'Товары.Номенклатура': 'Чайник электрический' }),
-		refused(/^Data field Товары\.Номенклатура: /),
+		refused(/^Товары\.Номенклатура, row 1: /),
 	);
 	await assert.rejects(
 		create(mock, { ...rows, 'Товары.Номенклатура': 'Livrare la domiciliu' }),
-		refused(/^Data field Товары\.Характеристика: "XL" in .* belongs to .*; .*, not to Livrare/),
+		refused(/^Товары\.Характеристика, row 1: "XL" in .* belongs to .*; .*, not to Livrare/),
 	);
 });
 

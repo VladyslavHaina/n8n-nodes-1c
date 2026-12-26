@@ -31,6 +31,7 @@ import { chunks, limitsOf, readRows, textOf } from '../actions/common';
 import { runPrintForm } from '../actions/file';
 import {
 	findTogether,
+	ofRecord,
 	prepare,
 	readRecords,
 	runRecord,
@@ -838,7 +839,8 @@ export const saveTogether: Operation = async (ctx) => {
 	await findTogether(ctx, records);
 	const items: Row[] = [];
 	for (const [i, record] of records.entries()) {
-		items.push(await entryOf(ctx, record, `Record ${i + 1}`));
+		const place = `Record ${i + 1}`;
+		items.push(await ofRecord(place, entryOf(ctx, record, place)));
 	}
 	items.forEach((item, i) => {
 		const same = items.findIndex(

@@ -1201,7 +1201,7 @@ test('when 1C refuses to look up a link, nothing is saved', T, async (t) => {
 	mock.odata.set({ failNext: { status: 403 } });
 	const order = { object: ORDERS, sourceId: 'o-1', data: { Контрагент: 'Alfa-Trade SRL' } };
 	const { message } = await failure(run(mock, together([client('c-1'), order])));
-	assert.equal(message, MESSAGES.ACCESS_DENIED);
+	assert.equal(message, `Record 2: ${MESSAGES.ACCESS_DENIED}`);
 	assert.deepEqual(
 		mock.log.map((entry) => entry.action),
 		['info'],
@@ -1280,15 +1280,15 @@ test(
 			[[client('c-1', { data: [] })], /^Record 1: data must be an object/],
 			[[client('c-1', { data: '{"Description": "x"}' })], /^Record 1: data must be an object/],
 			[[client(' ')], /give either sourceId, a text or a number/],
-			[[client(undefined, { Ref_Key: '000000002' })], /^Not a valid GUID/],
-			[[client('c-1', { object: undefined })], /is not a valid 1C name/],
+			[[client(undefined, { Ref_Key: '000000002' })], /^Record 1: Not a valid GUID/],
+			[[client('c-1', { object: undefined })], /^Record 1: .*is not a valid 1C name/],
 			[[client('c-1', { object: 'InformationRegister_КурсыВалют' })], /is not a catalog, document/],
-			[[client('c-1'), client('c-2', { object: 'Catalog_Нет' })], /Catalog_Нет/],
-			[[client('c-1'), client('c-2', { data: { Имя: 'x' } })], /cannot be written .*: Имя\./],
+			[[client('c-1'), client('c-2', { object: 'Catalog_Нет' })], /^Record 2: .*Catalog_Нет/],
+			[[client('c-1'), client('c-2', { data: { Имя: 'x' } })], /^Record 2: .*written .*: Имя\./],
 			[[client('c-1', { data: { Posted: true } })], /cannot be written .*: Posted\./],
 			[
 				[client('c-1'), { object: ORDERS, sourceId: 'o-1', data: { Контрагент: 'Nimeni SRL' } }],
-				/^Data field Контрагент: 1C has no record in Catalog_Контрагенты for "Nimeni SRL"/,
+				/^Record 2: Data field Контрагент: 1C has no record in Catalog_Контрагенты for "Nimeni SRL"/,
 			],
 		];
 		for (const [records, message] of cases) {

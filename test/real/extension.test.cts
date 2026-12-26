@@ -1285,12 +1285,18 @@ test('Save Several Together checks the list before 1C is asked to save', T, asyn
 		[[], /^Records must be a list of objects/],
 		[[{ object: CLIENTS, data: {} }], /^Record 1: give either sourceId/],
 		[[{ object: CLIENTS, sourceId: ' ', data: {} }], /^Record 1: give either sourceId/],
-		[[{ object: 'Catalog_Нет', sourceId: 'a' }], /^The entity set Catalog_Нет is not in the 1C/],
+		[
+			[{ object: 'Catalog_Нет', sourceId: 'a' }],
+			/^Record 1: The entity set Catalog_Нет is not in the 1C/,
+		],
 		[[{ object: RATES, sourceId: 'a' }], /is not a catalog, document, chart/],
 		[order({ Нет: 1, Posted: true }), /cannot be written to Document_ЗаказКлиента: Нет, Posted\./],
 		[order({ Товары: [{ Нет: 1 }] }), /cannot be written to Document_ЗаказКлиента: Товары\.Нет\./],
-		[order({ Date: '31.12.2026' }), /^Data field Date: Dates must look like/],
-		[order({ СуммаДокумента: '12,5' }), /^Data field СуммаДокумента: Numbers must be written/],
+		[order({ Date: '31.12.2026' }), /^Record 1: Data field Date: Dates must look like/],
+		[
+			order({ СуммаДокумента: '12,5' }),
+			/^Record 1: Data field СуммаДокумента: "12,5" is not a number/,
+		],
 		[order({ Контрагент: 'Нет такого' }), /has no record in Catalog_Контрагенты for "Нет такого"/],
 		[
 			order({ Контрагент: { sourceId: 'ext-no-such-client' } }),
@@ -1748,7 +1754,9 @@ test('Record > Create takes the matching fields of each input item', T, async ()
 		[first.Description, first['КодФискальный'], first.Ref_Key],
 		[rows[0].Description, '1003600000001', uuidFromKey(`${CLIENTS}\next-auto-0`)],
 	);
-	assert.deepEqual(second, { error: 'Data field КодФискальный: Expected text.' });
+	assert.deepEqual(second, {
+		error: 'Data field КодФискальный: Expected text. The value is {"nested":true}.',
+	});
 	assert.deepEqual([third.Description, third['КодФискальный']], ['Третий', '']);
 });
 
@@ -1768,12 +1776,12 @@ test('a link by name must mean one record that can be used there', T, async () =
 		[
 			ORDERS,
 			goods('Чайник электрический Tefal'),
-			`Data field Товары.Номенклатура: the only match in ${ITEMS} for "Чайник электрический Tefal" is marked for deletion: `,
+			`Товары.Номенклатура, row 1: the only match in ${ITEMS} for "Чайник электрический Tefal" is marked for deletion: `,
 		],
 		[
 			ORDERS,
 			goods('Телефоны'),
-			`Data field Товары.Номенклатура: 1C has no record in ${ITEMS} for "Телефоны" by name or code. ${none}`,
+			`Товары.Номенклатура, row 1: 1C has no record in ${ITEMS} for "Телефоны" by name or code. ${none}`,
 		],
 		[
 			ITEMS,
