@@ -220,8 +220,8 @@ File: [`website-order.json`](examples/website-order.json). Access: Read and writ
 7. **Respond to Webhook** with the number of the order.
 
 *You see* the order in 1C with all its rows, and their number in `_rows`. An order without its number, items, a quantity
-or a price stops, and the website gets status 500. With the extension so does a new customer without a name. Send the
-complete order again: a customer that was already saved is found, not doubled.
+or a price stops, and the website gets status 500. So does one whose fiscal code two customers in 1C have, and with the
+extension a new customer without a name. Then send the order again: a customer that was already saved is not doubled.
 
 - **The node counts no sums, no VAT and no total,** as 1C's own window often does. The example gives the sum of each row
   and the total by expressions. Add what else you need, and compare the first order with one made by hand.
