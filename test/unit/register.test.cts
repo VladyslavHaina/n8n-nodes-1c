@@ -648,11 +648,11 @@ test(
 			const { mock, ctx } = await setup(
 				t,
 				{
-					register: PRICES,
+					register: LEDGER,
 					conditions: {
 						conditions: [
 							{
-								field: 'Recorder_Type',
+								field: 'ExtDimension1_Type',
 								operator: 'eq',
 								value: "x'),Period=datetime'2000-01-01T00:00:00'",
 							},
@@ -661,7 +661,7 @@ test(
 				},
 				{ style },
 			);
-			await assert.rejects(runRegister(ctx, 'sliceLast'), code('INVALID_INPUT', /URL path/));
+			await assert.rejects(runRegister(ctx, 'balance'), code('INVALID_INPUT', /URL path/));
 			assert.equal(dataRequests(mock).length, 0);
 		}
 	},
@@ -685,18 +685,22 @@ test(
 	TIMEOUT,
 	async (t) => {
 		const parameters = {
-			register: PRICES,
-			fields: ['Цена'],
-			conditions: { conditions: [{ field: 'Recorder', operator: 'eq', value: "x',Period=" }] },
+			register: LEDGER,
+			fields: ['СуммаBalance'],
+			conditions: {
+				conditions: [{ field: 'ExtDimension1_Type', operator: 'eq', value: "x',Period=" }],
+			},
 		};
 		const raw = {
 			...parameters,
 			conditions: {
-				conditions: [{ field: 'Recorder', operator: 'eq', value: "={{ $fromAI('recorder') }}" }],
+				conditions: [
+					{ field: 'ExtDimension1_Type', operator: 'eq', value: "={{ $fromAI('kind') }}" },
+				],
 			},
 		};
 		const { mock, ctx } = await setup(t, parameters, { tool: true, raw });
-		await assert.rejects(runRegister(ctx, 'sliceLast'), code('TOOL_REFUSED'));
+		await assert.rejects(runRegister(ctx, 'balance'), code('TOOL_REFUSED'));
 		assert.equal(dataRequests(mock).length, 0);
 	},
 );
@@ -705,31 +709,28 @@ test('tool mode sends a text condition value typed in the node', TIMEOUT, async 
 	const { mock, ctx } = await setup(
 		t,
 		{
-			register: PRICES,
-			period: '2026-11-24',
-			fields: ['Цена'],
+			register: LEDGER,
+			fields: ['СуммаBalance'],
 			conditions: {
 				conditions: [
 					{
-						field: 'Recorder_Type',
+						field: 'ExtDimension1_Type',
 						operator: 'eq',
-						value: 'StandardODATA.Document_УстановкаЦенНоменклатуры',
+						value: 'StandardODATA.Catalog_Контрагенты',
 					},
-					{ field: 'Номенклатура_Key', operator: 'eq', value: IDS.samsung },
-					{ field: 'ВидЦены_Key', operator: 'eq', value: IDS.priceRetail },
 				],
 			},
 		},
 		{ tool: true },
 	);
-	const items = await runRegister(ctx, 'sliceLast');
+	const items = await runRegister(ctx, 'balance');
 	assert.deepEqual(
 		items.map((item) => item.json),
-		[{ Цена: 2999 }],
+		[{ СуммаBalance: 5998 }],
 	);
-	assert.match(
-		param(calls(mock, 'SliceLast')[0], 'Condition') ?? '',
-		/^\(Recorder_Type eq 'StandardODATA\.Document_УстановкаЦенНоменклатуры'\) and /,
+	assert.equal(
+		param(calls(mock, `${LEDGER}/Balance`)[0], 'Condition'),
+		"(ExtDimension1_Type eq 'StandardODATA.Catalog_Контрагенты')",
 	);
 });
 
@@ -793,15 +794,15 @@ test(
 	'tool mode refuses a text condition when an expression sets the whole condition list',
 	TIMEOUT,
 	async (t) => {
-		const value = 'StandardODATA.Document_УстановкаЦенНоменклатуры';
+		const value = 'StandardODATA.Catalog_Контрагенты';
 		const parameters = {
-			register: PRICES,
-			fields: ['Цена'],
-			conditions: { conditions: [{ field: 'Recorder_Type', operator: 'eq', value }] },
+			register: LEDGER,
+			fields: ['СуммаBalance'],
+			conditions: { conditions: [{ field: 'ExtDimension1_Type', operator: 'eq', value }] },
 		};
 		const raw = { ...parameters, conditions: "={{ $('Chat').first().json.conditions }}" };
 		const { mock, ctx } = await setup(t, parameters, { tool: true, raw });
-		await assert.rejects(runRegister(ctx, 'sliceLast'), code('TOOL_REFUSED'));
+		await assert.rejects(runRegister(ctx, 'balance'), code('TOOL_REFUSED'));
 		assert.equal(dataRequests(mock).length, 0);
 	},
 );

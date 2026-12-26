@@ -229,6 +229,20 @@ export function totalsDimensions(model: ODataModel, register: string, fn: EdmFun
 	return names.filter(isDimension).map((name) => name.replace(/_Key$/, ''));
 }
 
+/** The field a path begins with, such as Валюта of Валюта/Code or of cast(Валюта,'Catalog_Валюты')/Code, without _Key. */
+const firstStep = (path: string) =>
+	(/^(?:cast\()*([^/,]*)/.exec(path)?.[1] ?? '').replace(/_(?:Key|Type)$/, '');
+
+/**
+ * Whether a condition may go into the Condition of a slice. 1C applies that one before it looks for the latest rows, so
+ * a condition on anything but a dimension would take an older row that meets it for the latest.
+ */
+export function onDimension(model: ODataModel, register: string): (field: string) => boolean {
+	const { keys } = entityTypeOf(model, registerRecordSet(model, register));
+	const dimensions = new Set(keys.filter((key) => !OWN_FIELDS.has(key)).map(firstStep));
+	return (field) => dimensions.has(firstStep(field));
+}
+
 /** Whether rows can be written directly: only a register without a recorder keeps rows that no document owns. */
 export function isWritable(model: ODataModel, register: string): boolean {
 	// With a single kind of recorder 1C names the key Recorder_Key.
@@ -482,7 +496,8 @@ export const runRegister: ActionRunner = async (ctx, operation) => {
 	const table = virtualTable(model, register, name);
 	const types = table.types;
 	const fields = chosenFields(ctx, types);
-	const totals = name !== 'SliceLast' && name !== 'SliceFirst' && name !== ENTRIES;
+	const isSlice = name === 'SliceLast' || name === 'SliceFirst';
+	const totals = !isSlice && name !== ENTRIES;
 
 	const args = periodArgs(ctx, name);
 	const dimensions = totals ? readNames(ctx, 'dimensions', 'Dimensions') : [];
@@ -499,7 +514,10 @@ export const runRegister: ActionRunner = async (ctx, operation) => {
 	// 1C takes a condition on the account of a total only apart from the others.
 	const apart = totals && table.accepts('AccountCondition');
 	const onAccount = ({ path }: FilterRow) => apart && /^Account(?:_Key$|\/)/.test(path ?? '');
-	const own = conditionOf(ctx, types, (row) => !onAccount(row));
+	const first = isSlice ? onDimension(model, register) : () => true;
+	const isFirst = ({ path, field }: FilterRow) => first(path ?? field);
+	const own = conditionOf(ctx, types, (row) => !onAccount(row) && isFirst(row));
+	const after = conditionOf(ctx, types, (row) => !isFirst(row), false);
 	const more = moreFilter(ctx);
 	const condition = own && more ? andAll([own, more]) : (own ?? more);
 	const account = conditionOf(ctx, types, onAccount);
@@ -514,6 +532,7 @@ export const runRegister: ActionRunner = async (ctx, operation) => {
 
 	const select = tableSelect(ctx, name, types, fields, dimensions, totals);
 	const always: Array<[string, string]> = onlyAllowed(ctx) ? [['allowedOnly', 'true']] : [];
+	if (after) always.push(['$filter', after]);
 	const sort = param(ctx, 'resolvedSort', null) as Row[] | null;
 	if (sort?.length) always.push(['$orderby', orderOf(ctx, types, [])]);
 	else if (name === ENTRIES) always.push(['$orderby', ENTRY_ORDER]);
@@ -636,6 +655,7 @@ function conditionOf(
 	ctx: ActionContext,
 	types: Map<string, string>,
 	keep: (row: FilterRow) => boolean,
+	virtualTable = true,
 ): string | undefined {
 	// A value typed in the node is fixed; an expression may carry text from the model.
 	const stored: unknown = ctx.fn.getNode().parameters.conditions;
@@ -649,8 +669,7 @@ function conditionOf(
 	return buildFilter(rows.filter(keep), { fields: types }, 'and', {
 		toolMode,
 		timeZone,
-		style: creds.virtualTableParameters,
-		virtualTable: true,
+		...(virtualTable ? { style: creds.virtualTableParameters, virtualTable } : {}),
 	});
 }
 
