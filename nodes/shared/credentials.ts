@@ -20,6 +20,11 @@ export function isPrivateHost(host: string): boolean {
 	);
 }
 
+/** Plain http is safe only straight from the own network: behind a proxy nobody can be sure who called. */
+export function isPrivateCaller(ip: string, headers: object): boolean {
+	return isPrivateHost(ip) && !Object.keys(headers).some((name) => /^(?:x-)?forwarded/.test(name));
+}
+
 export function isTimeZone(name: string): boolean {
 	try {
 		new Intl.DateTimeFormat('en-US', { timeZone: name });
@@ -32,16 +37,14 @@ export function isTimeZone(name: string): boolean {
 export function normalizeCredentials(raw: ICredentialDataDecryptedObject): OneCCredentials {
 	const baseUrl = String(raw.baseUrl ?? '').trim();
 	if (!URL.canParse(baseUrl)) {
-		throw new Error(
-			'Enter the publication address as a full URL, for example https://1c.example.md/trade',
-		);
+		throw new Error('Enter the address as a full URL, for example https://1c.example.md/trade');
 	}
 	const url = new URL(baseUrl);
 	if (url.username || url.password) {
-		throw new Error('Enter the publication address without a user name or password');
+		throw new Error('Enter the address without a user name or password');
 	}
 	if (/[?#]/.test(baseUrl)) {
-		throw new Error('Enter the publication address without a query string or fragment');
+		throw new Error('Enter the address without a query string or fragment');
 	}
 	if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isPrivateHost(url.hostname))) {
 		throw new Error(

@@ -115,17 +115,18 @@ test('failureKey keeps an IPv4 address and keys IPv6 by its /64', () => {
 	assert.equal(failureKey('::1'), '0:0:0:0::/64');
 });
 
-test('transportCheck refuses plain http, from loopback too', () => {
+test('transportCheck refuses plain http from outside and through a proxy', () => {
 	const refused = {
 		status: 403,
 		body: 'failure\nHTTPS is required (behind a TLS proxy, send X-Forwarded-Proto and set N8N_PROXY_HOPS)',
 		contentType: TEXT,
 	};
 	for (const ip of ['203.0.113.7', '127.0.0.1', '127.8.9.10', '::1', '::ffff:127.0.0.1']) {
-		assert.equal(transportCheck('https', ip), undefined, ip);
-		assert.deepEqual(transportCheck('http', ip), refused, ip);
+		const own = ip === '203.0.113.7' ? refused : undefined;
+		assert.equal(transportCheck('https', ip, {}), undefined, ip);
+		assert.deepEqual(transportCheck('http', ip, {}), own, ip);
+		assert.deepEqual(transportCheck('http', ip, { forwarded: 'for=10.0.0.1' }), refused, ip);
 	}
-	assert.deepEqual(transportCheck('', '127.0.0.1'), refused);
 });
 
 test('transportCheck refuses a client address that is not an IP', () => {
@@ -142,10 +143,10 @@ test('transportCheck refuses a client address that is not an IP', () => {
 		'127.1',
 		'::1]/x',
 	]) {
-		assert.deepEqual(transportCheck('https', ip), refused, ip.slice(0, 30));
+		assert.deepEqual(transportCheck('https', ip, {}), refused, ip.slice(0, 30));
 	}
 	for (const ip of ['2001:db8::1', '::ffff:203.0.113.7', 'fe80::1%eth0']) {
-		assert.equal(transportCheck('https', ip), undefined, ip);
+		assert.equal(transportCheck('https', ip, {}), undefined, ip);
 	}
 });
 

@@ -6,11 +6,13 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { inspect } from 'node:util';
 import type { IHttpRequestOptions, INode, JsonObject } from 'n8n-workflow';
 import { ExpressionError, NodeApiError, NodeOperationError } from 'n8n-workflow';
+import { unanswered } from '../../nodes/OneC/actions/record';
 import { normalizeCredentials } from '../../nodes/shared/credentials';
 import { odataRequest } from '../../nodes/shared/odata/client';
 import {
 	MESSAGES,
 	OneCError,
+	mapConnectorError,
 	mapHttpError,
 	mapNetworkError,
 	oneCError,
@@ -49,6 +51,48 @@ function platformBody(descr: string): string {
 	const exception = { clsid: 'a01f465c-ed70-442e-ada5-847668d7a41c', descr, data: '77u/ew0K' };
 	return JSON.stringify({ '#exception': '{http://v8.1c.ru/8.1/data/core}Exception', exception });
 }
+
+test('each word of the connector has its code, and only a lost answer leaves a write unknown', () => {
+	const say = (word: string | undefined, message = '') =>
+		mapConnectorError(
+			word === undefined ? {} : { 'x-1c-connector': word },
+			JSON.stringify({ message }),
+			'data',
+		) as OneCError;
+	assert.equal(say('answer'), undefined);
+	const cases: Array<[word: string | undefined, OneCErrorCode, RegExp, retry?: true]> = [
+		[undefined, 'NOT_PUBLISHED', /^No 1C Connector answers at this address\. Publish/],
+		['offline', 'BUSY', /^1C is not connected: it has not called n8n yet\. The request did not/],
+		['busy', 'BUSY', /this one did not reach it/, true],
+		['full', 'BUSY', /this one did not reach it/, true],
+		['unanswered', 'TIMEOUT', /^1C took the request but did not answer in time\./, true],
+		['lost', 'TIMEOUT', /^n8n was restarted while 1C worked on the request\./, true],
+		['failed', 'UNREACHABLE', /^1C is connected but could not run the request\.$/],
+		['no-web', 'NOT_SUPPORTED', /^This 1C has no web server.*Connection to n8n\.$/],
+		['too-large', 'RESPONSE_TOO_LARGE', /larger than this node accepts/],
+		['key', 'AUTH_FAILED', /refused the connection key/],
+		['https', 'AUTH_FAILED', /plain http only inside your own network/],
+		['test-address', 'BAD_RESPONSE', /refused the request \(test-address\)/],
+	];
+	for (const [word, code, message, retry = false] of cases) {
+		const error = say(word);
+		assert.deepEqual([error.code, error.retryable, error.httpStatus], [code, retry, undefined]);
+		assert.match(error.message, message);
+		assert.throws(
+			() => unanswered(error),
+			(thrown: OneCError) =>
+				/It is not known whether 1C did this/.test(thrown.message) ===
+				['unanswered', 'lost', 'failed'].includes(word ?? ''),
+			word,
+		);
+	}
+	assert.match(
+		say('offline', '2026-12-25 10:00 UTC').message,
+		/last called n8n at 2026-12-25 10:00/,
+	);
+	assert.equal(say('failed', 'Нет сервера').oneCMessage, 'Нет сервера');
+	assert.equal(say('user', 'Put the user into it').message, 'Put the user into it');
+});
 
 test('parseODataError reads the JSON and XML error bodies of 1C', () => {
 	assert.deepEqual(parseODataError(odataBody('9', 'Объект не найден')), {

@@ -12,7 +12,7 @@ import { normalizeCredentials } from '../nodes/shared/credentials';
 import { MESSAGES, NOTHING_PUBLISHED, PASSWORD_EXPIRED } from '../nodes/shared/odata/errors';
 
 const UNAVAILABLE =
-	'1C is busy, or it is being updated or restored right now. Try again in a minute. If that does not help, the operation Metadata > Check Connection shows the reason.';
+	'1C is busy, or it is being updated or restored right now. Try again in a minute. If that does not help, the operation Check Connection shows the reason.';
 
 const ABSOLUTE_URL = /^[a-z][a-z\d+\-.]*:\/\//i;
 
@@ -240,7 +240,7 @@ export class OneCODataApi implements ICredentialType {
 				properties: {
 					value: 403,
 					message:
-						'The server answered 403 (forbidden). 1C is closed for other users right now, for example for an update or a backup: try again in a few minutes. If it is open, this 1C user has no right to OData.',
+						'Refused. With the 1C Connector: the connection key is wrong, or the 1C user lacks the role Access to the n8n service. Direct: 1C is closed right now, for example for an update or a backup, so try again in a few minutes. If it is open, this 1C user has no right to OData.',
 				},
 			},
 			{
@@ -248,10 +248,18 @@ export class OneCODataApi implements ICredentialType {
 				properties: {
 					value: 404,
 					message:
-						'No OData service at this address. Check the name of the publication letter by letter: capital letters count. If it is right, turn on the standard OData interface in the publication and restart the web server.',
+						'Nothing answers at this address. With the 1C Connector: publish its workflow, copy its Production URL, and let the web server of 1C serve extension services. Direct: check the name of the publication letter by letter, capital letters count. If it is right, turn on the standard OData interface in the publication and restart the web server.',
 				},
 			},
-			...[406, 500, 502, 503, 504].map((value) => ({
+			{
+				type: 'responseCode',
+				properties: {
+					value: 503,
+					message:
+						'1C did not answer. With the 1C Connector: 1C is not connected to n8n, or another 1C user is chosen there. Open Connection to n8n in 1C, and run the operation Check Connection here: it names the reason. Direct: 1C is busy, or it is being updated or restored right now. Try again in a minute.',
+				},
+			},
+			...[406, 500, 502, 504].map((value) => ({
 				type: 'responseCode',
 				properties: { value, message: UNAVAILABLE },
 			})),
