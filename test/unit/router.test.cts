@@ -386,7 +386,7 @@ test(
 		assert.equal(reads(), 1);
 		t.mock.timers.tick(60_000);
 		// A field that the description has and nobody can write is no reason to read it again.
-		await assert.rejects(write({ Posted: true }), /use the Post operation/);
+		await assert.rejects(write({ Posted: true }), /are operations of their own/);
 		assert.equal(reads(), 1);
 		assert.equal((await write({ Комментарий: 'nou' }))[0].json.Комментарий, 'nou');
 		assert.equal(reads(), 2);

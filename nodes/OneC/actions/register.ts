@@ -7,7 +7,7 @@ import {
 } from '../../shared/constants';
 import { odataRequest } from '../../shared/odata/client';
 import { invalid, isRow, OneCError, oneCError, parseJson } from '../../shared/odata/errors';
-import { buildFilter } from '../../shared/odata/filter';
+import { andAll, buildFilter } from '../../shared/odata/filter';
 import {
 	guidLiteral,
 	literalFor,
@@ -55,6 +55,7 @@ import {
 	chunks,
 	cut,
 	filterOf,
+	filterRows,
 	isSimple,
 	limitsOf,
 	namesIfPossible,
@@ -66,18 +67,22 @@ import {
 	param,
 	readList,
 	readNames,
-	readRows,
 	textOf,
 	tooManyRows,
 	typesOf,
 } from './common';
 import { unanswered } from './record';
-import { differences, fieldFor, valueOf } from './values';
+import type { MixedLinks } from './values';
+import { differences, fieldFor, mixedValue, valueOf } from './values';
 
 export interface TableArg extends FunctionArg {
 	/** Label of the node parameter the user set; a function without this argument is then an error. */
 	parameter?: string;
 }
+
+/** Accounting entries with their analytics. Its own Order and Top do nothing in 1C, $orderby and $top work. */
+const ENTRIES = 'RecordsWithExtDimensions';
+const ENTRY_ORDER = 'Period desc,Recorder asc,LineNumber asc';
 
 const ACCOUNT_CODE = /^[\p{L}\p{N}.]{1,20}$/u;
 
@@ -154,8 +159,8 @@ export async function accountKeys(
 	chart: string,
 	codes: string[],
 ): Promise<string[]> {
-	const cache = accountCache.get(ctx.fn) ?? new Map<string, string[]>();
-	accountCache.set(ctx.fn, cache);
+	const cache = accountCache.get(ctx.root) ?? new Map<string, string[]>();
+	accountCache.set(ctx.root, cache);
 	const cacheKey = `${ctx.creds.cacheKey}\n${chart}\n${codes.join(',')}`;
 	const cached = cache.get(cacheKey);
 	if (cached) return cached;
@@ -277,7 +282,7 @@ async function getRecords(
 		});
 	}
 	const fields = chosenFields(ctx, types);
-	const filter = filterOf(ctx, types);
+	const filter = filterOf(ctx, types, moreFilter(ctx));
 	const orderBy = orderOf(ctx, types, type.keys);
 	const limits = limitsOf(ctx);
 	// The keys are read too, to find each row once. The model sees only the chosen fields, whatever 1C answers.
@@ -295,6 +300,38 @@ async function getRecords(
 	});
 }
 
+/** The period and the accounts from version 3, as a filter that every row must meet. */
+function moreFilter(ctx: ActionContext): string | undefined {
+	return (param(ctx, 'moreFilter', null) as string | null) ?? undefined;
+}
+
+/** The values of a register row as 1C takes them. Links may be codes or names. */
+export async function rowValues(
+	ctx: ActionContext,
+	register: string,
+	types: Map<string, string>,
+	given: Row,
+	links: MixedLinks | null,
+	place: string,
+): Promise<Row> {
+	const row: Row = {};
+	for (const [name, value] of Object.entries(given)) {
+		const field = fieldFor(types, name);
+		if (field === undefined) throw notInMetadata(name, place);
+		const label = `${place} field ${name}`;
+		const link = await mixedValue(ctx, links, '', field, given, value, label);
+		if (link !== undefined) {
+			Object.assign(row, link);
+			continue;
+		}
+		const edm = types.get(field) as string;
+		// null empties a field; for a link and a key it is the empty value of 1C.
+		const empty = value === null && edm !== 'Edm.Guid';
+		row[field] = empty ? null : await valueOf(ctx, register, field, edm, value, label);
+	}
+	return row;
+}
+
 /** The row a Save or Delete means: its key fields in the URL, and the values to write. */
 async function rowOf(ctx: ActionContext, model: ODataModel, register: string) {
 	const type = entityTypeOf(model, register);
@@ -308,17 +345,8 @@ async function rowOf(ctx: ActionContext, model: ODataModel, register: string) {
 	const given = typeof raw === 'string' ? parseJson(raw) : raw;
 	if (!isRow(given))
 		throw invalid('Row must be a JSON object, such as {"Period": "2026-12-25", "Курс": 19.5}.');
-	const row: Row = {};
-	for (const [name, value] of Object.entries(given)) {
-		const field = fieldFor(types, name);
-		if (field === undefined) throw notInMetadata(name, 'Row');
-		const edm = types.get(field) as string;
-		// null empties a field; for a link and a key it is the empty value of 1C.
-		const empty = value === null && edm !== 'Edm.Guid';
-		row[field] = empty
-			? null
-			: await valueOf(ctx, register, field, edm, value, `Row field ${name}`);
-	}
+	const links = param(ctx, 'mixedLinks', null) as MixedLinks | null;
+	const row = await rowValues(ctx, register, types, given, links, 'Row');
 	const absent = type.keys.filter((key) => row[key] === undefined || row[key] === null);
 	if (absent.length > 0) {
 		throw invalid(`Row needs a value for each key field of ${register}: ${absent.join(', ')}.`);
@@ -430,12 +458,12 @@ export const runRegister: ActionRunner = async (ctx, operation) => {
 	if (operation === 'getRecords') return await getRecords(ctx, model, register);
 	if (operation === 'saveRow') return await saveRow(ctx, model, register);
 	if (operation === 'deleteRow') return await deleteRow(ctx, model, register);
-	const name = TABLES[operation];
+	const name = operation === 'entries' ? ENTRIES : TABLES[operation];
 	if (name === undefined) throw oneCError('NOT_SUPPORTED');
 	const table = virtualTable(model, register, name);
 	const types = table.types;
 	const fields = chosenFields(ctx, types);
-	const totals = name !== 'SliceLast' && name !== 'SliceFirst';
+	const totals = name !== 'SliceLast' && name !== 'SliceFirst' && name !== ENTRIES;
 
 	const args = periodArgs(ctx, name);
 	const dimensions = totals ? readNames(ctx, 'dimensions', 'Dimensions') : [];
@@ -449,7 +477,13 @@ export const runRegister: ActionRunner = async (ctx, operation) => {
 			parameter: 'Dimensions',
 		});
 	}
-	const condition = conditionOf(ctx, types);
+	// 1C takes a condition on the account of a total only apart from the others.
+	const apart = totals && table.accepts('AccountCondition');
+	const onAccount = ({ path }: FilterRow) => apart && /^Account(?:_Key$|\/)/.test(path ?? '');
+	const own = conditionOf(ctx, types, (row) => !onAccount(row));
+	const more = moreFilter(ctx);
+	const condition = own && more ? andAll([own, more]) : (own ?? more);
+	const account = conditionOf(ctx, types, onAccount);
 	const conditionArgs: TableArg[] = condition
 		? [{ name: 'Condition', literal: condition, parameter: 'Conditions' }]
 		: [];
@@ -460,23 +494,31 @@ export const runRegister: ActionRunner = async (ctx, operation) => {
 	const { max, returnAll } = limitsOf(ctx);
 
 	const select = tableSelect(ctx, types, fields, dimensions, totals);
-	const allowed: Array<[string, string]> = onlyAllowed(ctx) ? [['allowedOnly', 'true']] : [];
+	const always: Array<[string, string]> = onlyAllowed(ctx) ? [['allowedOnly', 'true']] : [];
+	const sort = param(ctx, 'resolvedSort', null) as Row[] | null;
+	if (sort?.length) always.push(['$orderby', orderOf(ctx, types, [])]);
+	else if (name === ENTRIES) always.push(['$orderby', ENTRY_ORDER]);
 	// A 1C that refuses to choose fields and rows here is asked for the whole table, which is then cut.
 	const read = namesIfPossible(true, async (chosen) => {
-		const query = [...allowed];
+		const query = [...always];
 		if (chosen) query.push(['$top', String(max + 1)]);
 		if (chosen && select !== undefined) query.push(['$select', select]);
 		const call = async (more: TableArg[]) =>
 			await table.call(ctx, [...args, ...more, ...conditionArgs], query);
-		if (codes.length === 0) return await call([]);
+		const accountArg = (literal: string | undefined): TableArg[] =>
+			literal ? [{ name: 'AccountCondition', literal, parameter: 'Account Codes' }] : [];
+		if (codes.length === 0) return await call(accountArg(account));
 		const accounts = await accountKeys(ctx, chartOf(model, register), codes);
+		if (sort?.length && accounts.length > MAX_OR_VALUES) {
+			throw invalid(
+				`Rows of at most ${MAX_OR_VALUES} accounts can be sorted, and these codes match ${accounts.length}. Choose fewer codes.`,
+			);
+		}
 		const found: Row[] = [];
 		for (const group of chunks(accounts, MAX_OR_VALUES)) {
 			if (found.length > max) break;
 			const literal = group.map((key) => `Account_Key eq ${guidLiteral(key)}`).join(' or ');
-			found.push(
-				...(await call([{ name: 'AccountCondition', literal, parameter: 'Account Codes' }])),
-			);
+			found.push(...(await call(accountArg(account ? andAll([literal, account]) : literal))));
 		}
 		return found;
 	});
@@ -545,6 +587,13 @@ function periodArgs(ctx: ActionContext, table: string): TableArg[] {
 			{ name: 'EndPeriod', literal: periodArg(end, 'end'), parameter: 'End Period' },
 		];
 	}
+	if (table === ENTRIES) {
+		return (['start', 'end'] as const).flatMap((bound) => {
+			const value = read(`${bound}Period`);
+			const name = bound === 'start' ? 'StartPeriod' : 'EndPeriod';
+			return value === '' ? [] : [{ name, literal: periodArg(value, bound), parameter: 'Period' }];
+		});
+	}
 	const period = read('period');
 	const bound = table === 'SliceLast' ? 'end' : table === 'SliceFirst' ? 'start' : 'balanceAt';
 	// Without a Period, 1C's latest values and balances include records dated in the future.
@@ -552,17 +601,21 @@ function periodArgs(ctx: ActionContext, table: string): TableArg[] {
 	return at === '' ? [] : [{ name: 'Period', literal: periodArg(at, bound), parameter: 'Period' }];
 }
 
-function conditionOf(ctx: ActionContext, types: Map<string, string>): string | undefined {
+function conditionOf(
+	ctx: ActionContext,
+	types: Map<string, string>,
+	keep: (row: FilterRow) => boolean,
+): string | undefined {
 	// A value typed in the node is fixed; an expression may carry text from the model.
 	const stored: unknown = ctx.fn.getNode().parameters.conditions;
 	const raw: unknown[] = isRow(stored) && Array.isArray(stored.conditions) ? stored.conditions : [];
-	const rows = readRows(ctx, 'conditions', 'conditions', 'Conditions').map((row, i) => {
+	const rows = filterRows(ctx, 'conditions', 'Conditions').map((row, i) => {
 		const typed = raw[i];
 		const value = isRow(typed) ? typed.value : undefined;
-		return { ...row, fixed: typeof value === 'string' && !value.startsWith('=') };
+		return { ...row, fixed: row.fixed ?? (typeof value === 'string' && !value.startsWith('=')) };
 	});
 	const { toolMode, timeZone, creds } = ctx;
-	return buildFilter(rows as unknown as FilterRow[], { fields: types }, 'and', {
+	return buildFilter(rows.filter(keep), { fields: types }, 'and', {
 		toolMode,
 		timeZone,
 		style: creds.virtualTableParameters,

@@ -2,6 +2,7 @@ import type { IDataObject } from 'n8n-workflow';
 import { TOOL_MIN_SEARCH_LENGTH } from '../../shared/constants';
 import { extensionRequest, rowsOf } from '../../shared/extension';
 import { invalid, isRow, oneCError } from '../../shared/odata/errors';
+import { fromLink } from '../../shared/odata/links';
 import {
 	booleanLiteral,
 	localTime,
@@ -12,7 +13,7 @@ import { cleanRecord } from '../../shared/output';
 import type { ActionContext, ActionRunner } from '../../shared/types';
 import type { Row } from './common';
 import { guidOf } from './values';
-import { cut, limitsOf, readRows, readText, textOf, tooManyRows } from './common';
+import { cut, limitsOf, param, readRows, readText, textOf, tooManyRows } from './common';
 
 const LIKE = '(?<![\\p{L}\\p{N}_])(?:ПОДОБНО|LIKE)(?![\\p{L}\\p{N}_])';
 const PARAMETER_NAME = /^[\p{L}_][\p{L}\p{N}_]{0,79}$/u;
@@ -56,11 +57,20 @@ function valueFor(ctx: ActionContext, type: string, value: unknown, name: string
 	}
 }
 
+/** A value whose type 1C reads from the query. 1C makes a number of a text, but not a text of a number. */
+function plainValue(ctx: ActionContext, value: unknown, name: string, query?: string): unknown {
+	if (typeof value === 'boolean' || (value === null && !ctx.toolMode)) return value;
+	const given = typeof value === 'number' ? numberLiteral(value) : localTime(value, ctx.timeZone);
+	const text = String(valueFor(ctx, 'text', given, name, query));
+	return fromLink(text)?.key ?? text;
+}
+
 /** The parameters of the query text, written there as &Name. */
 function parameters(ctx: ActionContext, text: string): Row[] {
 	// A value typed in the node is the author's; only an expression may carry text from the model.
 	const stored: unknown = ctx.fn.getNode().parameters.queryParameters;
 	const raw: unknown[] = isRow(stored) && Array.isArray(stored.parameters) ? stored.parameters : [];
+	const untyped = param(ctx, 'untyped', false) === true;
 	return readRows(ctx, 'queryParameters', 'parameters', 'Query Parameters').map((row, i) => {
 		const typed = raw[i];
 		const source = isRow(typed) ? typed.value : undefined;
@@ -71,6 +81,7 @@ function parameters(ctx: ActionContext, text: string): Row[] {
 				`Query parameter ${JSON.stringify(name)}: use the name from the query, without &.`,
 			);
 		}
+		const query = ctx.toolMode && !fixed ? text : undefined;
 		const kind = textOf(row.type) || 'text';
 		const type = kind === 'record' ? textOf(row.object) : kind;
 		if (type === '')
@@ -78,14 +89,16 @@ function parameters(ctx: ActionContext, text: string): Row[] {
 		// A list, for conditions such as Ссылка В (&Список).
 		const convert = (value: unknown) => {
 			try {
-				return valueFor(ctx, type, value, name, ctx.toolMode && !fixed ? text : undefined);
+				return untyped
+					? plainValue(ctx, value, name, query)
+					: valueFor(ctx, type, value, name, query);
 			} catch (error) {
 				throw invalid(`Query parameter ${name}: ${(error as Error).message}`);
 			}
 		};
 		return {
 			name,
-			type,
+			...(untyped ? {} : { type }),
 			value: Array.isArray(row.value) ? row.value.map(convert) : convert(row.value),
 		};
 	});
