@@ -34,6 +34,26 @@ function rowsOf(response: ODataResponse): Row[] {
 	return rows;
 }
 
+/** The rows of one answer; undefined when it is larger than this node accepts, so that fewer can be asked for. */
+async function readPart(
+	ctx: ClientContext,
+	path: string,
+	query: Query,
+	top: number,
+	skip: number,
+): Promise<Row[] | undefined> {
+	const response = await odataRequest(ctx, {
+		method: 'GET',
+		path,
+		query: [...query, ['$top', String(top)], ['$skip', String(skip)]],
+		kind: 'data',
+	}).catch((error: unknown): undefined => {
+		const tooLarge = error instanceof OneCError && error.code === 'RESPONSE_TOO_LARGE';
+		if (!tooLarge || top === 1) throw error;
+	});
+	return response && rowsOf(response);
+}
+
 /**
  * Reads a list page by page: `read(skip, wanted)` gives at most `wanted` rows from that place, and `end` when the
  * list has no more. A page is as large as 1C answers in good time, and half as large after an answer over the limit.
@@ -47,20 +67,11 @@ function pageReader(ctx: ClientContext, path: string, query: Query, max: number)
 				throw oneCError('CANCELLED');
 			const top = Math.min(size, wanted);
 			const started = Date.now();
-			const response = await odataRequest(ctx, {
-				method: 'GET',
-				path,
-				query: [...query, ['$top', String(top)], ['$skip', String(skip)]],
-				kind: 'data',
-			}).catch((error: unknown) => {
-				const tooLarge = error instanceof OneCError && error.code === 'RESPONSE_TOO_LARGE';
-				if (!tooLarge || top === 1) throw error;
-			});
-			if (response === undefined) {
+			const rows = await readPart(ctx, path, query, top, skip);
+			if (rows === undefined) {
 				size = Math.floor(top / 2);
 				continue;
 			}
-			const rows = rowsOf(response);
 			const bytes = Buffer.byteLength(JSON.stringify(rows));
 			total += bytes;
 			if (total > MAX_LIST_BYTES) {
@@ -101,6 +112,7 @@ export async function fetchRows(
  * The same, with each record once and none missing while people work in 1C. 1C answers every page as a query of its
  * own, so a record that is added, renamed or marked between two pages moves the others. `keys` are the key fields,
  * which `query` must select. The keys of the whole list come in one answer, and show which records are still missing.
+ * Only when that answer would be too large they come in parts, which overlap as the pages do.
  */
 export async function fetchList(
 	ctx: ClientContext,
@@ -122,19 +134,29 @@ export async function fetchList(
 	const keyQuery: Query = [
 		...query.filter(([name]) => name !== '$select'),
 		['$select', keys.join(',')],
-		['$top', String(max)],
-		['$skip', String(skip)],
 	];
+	let part = max;
+	const readIds = async (): Promise<string[] | undefined> => {
+		const ids = new Set<string>();
+		for (let at = 0; ; ) {
+			const top = Math.min(part, max - at);
+			const rows = await readPart(ctx, path, keyQuery, top, skip + at);
+			if (rows === undefined) {
+				part = Math.floor(top / 2);
+				continue;
+			}
+			// So many records went that this part does not meet the one before, and some may be in neither.
+			if (at > 0 && (rows.length === 0 || !ids.has(idOf(rows[0])))) return undefined;
+			for (const row of rows) ids.add(idOf(row));
+			if (rows.length < top || at + top === max) return [...ids];
+			at += top - OVERLAP;
+		}
+	};
 	let overlap = Math.min(OVERLAP, Math.floor(first.rows.length / 4));
 	let before: Set<string> | undefined;
 	for (let pass = 0; pass < MAX_PASSES; pass++) {
-		const response = await odataRequest(ctx, {
-			method: 'GET',
-			path,
-			query: keyQuery,
-			kind: 'data',
-		});
-		const list = rowsOf(response).map(idOf);
+		const list = await readIds();
+		if (list === undefined) continue;
 		if (list.length > MAX_TOTAL_ROWS) throw tooManyRows(await countOf(ctx, path, query));
 		let last = list.length - 1;
 		while (last >= 0 && found.has(list[last])) last--;

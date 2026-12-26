@@ -192,6 +192,32 @@ test('a list that nobody changes takes one request more than its pages', async (
 	assert.equal(mock.log.length, 1);
 });
 
+test('keys too large for one answer come in parts, and none is lost between two', async (t) => {
+	// So many records leave the list between the first part and the second.
+	for (const [gone, expected] of [
+		[20, ['1200@0', '600@0', '600@500']],
+		[150, ['1200@0', '600@0', '600@500', '600@0']],
+	] as const) {
+		const mock = await manyClients(t);
+		const rowsNow = () => mock.state.rows.get(SET) ?? [];
+		const parts: string[] = [];
+		const heavy = client(mock.url, async (query, _path, send) => {
+			if (isKeys(query)) {
+				parts.push(`${query.get('$top')}@${query.get('$skip')}`);
+				if (Number(query.get('$top')) > 600)
+					throw Object.assign(new Error('too large'), { code: 'ERR_RESPONSE_TOO_LARGE' });
+				if (parts.length === 3) rowsNow().splice(10, gone);
+			}
+			return await send();
+		});
+		const rows = await fetchList(heavy, entityPath(SET), BY_NAME, ['Ref_Key'], 1200);
+		assert.deepEqual(parts, expected);
+		const keys = rows.map((row) => row.Ref_Key);
+		assert.equal(new Set(keys).size, keys.length);
+		assert.ok(rowsNow().every((row) => keys.includes(row.Ref_Key)));
+	}
+});
+
 test('a record that no page can catch is an error, not a shorter list', async (t) => {
 	const mock = await manyClients(t);
 	let name = 'C 1699';
