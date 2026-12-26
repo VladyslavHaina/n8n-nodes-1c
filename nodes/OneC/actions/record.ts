@@ -1,5 +1,5 @@
 import type { IDataObject, INodeExecutionData } from 'n8n-workflow';
-import { batchVersion, saveBatch } from '../../shared/extension';
+import { batchVersion, extensionLost, saveBatch } from '../../shared/extension';
 import { odataRequest } from '../../shared/odata/client';
 import {
 	invalid,
@@ -100,8 +100,6 @@ const MAX_TOGETHER = 200;
 const MAX_NAMES = 30;
 // The kinds of which the batch action of the extension writes every field that OData writes.
 const BATCH_KINDS = new Set<SetKind>(['catalog', 'document']);
-// The extension refuses a text that OData cuts, and may have been removed meanwhile. Nothing is saved then.
-const NOT_IN_BATCH = new Set<OneCErrorCode>(['INVALID_VALUE', 'CONFIGURATION']);
 const SAFE = 'Running it again is safe.';
 // A second run finds an unposted document and leaves it so.
 const POST_FIRST = 'Post it yourself before you run this again.';
@@ -631,7 +629,9 @@ async function updateAtOnce(
 	try {
 		await saveBatch(ctx.client, { items: [item] });
 	} catch (error) {
-		if (error instanceof OneCError && NOT_IN_BATCH.has(error.code)) return undefined;
+		// The extension refuses a text that OData cuts. Nothing is saved in either case.
+		const refused = error instanceof OneCError && error.code === 'INVALID_VALUE';
+		if (refused || extensionLost(ctx.client, error)) return undefined;
 		return unanswered(error);
 	}
 	const stored = await readRow(ctx, keyPath(t.set, key)).catch(() => undefined);

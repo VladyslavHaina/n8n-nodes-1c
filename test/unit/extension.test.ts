@@ -890,9 +890,11 @@ test('what the batch action cannot take is written over OData, as before', T, as
 	const mock = await start(t, { safeMode: false });
 	const change = update(ORDERS, IDS.orderPosted, { Комментарий: 'nou' }, { repost: true });
 	await run(mock, CHECK);
+	// The last two are 1C itself: the extension is gone, or the user has lost its role.
 	const refusals: Array<[number, string]> = [
 		[400, 'bad_value'],
 		[404, ''],
+		[403, ''],
 	];
 	for (const [status, code] of refusals) {
 		mock.log.length = 0;
@@ -903,6 +905,10 @@ test('what the batch action cannot take is written over OData, as before', T, as
 		const [order] = await run(mock, change);
 		assert.deepEqual([order.Комментарий, order.Posted], ['nou', true]);
 		assert.equal(mock.odata.log.filter(({ method }) => method === 'PATCH').length, 1);
+		// Whether the extension can be used is then asked anew.
+		mock.log.length = 0;
+		await run(mock, change);
+		assert.deepEqual(actions(mock), code ? ['batch'] : ['info', 'batch']);
 	}
 	// Any other refusal stands: 1C has taken everything back.
 	mock.odata.log.length = 0;

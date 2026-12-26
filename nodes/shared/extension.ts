@@ -127,6 +127,14 @@ export async function batchVersion(ctx: ClientContext): Promise<string | undefin
 	return version;
 }
 
+/** True when 1C let this call not even into the extension: it is gone, or the user has lost its role. */
+export function extensionLost(ctx: ClientContext, error: unknown): boolean {
+	const lost =
+		error instanceof OneCError && (error.code === 'CONFIGURATION' || error.message === NO_ROLE);
+	if (lost) batchVersions.delete(ctx.creds.cacheKey);
+	return lost;
+}
+
 function explain(error: OneCError, toolMode: boolean): OneCError {
 	const parsed = parseJson(error.body ?? '');
 	const own = isRow(parsed) && isRow(parsed.error) ? parsed.error : undefined;
