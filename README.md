@@ -379,7 +379,8 @@ if only another one has it. If several have that name, add the owner, `{"Descrip
 - **1C checks no required fields over OData.** With the extension a star in the form shows them. `_warnings` lists what
   1C cut and what the input lacked, but for empty texts. A document that 1C refuses to post stays saved as a draft.
 - **A record that a colleague has open:** without the extension the change is saved, and the colleague's own save then
-  fails. With it nothing is saved. Expected Data Version stops an update of a record that somebody has changed since.
+  fails. With it nothing is saved. Expected Data Version stops an update of a record that somebody has changed since. With
+  Post Document and the extension 1C compares the version and posts in one step, for example after an approval.
 - **Operational Posting** works only for a document dated now. Save Several Together never posts that way, so in some
   configurations it can sell goods that are not there.
 - **No record is deleted,** only marked. Only Register > Delete Row deletes, one row of a register.

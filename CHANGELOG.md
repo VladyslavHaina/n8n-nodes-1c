@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.1
+
+Only version 3 of the node changes. The extension stays 1.2.0.
+
+- **Update with Post Document and Expected Data Version** compares the version and posts in one step, with the extension.
+  0.5.0 compared it when it saved and posted a moment later, so a change that a colleague made in between was posted too.
+  Use it where somebody has approved a document. If 1C refuses to post it, nothing is saved. Without the extension the
+  version is compared again just before the posting, which leaves a very short gap.
+- **An expression in Expected Data Version that gives nothing** stops the node. Before, nothing was compared.
+
 ## 0.5.0
 
 A new form for people who do not know 1C, a 1C without a public address, and a trigger that finds out by itself how to

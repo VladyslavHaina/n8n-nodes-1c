@@ -1124,6 +1124,38 @@ test('after a lock an Update looks at the record again before it changes it', T,
 	assert.deepEqual(await overtaken(/^PATCH/, IDS.orderDraft, theirs, {}), [undefined, 2, 'n8n']);
 });
 
+test(
+	'a document changed between the save and the posting is not posted for the expected version',
+	T,
+	async (t) => {
+		for (const oneStepOnly of [true, false]) {
+			const mock = await start(t);
+			const row = () => stored(mock, ORDERS, IDS.orderDraft);
+			const { ctx, fn } = context(mock, {
+				parameters: {
+					...{ entitySet: ORDERS, key: IDS.orderDraft, ...json({ Комментарий: 'n8n' }) },
+					options: { expectedDataVersion: row().DataVersion, postDocument: true, oneStepOnly },
+				},
+			});
+			let isSaved = false;
+			intercept(fn, (_n, method) => {
+				if (isSaved) Object.assign(row(), { DataVersion: 'AAAAAAAAACA=', СуммаДокумента: 140000 });
+				isSaved = method === 'PATCH';
+				return undefined;
+			});
+			const error = await runRecord(ctx, 'update').then(
+				() => undefined,
+				(e: unknown) => e as OneCError,
+			);
+			// Versions 1 and 2 compare it only before the save, as before.
+			const message = oneStepOnly
+				? `${MESSAGES.CONFLICT} The document is saved in 1C but not posted.`
+				: undefined;
+			assert.deepEqual([error?.message, row().Posted], [message, !oneStepOnly]);
+		}
+	},
+);
+
 test('a posting whose confirmation meets a lock is not called unsaved', T, async (t) => {
 	const LOCK = { status: 500, body: said('-1', 'Конфликт блокировок при выполнении транзакции:') };
 	const mock = await start(t);
