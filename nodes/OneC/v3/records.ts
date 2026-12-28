@@ -968,6 +968,8 @@ export const update: Operation = async (ctx) => {
 		);
 	}
 	const key = await recordKey(ctx, o.set, field(ctx, 'record'), 'Record');
+	const lost = 'a change of somebody else would go unnoticed';
+	refuseGap(ctx, typedField(ctx, 'expectedDataVersion'), 'Expected Data Version', lost);
 	const version = textOf(field(ctx, 'expectedDataVersion'));
 	return saved(await changeRecord(ctx, o, key, form, values, version), o.info, form);
 };

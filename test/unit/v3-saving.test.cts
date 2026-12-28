@@ -278,6 +278,29 @@ test('an update that leaves fewer rows says so', T, async (t) => {
 	assert.equal(await change({ Товары: [] }), undefined);
 });
 
+test('the expected version is compared in the same step as the posting', T, async (t) => {
+	const mock = await start(t);
+	const { DataVersion } = stored(mock, ORDERS, IDS.orderDraft);
+	const post = (expectedDataVersion: string) =>
+		record('update', ORDERS, {
+			record: IDS.orderDraft,
+			columns: { mappingMode: 'defineBelow', value: null, matchingColumns: [], schema: [] },
+			post: true,
+			options: { expectedDataVersion },
+		});
+	const approve = post('={{ $json.version }}');
+	const before = writes(mock);
+	await assert.rejects(run(mock, approve, {}), {
+		message:
+			'Expected Data Version: {{ $json.version }} gave nothing, so a change of somebody else would go unnoticed. Check that the input has this value.',
+	});
+	await assert.rejects(run(mock, approve, { version: 'AAAAAAAAAAA=' }), /changed in 1C/);
+	assert.equal(writes(mock), before);
+	await run(mock, approve, { version: DataVersion });
+	const [{ version, post: isPosted, data }] = lastBatch(mock);
+	assert.deepEqual([version, isPosted, data], [DataVersion, true, {}]);
+});
+
 test('a number that one row lacks stops Save Several Together', T, async (t) => {
 	const mock = await start(t);
 	const good = { Номенклатура: 'TS-100', Количество: 1, Цена: 5, Сумма: 5 };

@@ -704,8 +704,9 @@ async function postSaved(
 	t: Target,
 	key: string,
 	earlier = false,
+	version?: unknown,
 ): Promise<IDataObject> {
-	const posted = await setPosted(ctx, t, key, true).catch(async (error: unknown) => {
+	const posted = await setPosted(ctx, t, key, true, { version }).catch(async (error: unknown) => {
 		// 1C may have posted it and only the answer was lost.
 		const path = keyPath(t.set, key);
 		const now = await readFields(ctx, t, path, POSTING_FIELDS).catch(() => undefined);
@@ -740,8 +741,10 @@ async function update(ctx: ActionContext, attempt = 0): Promise<INodeExecutionDa
 	// Version 3: a posted document is changed in one transaction or not at all.
 	const oneStep = param(ctx, 'oneStepOnly', false) === true;
 	const whole = oneStep && current.Posted === true;
+	// Between a save and a posting of its own, somebody could change what the expected version stands for.
+	const isHeld = oneStep && expected !== '';
 	const change = async () => {
-		const done = await updateAtOnce(ctx, t, key, data, again, expected, whole);
+		const done = await updateAtOnce(ctx, t, key, data, again, expected, whole, post && isHeld);
 		if (done === undefined && whole) {
 			throw oneCError('CONFIGURATION', { message: postedMessage(inSafeMode(ctx.client)) });
 		}
@@ -759,8 +762,11 @@ async function update(ctx: ActionContext, attempt = 0): Promise<INodeExecutionDa
 		const [item] = await update(ctx, attempt + 1);
 		return item.json;
 	});
-	if (post && json.Posted !== true)
-		return [{ json: { ...json, ...(await postSaved(ctx, t, key)) } }];
+	if (post && json.Posted !== true) {
+		// Without the version of the save nothing can be compared: an empty one matches none, so nothing is posted.
+		const version = isHeld ? (json.DataVersion ?? '') : undefined;
+		return [{ json: { ...json, ...(await postSaved(ctx, t, key, false, version)) } }];
+	}
 	if (again && !oneStep && json.Posted === false) {
 		const warnings = Array.isArray(json._warnings) ? json._warnings : [];
 		json._warnings = [...warnings, 'The document was not posted before, so it was not posted now.'];
@@ -777,6 +783,7 @@ async function updateAtOnce(
 	again: boolean,
 	expected: string,
 	whole: boolean,
+	post: boolean,
 ): Promise<IDataObject | undefined> {
 	const more = moreOf(ctx);
 	if (more !== null) await requireExtension(ctx.client, '1.2.0');
@@ -794,6 +801,7 @@ async function updateAtOnce(
 		// 1C runs no such check over OData.
 		checkRequired: false,
 		...(expected === '' ? {} : { version: expected }),
+		...(post ? { post } : {}),
 		...more,
 	};
 	try {
