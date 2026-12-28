@@ -10,7 +10,7 @@ Connects n8n to 1C:Enterprise 8.3, any configuration.
 - **Works without a public address,** because 1C can call n8n. An AI agent can use it too, for reading only.
 
 It needs n8n 3 and a 1C whose licence allows web access. Most of it also needs a small free [extension in
-1C](#the-1c-extension), which one administrator installs once. Free, MIT licence. Version 0.5.0, see `CHANGELOG.md`.
+1C](#the-1c-extension), which one administrator installs once. Free, MIT licence. Version 0.5.1, see `CHANGELOG.md`.
 
 | Node | What it is for |
 |---|---|
@@ -674,7 +674,7 @@ all versions run side by side. Nobody has to move. To move a step, add the node 
 
 ## Tested, expected, not possible
 
-**Tested for 0.5.0**
+**Tested for 0.5**
 - More than 1,200 unit tests against a simulated 1C, on every push, and n8n's strict lint.
 - Real 1C 8.3.27 on Linux with Apache 2.4: 195 automatic tests. By hand also prints, files, reports, contacts, commands
   and saves, in file bases and on a 1C server with PostgreSQL, with Safe mode on and off, and the library 3.1.12.
@@ -709,7 +709,7 @@ all of this on each pull request, with n8n's own package scan. The tests are `.c
 `.cjs`, because n8n's strict lint takes every `.ts` file for a node; so keep no `.ts` files in `.real-1c` either.
 
 To release, set the version in `package.json` and `CHANGELOG.md`, merge, and push a tag with the version alone, such as
-`0.5.0`. GitHub Actions publishes it to npm with provenance.
+`0.5.1`. GitHub Actions publishes it to npm with provenance.
 
 **The extension.** `extension/src` is XML and 1C code, as Designer writes it. `extension/build.sh` makes the `.cfe` with
 1C's `ibcmd`. `test/real-1c/trade/extension.sh safe` or `unsafe` checks it with 1C and loads it into the test base. To
