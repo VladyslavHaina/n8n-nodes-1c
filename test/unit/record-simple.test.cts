@@ -1128,7 +1128,11 @@ test(
 	'a document changed between the save and the posting is not posted for the expected version',
 	T,
 	async (t) => {
-		for (const oneStepOnly of [true, false]) {
+		for (const [oneStepOnly, isAnswered] of [
+			[true, true],
+			[true, false],
+			[false, true],
+		]) {
 			const mock = await start(t);
 			const row = () => stored(mock, ORDERS, IDS.orderDraft);
 			const { ctx, fn } = context(mock, {
@@ -1139,9 +1143,12 @@ test(
 			});
 			let isSaved = false;
 			intercept(fn, (_n, method) => {
-				if (isSaved) Object.assign(row(), { DataVersion: 'AAAAAAAAACA=', СуммаДокумента: 140000 });
+				if (isSaved && isAnswered) {
+					Object.assign(row(), { DataVersion: 'AAAAAAAAACA=', СуммаДокумента: 140000 });
+				}
 				isSaved = method === 'PATCH';
-				return undefined;
+				// 1C that does not send the record back leaves nothing to compare.
+				return isSaved && !isAnswered ? { status: 200, body: '' } : undefined;
 			});
 			const error = await runRecord(ctx, 'update').then(
 				() => undefined,

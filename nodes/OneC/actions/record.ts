@@ -763,7 +763,8 @@ async function update(ctx: ActionContext, attempt = 0): Promise<INodeExecutionDa
 		return item.json;
 	});
 	if (post && json.Posted !== true) {
-		const version = isHeld ? json.DataVersion : undefined;
+		// Without the version of the save nothing can be compared: an empty one matches none, so nothing is posted.
+		const version = isHeld ? (json.DataVersion ?? '') : undefined;
 		return [{ json: { ...json, ...(await postSaved(ctx, t, key, false, version)) } }];
 	}
 	if (again && !oneStep && json.Posted === false) {
